@@ -79,7 +79,10 @@ visualizer_driver::visualizer_driver(
     const bool demo_scene) :
     configuration_{ std::move(configuration) },
     configuration_path_{ std::move(configuration_path) },
-    assets_{ avis::runtime::io_context() }
+    assets_{ avis::runtime::io_context() },
+    camera_{ simulation_updates_,
+             renderer_updates_,
+             [this](avis::visualizer::simulation::simulation_command command) { post(std::move(command)); } }
 {
     Q_ASSERT(instance == nullptr);
     instance = this;
@@ -95,6 +98,7 @@ visualizer_driver::~visualizer_driver()
     // left them with the window), and the render system destroys the graphics objects in reverse and the RHI last,
     // waiting for the GPU.
     simulation_.reset();
+    camera_.set_frame_loop(nullptr);
     frame_loop_.reset();
     completion_notifier_.reset();
     frame_rings_.reset();
@@ -127,6 +131,10 @@ void visualizer_driver::watch_window(QQuickWindow& window)
     if (viewport_ == nullptr)
     {
         avis::log::get("ui")->warn("the window has no Viewport: the renderer's frames won't be shown");
+    }
+    else
+    {
+        viewport_->set_camera_controller(&camera_);
     }
 
     // Emitted on the render thread, where Qt's QRhi may be read; the result goes to the GUI thread. A later
@@ -239,9 +247,11 @@ void visualizer_driver::start_frame_loop()
         std::move(settings),
         rendering::render_options::from_settings(configuration_.render));
 
-    // Above the demo scene's 25 m track, looking at its centre (Z up), until the camera controller (12.12)
+    // Above the demo scene's 25 m track, looking at its centre (Z up). The camera controller then switches to its
+    // mode, follow by default, which springs from this viewpoint to the target.
     frame_loop_->set_camera(
         rendering::look_at({ -45.0f, -45.0f, 35.0f }, Eigen::Vector3f::Zero(), Eigen::Vector3f::UnitZ()));
+    camera_.set_frame_loop(frame_loop_.get());
     update_display();
     frame_loop_->start();
 }

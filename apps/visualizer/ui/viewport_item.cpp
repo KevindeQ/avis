@@ -1,11 +1,16 @@
 #include "ui/viewport_item.h"
 
 #include "rendering/shared_frame_ring.h"
+#include "ui/camera_controller.h"
 #include "ui/viewport_renderer.h"
 
 #include <QCoreApplication>
+#include <QKeyEvent>
 #include <QMetaObject>
+#include <QMouseEvent>
 #include <QPointer>
+#include <QQuickWindow>
+#include <QWheelEvent>
 
 #include <cstdint>
 
@@ -20,6 +25,82 @@ namespace avis::visualizer::ui
         // device pixel ratio alike
         QObject::connect(
             this, &QQuickRhiItem::effectiveColorBufferSizeChanged, this, &viewport_item::on_colour_buffer_resized);
+
+        // The camera's input (12 §5): both buttons, the wheel, and the keys once the item has focus
+        setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
+        setFlag(QQuickItem::ItemIsFocusScope);
+        setActiveFocusOnTab(true);
+    }
+
+    void viewport_item::set_camera_controller(camera_controller* const controller)
+    {
+        camera_ = controller;
+    }
+
+    void viewport_item::mousePressEvent(QMouseEvent* const event)
+    {
+        forceActiveFocus(Qt::MouseFocusReason);
+        if (camera_ != nullptr)
+        {
+            camera_->mouse_pressed(*event);
+        }
+        event->accept(); // the item grabs the mouse, so moves and the release come here
+    }
+
+    void viewport_item::mouseMoveEvent(QMouseEvent* const event)
+    {
+        if (camera_ != nullptr)
+        {
+            camera_->mouse_moved(*event);
+        }
+        event->accept();
+    }
+
+    void viewport_item::mouseReleaseEvent(QMouseEvent* const event)
+    {
+        if (camera_ != nullptr)
+        {
+            camera_->mouse_released(*event, window() != nullptr ? window()->effectiveDevicePixelRatio() : 1.0);
+        }
+        event->accept();
+    }
+
+    void viewport_item::wheelEvent(QWheelEvent* const event)
+    {
+        if (camera_ != nullptr)
+        {
+            camera_->wheel_turned(*event);
+        }
+        event->accept();
+    }
+
+    void viewport_item::keyPressEvent(QKeyEvent* const event)
+    {
+        if (camera_ != nullptr && camera_->key_pressed(*event))
+        {
+            event->accept();
+            return;
+        }
+        QQuickRhiItem::keyPressEvent(event);
+    }
+
+    void viewport_item::keyReleaseEvent(QKeyEvent* const event)
+    {
+        if (camera_ != nullptr && camera_->key_released(*event))
+        {
+            event->accept();
+            return;
+        }
+        QQuickRhiItem::keyReleaseEvent(event);
+    }
+
+    void viewport_item::focusOutEvent(QFocusEvent* const event)
+    {
+        if (camera_ != nullptr)
+        {
+            camera_->input_lost();
+        }
+        QQuickRhiItem::focusOutEvent(event);
     }
 
     void viewport_item::set_frame_rings(rendering::shared_frame_rings* const rings)

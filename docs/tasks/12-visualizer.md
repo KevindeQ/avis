@@ -632,7 +632,7 @@ flowchart LR
 ## 12.12 Camera controller and picking
 12 §5.
 
-- [ ] `ui/camera_controller.h/.cpp`. The camera maths sit in a Qt-free `simulation/camera.h` (or `rendering/`) so they can be tested; the Qt part only maps input events.
+- [x] `ui/camera_controller.h/.cpp`. The camera maths sit in a Qt-free `simulation/camera.h` (or `rendering/`) so they can be tested; the Qt part only maps input events.
   - **Free fly:** RMB with WASD/QE to move, the mouse to look, Shift for 4× speed, the wheel to adjust speed.
   - **Follow:**
     - targets the primary vehicle by default, or the selected vehicle
@@ -641,15 +641,37 @@ flowchart LR
     - the offset is scaled by the target's bounding radius / 2.5 m, clamped to 0.5–4×, from the bounds the simulation thread posts
     - uses the interpolated target pose at render rate, read by the frame loop from the extracted instance of the target's `object_id`, so the camera matches what's drawn (see Open points)
   - Switching modes keeps the viewpoint. When the followed entity is deleted, the camera switches to free fly.
-- [ ] **Frame selection** (`F`, or a double-click in the tree) switches to free fly and moves the camera along its view direction until the bounding sphere of the selection's world bounds fills the view with a 1.2 margin, in 0.3 s with an ease-out. An entity with nothing drawn is framed as a 2 m sphere.
-- [ ] **Picking:** a click without a drag posts a picking request with the pixel position (× device pixel ratio). The pick result (`object_id`) is resolved on the simulation thread with `scene::find` and then `selection_target` (task 10), and goes to the selection model. Clicking empty space clears the selection.
+
+  *As implemented:* the maths are `rendering/camera_rig.h/.cpp`, since the frame loop owns and advances the rig. The Qt part is `ui/camera_controller.h/.cpp`, with the Viewport item forwarding its mouse, wheel and key events.
+  - **GUI → rig:** `frame_loop::update_camera(change)` runs `change(camera_rig&)` under the controls' lock. `set_camera` now places the free-fly camera. Each frame advances the rig by the time since the last one, capped at 0.25 s.
+  - **The target's pose:** the target itself usually draws nothing (its shape is drawn by helpers), so `simulation::follow_target` gained `pose_instance` and `target_from_instance`. They name the target's own mesh, or its display shape's first part (`scene_representation::pose_part`), and the frame loop reads that instance's interpolated world (`drawn_target_world`). They're re-posted when the instance changes.
+  - **Follow:** the offset is in the target's heading frame (yaw only) and looks at a point 1 m above the target's origin, scaled like the offset. The eye and that point each have a spring, which is what keeps the viewpoint when following starts. The radius is half the posted bounds' diagonal. The defaults are 04 §2.2's (`[-8, 0, 3]`, 0.3 s) until the scenario arrives in Part B.
+  - **Free fly** starts at 10 m/s, and each wheel notch multiplies the speed by 1.25 (0.5–500 m/s). The pitch stops at ±89°. An RMB drag or a motion key while following switches to free fly.
+  - **Losing the target** (the follow target becomes none) switches to free fly. Following before any target holds the camera. The mode is the default `follow`, and `camera_controller::following` is a property for the View menu (12.13), reached as `VisualizerDriver.camera`.
+- [x] **Frame selection** (`F`, or a double-click in the tree) switches to free fly and moves the camera along its view direction until the bounding sphere of the selection's world bounds fills the view with a 1.2 margin, in 0.3 s with an ease-out. An entity with nothing drawn is framed as a 2 m sphere.
+
+  *As implemented:* `camera_controller::frame_selection()` (`Q_INVOKABLE`, for the tree's double-click in 12.14). The narrower of the two fields of view decides, and the ease-out is cubic. "A 2 m sphere" is 2 m across. Its centre is the entity's world position, which the scene library's `reflected_entity` now carries (`world_position`, 08 §9.7).
+- [x] **Picking:** a click without a drag posts a picking request with the pixel position (× device pixel ratio). The pick result (`object_id`) is resolved on the simulation thread with `scene::find` and then `selection_target` (task 10), and goes to the selection model. Clicking empty space clears the selection.
+
+  *As implemented:* a click is an LMB press and release that moved less than 4 logical pixels. Until the selection model (12.13), the controller posts `select_entity` or `clear_selection` itself, for the newest pick result.
 
 **Tests** (`test_camera_controller.cpp`, `[visualizer][unit]`):
-- [ ] The spring converges without overshoot.
-- [ ] The follow offset scales by 0.5–4× with the radius, clamped at both ends.
-- [ ] Frame selection fits a sphere of radius 5 m at the expected distance for a 60° vertical field of view and a 1.2 margin, and keeps the view direction.
-- [ ] Switching modes keeps the viewpoint.
-- [ ] A pick on a label helper selects its owner (through `selection_target`).
+- [x] The spring converges without overshoot.
+
+  *As implemented:* monotonic on every axis over 3 s, and exact over `dt`: one 0.1 s step is ten 0.01 s steps.
+- [x] The follow offset scales by 0.5–4× with the radius, clamped at both ends.
+
+  *As implemented:* also through a settled rig: the eye sits at the scaled offset in the target's heading frame. A second case checks that the orbit turns the offset, is kept across targets and stops at 85°.
+- [x] Frame selection fits a sphere of radius 5 m at the expected distance for a 60° vertical field of view and a 1.2 margin, and keeps the view direction.
+
+  *As implemented:* 12 m, reached in 0.3 s, at 87.5% of the way half-way in time. Also: a tall view uses the horizontal field of view, and the sphere from bounds or from a position alone.
+- [x] Switching modes keeps the viewpoint.
+
+  *As implemented:* both ways, also when the followed entity is lost, and following without a target holds.
+- [x] A pick on a label helper selects its owner (through `selection_target`).
+
+  *As implemented:* on the simulation loop with the real representation and the demo scene. The same case checks that the follow target names the ego's shape part, and that the pose read from the snapshot is the ego's world. Not in the original list: free fly's motion, look and speed, and `drawn_target_world`'s interpolation.
+- [x] Manual (not in the original list): `--demo-scene` starts in follow mode, runs 10 s with no warnings, and closes with exit code 0. The mouse and keyboard controls haven't been tried by hand yet.
 
 ## 12.13 UI shell, selection model, log
 12 §6.
@@ -846,7 +868,7 @@ Starts once [task 13](13-network.md) (network), [task 14](14-simulation-core.md)
 - **UI tests.** Qt Test with `QAbstractItemModelTester` covers the models. QML and interaction are covered by manual checklists. Qt Quick Test (`qmltestrunner`) or Squish could automate them later; recommended: not in iteration 1.
 - **Interop spike outcome.** Settled by 12.2: on Qt 6.11.1, `afterFrameEnd` follows the submission, so rule 4's direct path is used, and `createFrom` works on a shared texture in `COMMON`, with the hand-back to `COMMON` of rule 4. `test_qt_interop.cpp` re-checks both after a Qt upgrade.
 - **Demo scene.** Settled by 12.6: `simulation/demo_scene` is in 12 §2, and `--demo-scene` turns it on. Part A runs without a Driver, and it stays useful for offline UI work and screenshots in docs.
-- **Follow camera pose.** 12 §5 says following uses "the interpolated vehicle pose at render rate". The camera is GUI state, but the interpolation happens in the renderer's extraction. Proposed: the frame loop computes the follow camera after extraction, from the target's interpolated instance, so the camera and the drawn vehicle never disagree. The GUI sends only the mode, target and orbit offset.
+- **Follow camera pose.** Settled by 12.12: the frame loop owns the camera rig and advances it each frame from the target's instance in the snapshot it renders, interpolated as extraction does. The GUI sends the mode, the input and the target.
 - **Font.** Settled by 12.10: Noto Sans (OFL), baked by `dt font-atlas`.
 - **Vehicle proxy.** `data/assets/vehicle_proxy.glb` needs a model with a redistributable licence, or a simple procedural mesh built with `mesh_builder`. Recommended: the procedural mesh first (no licence question), with a glTF later.
 - **Representation change tracking.** Re-running the representation for every entity each tick is simplest, but costs O(entities). EnTT observers on the semantic components give the changed set. Recommended: observers from the start, since lidar and geometry updates arrive every tick.

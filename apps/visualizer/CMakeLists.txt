@@ -8,6 +8,8 @@ add_subdirectory(simulation)
 qt_add_executable(AVIS_VISUALIZER
 	main.cpp
 	visualizer_driver.cpp
+	ui/camera_controller.cpp
+	ui/camera_controller.h
 	ui/renderer_bridge.cpp
 	ui/renderer_bridge.h
 	ui/simulation_bridge.cpp

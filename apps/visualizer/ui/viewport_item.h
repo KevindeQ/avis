@@ -7,6 +7,7 @@
 
 #include "avis/graphics/texture.h"
 
+#include <QPointer>
 #include <qqmlintegration.h>
 #include <QQuickRhiItem>
 #include <QTimer>
@@ -21,6 +22,8 @@ namespace avis::visualizer::rendering
 
 namespace avis::visualizer::ui
 {
+    class camera_controller;
+
     class viewport_item : public QQuickRhiItem
     {
         Q_OBJECT
@@ -39,6 +42,9 @@ namespace avis::visualizer::ui
             return rings_;
         }
 
+        // GUI thread. Where the item's mouse, wheel and key input goes (12 §5); nullptr: nowhere
+        void set_camera_controller(camera_controller* controller);
+
         // Any thread: a function that posts update() to the GUI thread, so the renderer picks the newest frame (12 §3.3
         // rule 5). The frame chain calls it when shared_frame_ring::publish returns true. Safe after the item is gone:
         // the posted call then does nothing. Needs the QCoreApplication alive.
@@ -55,11 +61,20 @@ namespace avis::visualizer::ui
     protected:
         QQuickRhiItemRenderer* createRenderer() override;
 
+        void mousePressEvent(QMouseEvent* event) override;
+        void mouseMoveEvent(QMouseEvent* event) override;
+        void mouseReleaseEvent(QMouseEvent* event) override;
+        void wheelEvent(QWheelEvent* event) override;
+        void keyPressEvent(QKeyEvent* event) override;
+        void keyReleaseEvent(QKeyEvent* event) override;
+        void focusOutEvent(QFocusEvent* event) override;
+
     private:
         void on_colour_buffer_resized();
         void report_size();
 
         rendering::shared_frame_rings* rings_ = nullptr;
+        QPointer<camera_controller> camera_;
         QTimer resize_timer_;
         bool size_reported_ = false; // the first size goes out at once, later ones after the debounce
     };

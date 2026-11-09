@@ -4,6 +4,7 @@
 
 add_library(AVIS_VISUALIZER_RENDERING STATIC
 	blue_noise.cpp
+	camera_rig.cpp
 	cascades.cpp
 	clusters.cpp
 	debug_blit.cpp

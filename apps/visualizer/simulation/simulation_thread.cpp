@@ -325,13 +325,34 @@ namespace avis::visualizer::simulation
         }
         const scene::object_id target_id = target ? scene_.registry().get<identity>(*target).id : 0;
         const std::optional<Eigen::Vector3f> extent = target ? extent_of(scene_, *target) : std::nullopt;
-        if (!follow_posted_ || follow_id_ != target_id || follow_extent_ != extent)
+
+        // The instance whose drawn pose the follow camera reads: the target's own mesh, otherwise its shape's part
+        std::optional<entity> pose;
+        if (target)
+        {
+            if (scene_.registry().all_of<mesh>(*target))
+            {
+                pose = target;
+            }
+            else if (representation_ != nullptr)
+            {
+                pose = representation_->pose_part(*target);
+            }
+        }
+        const scene::object_id pose_id = pose ? scene_.registry().get<identity>(*pose).id : 0;
+
+        if (!follow_posted_ || follow_id_ != target_id || follow_extent_ != extent || follow_pose_instance_ != pose_id)
         {
             follow_posted_ = true;
             follow_id_ = target_id;
             follow_extent_ = extent;
+            follow_pose_instance_ = pose_id;
             sink_.follow_target_changed(
-                { .id = target_id, .bounds = target ? scene_.world_bounds(*target) : std::nullopt });
+                { .id = target_id,
+                  .bounds = target ? scene_.world_bounds(*target) : std::nullopt,
+                  .pose_instance = pose_id,
+                  .target_from_instance =
+                      pose ? scene_.relative_transform(*target, *pose) : Eigen::Affine3f::Identity() });
         }
     }
 

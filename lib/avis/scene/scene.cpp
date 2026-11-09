@@ -660,6 +660,10 @@ namespace avis::scene
             reflected.stamp = *stamp;
         }
         reflected.world_bounds = world_bounds(entity);
+        if (registry_.all_of<components::node_reference>(entity))
+        {
+            reflected.world_position = world(entity).translation();
+        }
         return reflected;
     }
 

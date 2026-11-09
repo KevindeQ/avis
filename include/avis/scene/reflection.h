@@ -87,6 +87,7 @@ namespace avis::scene
         std::vector<components::property_entry> properties; // grouped by dotted key in the inspector
         components::update_stamp stamp; // §8.4
         std::optional<aabb> world_bounds; // §8.3
+        std::optional<Eigen::Vector3f> world_position; // the world origin; none for a non-spatial entity
     };
 
     // Reads every field of `component` through its table

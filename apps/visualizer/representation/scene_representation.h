@@ -72,6 +72,14 @@ namespace avis::visualizer::representation
             return {};
         }
 
+        // A helper that draws `owner` and moves rigidly with it (its display shape's first part), whose snapshot
+        // instance gives the follow camera the owner's drawn pose (12 §5); nullopt when there's none
+        virtual std::optional<scene::entity> pose_part(scene::entity owner) const noexcept
+        {
+            static_cast<void>(owner);
+            return std::nullopt;
+        }
+
         // When update() has deferred work that is due without a tick (a label's throttled text, 08 §8.1), on the
         // steady clock; nullopt when there's none. The simulation loop republishes then.
         virtual std::optional<std::chrono::steady_clock::time_point> next_due() const noexcept

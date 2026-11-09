@@ -16,6 +16,7 @@
 // called from any thread; the chain reads them once per frame (12 §4, "GUI → renderer"). The sink is called from the
 // thread that ends a frame, a parallel worker.
 
+#include "rendering/camera_rig.h"
 #include "rendering/debug_blit.h"
 #include "rendering/passes/overlay_pass.h"
 #include "rendering/picking.h"
@@ -40,6 +41,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace avis::io
@@ -184,7 +186,21 @@ namespace avis::visualizer::rendering
 
         // ---- GUI → renderer: latest-value state, any thread ----
 
+        // Places the free-fly camera at `value` (camera_rig::place)
         void set_camera(const camera& value, float device_pixel_ratio = 1.0f);
+        void set_device_pixel_ratio(float device_pixel_ratio);
+
+        // Changes the camera rig (12 §5) under the controls' lock: `change(camera_rig&)`. The next frame advances the
+        // rig by the time since the last one, with the follow subject's pose as that frame draws it.
+        template<typename Change>
+        void update_camera(Change&& change)
+        {
+            const std::scoped_lock lock{ controls_mutex_ };
+            std::forward<Change>(change)(controls_.rig);
+        }
+
+        // A copy of the rig as the last frame left it (or as changed since)
+        camera_rig camera_state() const;
         void set_debug_blits(std::vector<debug_selection> selections);
         void set_render_options(const render_options& options);
 
@@ -208,7 +224,7 @@ namespace avis::visualizer::rendering
     private:
         struct controls
         {
-            rendering::camera camera;
+            camera_rig rig;
             float device_pixel_ratio = 1.0f;
             std::vector<debug_selection> debug_blits;
             render_options options;
@@ -245,6 +261,7 @@ namespace avis::visualizer::rendering
         std::chrono::steady_clock::time_point next_tick_{}; // the chain's
 
         std::chrono::steady_clock::time_point next_debug_{}; // the chain's
+        std::optional<std::chrono::steady_clock::time_point> last_camera_advance_; // the chain's
         std::chrono::steady_clock::time_point next_failure_log_{}; // the chain's
 
         // Publishes not yet completed: retired rings are destroyed only while none is, since a publish uses its ring

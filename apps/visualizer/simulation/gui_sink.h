@@ -13,6 +13,8 @@
 #include "avis/scene/statistics.h"
 #include "avis/scene/types.h"
 
+#include <Eigen/Geometry>
+
 #include <optional>
 #include <vector>
 
@@ -23,8 +25,20 @@ namespace avis::visualizer::simulation
     {
         scene::object_id id = 0; // 0 = none
         std::optional<scene::aabb> bounds; // world bounds of what it draws (08 §8.3); none when it draws nothing
+        // A drawn instance that moves rigidly with the target, whose interpolated pose the follow camera reads from the
+        // snapshot (the target itself when it has a mesh, otherwise its shape's first part; 0 = none), and where the
+        // target sits relative to it: world(target)⁻¹ · world(instance)
+        scene::object_id pose_instance = 0;
+        Eigen::Affine3f target_from_instance = Eigen::Affine3f::Identity();
 
-        friend bool operator==(const follow_target&, const follow_target&) = default;
+        friend bool operator==(const follow_target& left, const follow_target& right)
+        {
+            const bool same_bounds = left.bounds.has_value() == right.bounds.has_value() &&
+                                     (!left.bounds || (left.bounds->minimum == right.bounds->minimum &&
+                                                       left.bounds->maximum == right.bounds->maximum));
+            return left.id == right.id && same_bounds && left.pose_instance == right.pose_instance &&
+                   left.target_from_instance.matrix() == right.target_from_instance.matrix();
+        }
     };
 
     class gui_sink

@@ -147,8 +147,20 @@ namespace avis::visualizer::rendering
     void frame_loop::set_camera(const camera& value, const float device_pixel_ratio)
     {
         const std::scoped_lock lock{ controls_mutex_ };
-        controls_.camera = value;
+        controls_.rig.place(value);
         controls_.device_pixel_ratio = device_pixel_ratio;
+    }
+
+    void frame_loop::set_device_pixel_ratio(const float device_pixel_ratio)
+    {
+        const std::scoped_lock lock{ controls_mutex_ };
+        controls_.device_pixel_ratio = device_pixel_ratio;
+    }
+
+    camera_rig frame_loop::camera_state() const
+    {
+        const std::scoped_lock lock{ controls_mutex_ };
+        return controls_.rig;
     }
 
     void frame_loop::set_debug_blits(std::vector<debug_selection> selections)
@@ -284,11 +296,31 @@ namespace avis::visualizer::rendering
                 system_.profiler().prepare_frame(token);
                 system_.renderer().retire(token.completed_index());
 
-                // The GUI's state, read once (12 §4); the one-shot requests are taken
+                // Held until the frame is submitted: the passes read the snapshot's data while they record
+                scene::snapshot_reference snapshot = snapshots_.acquire();
+                const scene::snapshot& source = snapshot ? *snapshot : empty_snapshot();
+                const auto now = std::chrono::steady_clock::now();
+                const graphics::texture_extent size = ring->size();
+                const float aspect_ratio =
+                    size.height > 0 ? static_cast<float>(size.width) / static_cast<float>(size.height) : 1.0f;
+                const float dt =
+                    last_camera_advance_ ?
+                        std::min(std::chrono::duration<float>(now - *last_camera_advance_).count(), 0.25f) :
+                        0.0f;
+                last_camera_advance_ = now;
+
+                // The GUI's state, read once (12 §4); the one-shot requests are taken. The camera rig moves on to
+                // this frame, with the follow subject where this frame draws it (12 §5).
                 controls taken;
                 {
                     const std::scoped_lock lock{ controls_mutex_ };
-                    taken.camera = controls_.camera;
+                    std::optional<Eigen::Affine3f> target;
+                    if (const std::optional<follow_subject>& subject = controls_.rig.subject(); subject)
+                    {
+                        target = drawn_target_world(source, *subject, now);
+                    }
+                    controls_.rig.advance(dt, target, aspect_ratio);
+                    taken.rig = controls_.rig;
                     taken.device_pixel_ratio = controls_.device_pixel_ratio;
                     taken.debug_blits = controls_.debug_blits;
                     taken.options = controls_.options;
@@ -316,8 +348,8 @@ namespace avis::visualizer::rendering
                 std::vector<view_description> views(1);
                 view_description& view = views.front();
                 view.name = settings_.view_name;
-                view.camera = taken.camera;
-                view.size = ring->size();
+                view.camera = taken.rig.camera();
+                view.size = size;
                 view.device_pixel_ratio = taken.device_pixel_ratio;
                 view.output = ring->output(slot);
                 view.options.taa = taken.options.taa;
@@ -325,17 +357,13 @@ namespace avis::visualizer::rendering
                 view.options.pick = taken.pick;
                 view.options.inspect = taken.inspect;
 
-                // Held until the frame is submitted: the passes read the snapshot's data while they record
-                return stdexec::just(snapshots_.acquire(), std::move(views)) |
+                return stdexec::just(std::move(snapshot), std::move(views)) |
                        stdexec::let_value(
-                           [this, &token](scene::snapshot_reference& snapshot, std::vector<view_description>& views)
+                           [this, &token, now](scene::snapshot_reference& held, std::vector<view_description>& views)
                            {
-                               const scene::snapshot& source = snapshot ? *snapshot : empty_snapshot();
+                               const scene::snapshot& drawn = held ? *held : empty_snapshot();
                                return system_.renderer().render(
-                                   token,
-                                   source,
-                                   std::span<const view_description>{ views },
-                                   std::chrono::steady_clock::now());
+                                   token, drawn, std::span<const view_description>{ views }, now);
                            }) |
                        stdexec::then(
                            [this, ring, &token, &slot](const graphics::submitted_frame& submitted)

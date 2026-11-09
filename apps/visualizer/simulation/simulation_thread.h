@@ -194,6 +194,7 @@ namespace avis::visualizer::simulation
         bool follow_posted_ = false;
         scene::object_id follow_id_ = 0;
         std::optional<Eigen::Vector3f> follow_extent_;
+        scene::object_id follow_pose_instance_ = 0;
     };
 
     // Runs a simulation_loop on a thread from a thread pool (an application thread, 01 §4.1). Commands from any thread

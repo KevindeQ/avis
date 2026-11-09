@@ -58,6 +58,7 @@ apps/visualizer/
     helper_geometry.{h,cpp}        # grid, axes gizmo
   rendering/                       # scene-agnostic renderer (11)
     frame_loop.{h,cpp}             # sender-based frame chain (17 §4), RHI, render graph
+    camera_rig.{h,cpp}             # the camera maths: free fly, follow, frame selection (§5); the frame loop owns one
     screenshot_capture.{h,cpp}     # capture pass, custom-resolution view, PNG encode (11 §12.1)
     scene_renderer.{h,cpp}         # pass setup
     draw_lists.{h,cpp}             # culling, (key, value) items, 64-bit sort keys, sorting, run building (11 §4)
@@ -261,6 +262,15 @@ The camera is a **presentation concept**: it isn't part of the simulation state 
 - **Frame selection** (`F`, or double-click in the scene tree) switches to free fly and moves the camera along its current view direction until the bounding sphere of the selection's world bounds fills the view with a 1.2 margin, in 0.3 s with an ease-out. An entity with nothing drawn is framed as a 2 m sphere around its position.
 - Switching from follow to free fly keeps the current viewpoint. When the followed entity is deleted, the camera switches to free fly at its last viewpoint.
 - **Picking:** clicking the viewport makes the renderer write a 64-bit `picking_id` target (`R32G32_UINT`) in the G-buffer, forward-transparent and overlay passes on that frame, and read back a small window around the cursor ([11 §5.1](11-renderer.md#51-picking)). Opaque geometry, translucent boxes and overlay lines are all pickable. The returned `object_id` maps back to the entity (through `identity`), which is then selected in the tree and inspector.
+
+> **As implemented** (task 12.12, `rendering/camera_rig.h`, `ui/camera_controller.h`):
+> - **The frame loop owns the camera** as a `camera_rig`, Qt-free maths that it advances once per frame. The GUI changes it through `frame_loop::update_camera`, under the controls' lock: the mode, the held motion keys, mouse deltas, the follow subject and frame selection. `ui::camera_controller` only maps Qt's input onto those calls.
+> - **The follow camera reads the target's drawn pose.** The simulation thread's follow target names a drawn instance that moves rigidly with the target (the target's own mesh, or its display shape's first part, `scene_representation::pose_part`) and where the target sits relative to it. Each frame, the loop finds that instance in the snapshot it renders and interpolates it as extraction does (`drawn_target_world`), so the camera and the vehicle never disagree. That settles the task list's open point.
+> - **Follow** places the offset in the target's heading frame (yaw only, so a pitching vehicle doesn't tilt the view), scaled by half the posted bounds' diagonal over 2.5 m. The eye and the point looked at, 1 m above the target's origin (scaled), each follow an exact critically damped spring with ω = 2 / lag. The orbit adds an azimuth and an elevation, clamped to −5°–85°. Without `visualization.camera` (the scenario comes with Part B), the defaults are 04 §2.2's.
+> - **Switching to follow keeps the viewpoint** because both springs start from the current camera, the look point along its view direction. Losing the follow target switches to free fly; following before there's a target holds the camera.
+> - **Free fly** also takes over from follow on an RMB drag or a motion key, so the camera can always be grabbed. The speed starts at 10 m/s, and each wheel notch multiplies it by 1.25 (0.5–500 m/s).
+> - **Frame selection** fits the narrower of the vertical and horizontal fields of view. An entity with nothing drawn is framed as a sphere 2 m across around its position, which `reflected_entity::world_position` now carries.
+> - **A click** is an LMB press and release that moved less than 4 logical pixels. Its pixel × the device pixel ratio goes to `frame_loop::request_pick`. The pick result is posted as `select_entity`, or `clear_selection` when nothing was hit, and the simulation thread resolves helpers to their owner (`selection_target`). The selection model of 12.13 will sit in between.
 
 ## 6. Panels and controls
 

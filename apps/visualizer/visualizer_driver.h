@@ -2,6 +2,7 @@
 #define VISUALIZER_VISUALIZER_DRIVER_H
 
 #include "simulation/simulation_thread.h"
+#include "ui/camera_controller.h"
 #include "ui/renderer_bridge.h"
 #include "ui/simulation_bridge.h"
 #include "visualizer_configuration.h"
@@ -54,6 +55,8 @@ class visualizer_driver : public QObject
     Q_PROPERTY(QString startupError READ startup_error NOTIFY startup_error_changed)
     // The log file the dialog names (log_location.h)
     Q_PROPERTY(QString logFile READ log_file CONSTANT)
+    // The viewport's camera (12 §5): `following`, frame_selection()
+    Q_PROPERTY(QObject* camera READ camera CONSTANT)
 
 public:
     // `configuration_path` is where the configuration is written back (12.16). With `demo_scene` (--demo-scene), the
@@ -96,6 +99,11 @@ public:
     avis::visualizer::ui::renderer_bridge& renderer_updates() noexcept
     {
         return renderer_updates_;
+    }
+
+    QObject* camera() noexcept
+    {
+        return &camera_;
     }
 
     // GUI → renderer (12 §4): null until graphics started, and when they couldn't
@@ -176,6 +184,9 @@ private:
 
     // Where the frame loop's results arrive on the GUI thread; outlives the loop
     avis::visualizer::ui::renderer_bridge renderer_updates_;
+
+    // The viewport's input → the frame loop's camera rig and picks (12.12); given the loop once it exists
+    avis::visualizer::ui::camera_controller camera_;
 
     // In the GUI event loop, on the RHI's completion event; destroyed before graphics_
     std::unique_ptr<QWinEventNotifier> completion_notifier_;

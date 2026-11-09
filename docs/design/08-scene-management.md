@@ -962,6 +962,7 @@ namespace avis::scene
         std::vector<property_entry> properties;          // grouped by dotted key in the inspector
         update_stamp stamp;                              // §8.4
         std::optional<aabb> world_bounds;                // §8.3
+        std::optional<Eigen::Vector3f> world_position;   // the world origin; none for a non-spatial entity (task 12.12)
     };
 }
 ```

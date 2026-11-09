@@ -114,6 +114,12 @@ namespace avis::visualizer::representation
             return shapes_.parts(owner);
         }
 
+        std::optional<scene::entity> pose_part(const scene::entity owner) const noexcept override
+        {
+            const std::span<const scene::entity> found = shapes_.parts(owner);
+            return found.empty() ? std::nullopt : std::optional{ found.front() };
+        }
+
         const geometry_representation& geometry() const noexcept
         {
             return geometry_;
