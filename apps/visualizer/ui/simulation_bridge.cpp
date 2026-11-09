@@ -71,6 +71,7 @@ namespace avis::visualizer::ui
                         stale_.erase(change.id);
                     }
                 }
+                Q_EMIT stale_changes_received(changes);
                 Q_EMIT stale_updated();
             },
             Qt::QueuedConnection);

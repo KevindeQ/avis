@@ -81,6 +81,8 @@ namespace avis::visualizer::ui
         void selected_entity_updated();
         void statistics_updated();
         void follow_target_updated();
+        // The entities that became stale or fresh, as posted (the scene tree's marker); stale() has them already
+        void stale_changes_received(const std::vector<avis::visualizer::representation::stale_change>& changes);
         void stale_updated();
         void status_updated();
 

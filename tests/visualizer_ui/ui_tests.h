@@ -20,6 +20,12 @@ namespace avis::visualizer_ui_tests
 
     // 12.13: ui::log_model, its filter and its sink
     std::unique_ptr<QObject> make_log_model_test();
+
+    // 12.14: ui::scene_tree_model and its search filter
+    std::unique_ptr<QObject> make_scene_tree_model_test();
+
+    // 12.14: ui::inspector_model
+    std::unique_ptr<QObject> make_inspector_model_test();
 } // namespace avis::visualizer_ui_tests
 
 #endif

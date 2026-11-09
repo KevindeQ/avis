@@ -3,11 +3,14 @@
 
 #include "simulation/simulation_thread.h"
 #include "ui/camera_controller.h"
+#include "ui/inspector_model.h"
 #include "ui/log_model.h"
 #include "ui/renderer_bridge.h"
+#include "ui/scene_tree_model.h"
 #include "ui/selection_model.h"
 #include "ui/simulation_bridge.h"
 #include "ui/simulation_status_model.h"
+#include "ui/statistics_model.h"
 #include "ui/view_options.h"
 #include "visualizer_configuration.h"
 
@@ -70,6 +73,13 @@ class visualizer_driver : public QObject
     Q_PROPERTY(QObject* logFilter READ log_filter CONSTANT)
     // The simulation bar: time, step, effective speed, the Driver's status
     Q_PROPERTY(QObject* simulationStatus READ simulation_status CONSTANT)
+    // The scene tree (12.14): the entities, and the panel's search over them (`text`, indexOf())
+    Q_PROPERTY(QObject* sceneTree READ scene_tree CONSTANT)
+    Q_PROPERTY(QObject* sceneTreeFilter READ scene_tree_filter CONSTANT)
+    // The inspector: the selected entity's rows, `entityName`, `stale`
+    Q_PROPERTY(QObject* inspector READ inspector CONSTANT)
+    // The statistics overlay's text: `scene`, `representation`, `gpu`
+    Q_PROPERTY(QObject* statistics READ statistics CONSTANT)
 
 public:
     // `configuration_path` is where the configuration is written back (12.16). With `demo_scene` (--demo-scene), the
@@ -147,6 +157,26 @@ public:
         return &simulation_status_;
     }
 
+    QObject* scene_tree() noexcept
+    {
+        return &scene_tree_;
+    }
+
+    QObject* scene_tree_filter() noexcept
+    {
+        return &scene_tree_filter_;
+    }
+
+    QObject* inspector() noexcept
+    {
+        return &inspector_;
+    }
+
+    QObject* statistics() noexcept
+    {
+        return &statistics_;
+    }
+
     // GUI → renderer (12 §4): null until graphics started, and when they couldn't
     avis::visualizer::rendering::frame_loop* frames() noexcept
     {
@@ -207,11 +237,16 @@ private:
     // Where the simulation thread's updates arrive on the GUI thread; outlives the thread
     avis::visualizer::ui::simulation_bridge simulation_updates_;
 
-    // The GUI's side of the presentation state (12 §6): the selection, the View menu, the simulation bar. They post
+    // The GUI's side of the presentation state (12 §6): the selection, the View menu, the simulation bar, the scene
+    // tree (after the View menu, whose category trails it reads), the inspector and the statistics overlay. They post
     // to the simulation thread, which drops what arrives once it's gone.
     avis::visualizer::ui::selection_model selection_;
     avis::visualizer::ui::view_options view_;
     avis::visualizer::ui::simulation_status_model simulation_status_;
+    avis::visualizer::ui::scene_tree_model scene_tree_;
+    avis::visualizer::ui::scene_tree_filter_model scene_tree_filter_;
+    avis::visualizer::ui::inspector_model inspector_;
+    avis::visualizer::ui::statistics_model statistics_;
 
     // Owns the scene (12.6). Stopped first at shutdown (12 §3.4). Null when it couldn't start.
     std::unique_ptr<avis::visualizer::simulation::simulation_thread> simulation_;

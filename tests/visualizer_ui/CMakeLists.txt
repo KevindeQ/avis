@@ -3,7 +3,9 @@
 qt_add_executable(AVIS_VISUALIZER_UI_TESTS
 	main.cpp
 	ui_tests.h
+	test_inspector_model.cpp
 	test_log_model.cpp
+	test_scene_tree_model.cpp
 	test_qt_interop.cpp
 	test_selection_model.cpp
 	test_viewport_renderer.cpp
@@ -21,9 +23,13 @@ qt_add_executable(AVIS_VISUALIZER_UI_TESTS
 	${AVIS_SRC_DIR}/apps/visualizer/ui/simulation_bridge.cpp
 	${AVIS_SRC_DIR}/apps/visualizer/ui/simulation_bridge.h
 
-	# The UI models (12.13), the same way
+	# The UI models (12.13, 12.14), the same way
+	${AVIS_SRC_DIR}/apps/visualizer/ui/inspector_model.cpp
+	${AVIS_SRC_DIR}/apps/visualizer/ui/inspector_model.h
 	${AVIS_SRC_DIR}/apps/visualizer/ui/log_model.cpp
 	${AVIS_SRC_DIR}/apps/visualizer/ui/log_model.h
+	${AVIS_SRC_DIR}/apps/visualizer/ui/scene_tree_model.cpp
+	${AVIS_SRC_DIR}/apps/visualizer/ui/scene_tree_model.h
 	${AVIS_SRC_DIR}/apps/visualizer/ui/selection_model.cpp
 	${AVIS_SRC_DIR}/apps/visualizer/ui/selection_model.h
 )

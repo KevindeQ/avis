@@ -65,6 +65,8 @@ namespace avis::visualizer::ui
         QObject::connect(
             &simulation_, &simulation_bridge::follow_target_updated, this, &camera_controller::on_follow_target);
         QObject::connect(&renderer_, &renderer_bridge::picks_available, this, &camera_controller::on_picks);
+        QObject::connect(
+            &simulation_, &simulation_bridge::selected_entity_updated, this, &camera_controller::on_selected_entity);
     }
 
     void camera_controller::set_frame_loop(rendering::frame_loop* const frames)
@@ -107,8 +109,10 @@ namespace avis::visualizer::ui
         const std::optional<scene::reflected_entity>& selected = simulation_.selected_entity();
         if (!selected || selected->id != selection_.selected_id())
         {
+            pending_frame_ = selection_.selected_id(); // 0: nothing to wait for
             return;
         }
+        pending_frame_ = 0;
         const std::optional<rendering::bounding_sphere> sphere =
             rendering::framing_sphere(selected->world_bounds, selected->world_position);
         if (sphere)
@@ -270,6 +274,23 @@ namespace avis::visualizer::ui
         else
         {
             selection_.clear();
+        }
+    }
+
+    void camera_controller::on_selected_entity()
+    {
+        const std::optional<scene::reflected_entity>& selected = simulation_.selected_entity();
+        if (pending_frame_ == 0 || !selected)
+        {
+            return;
+        }
+        if (pending_frame_ == selection_.selected_id() && selected->id == pending_frame_)
+        {
+            frame_selection();
+        }
+        else if (pending_frame_ != selection_.selected_id())
+        {
+            pending_frame_ = 0; // selected something else meanwhile
         }
     }
 

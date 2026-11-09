@@ -71,6 +71,7 @@ ApplicationWindow {
         property bool simulationBar: true
         property bool bottomPanel: true
         property int bottomTab: 0
+        property bool statisticsOverlay: false
         property var panels // SplitView.saveState() of the side panels and the viewport
         property var bottom // the same for the top area and the bottom tabs
     }
@@ -314,7 +315,13 @@ ApplicationWindow {
             }
             PendingMenuItem { text: "&Exposure…"; reason: root.later }
             MenuSeparator {}
-            PendingMenuItem { text: "Statistics &Overlay"; reason: root.later }
+            Action {
+                // 08 §8.5: the scene statistics, the geometry budget's reduction and the GPU timings
+                text: "Statistics &Overlay"
+                checkable: true
+                checked: layout_settings.statisticsOverlay
+                onToggled: layout_settings.statisticsOverlay = checked
+            }
         }
 
         Menu {
@@ -351,29 +358,33 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 orientation: Qt.Horizontal
 
-                PanelPlaceholder {
+                SceneTree {
                     visible: layout_settings.sceneTree
                     SplitView.preferredWidth: 280
                     SplitView.minimumWidth: 160
-                    title: "Scene Tree"
-                    text: "The scene tree comes with the next task (12.14)."
                 }
 
-                Viewport {
-                    id: viewport
+                Item {
                     SplitView.fillWidth: true
                     SplitView.minimumWidth: 200
+
+                    Viewport {
+                        id: viewport
+                        anchors.fill: parent
+                    }
+
+                    StatisticsOverlay {
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.margins: 8
+                        visible: layout_settings.statisticsOverlay
+                    }
                 }
 
-                PanelPlaceholder {
+                Inspector {
                     visible: layout_settings.inspector
                     SplitView.preferredWidth: 320
                     SplitView.minimumWidth: 160
-                    title: "Inspector"
-                    text: "The inspector comes with the next task (12.14)."
-                    detail: root.selection.hasSelection
-                            ? "Selected: entity 0x" + root.selection.selectedId.toString(16)
-                            : "Nothing selected: click an entity in the viewport."
                 }
             }
 

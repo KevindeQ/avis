@@ -66,7 +66,8 @@ namespace avis::visualizer::ui
         void set_following(bool follow);
 
         // Frames the selected entity (12 §5): its world bounds, or a 2 m sphere around it when it draws nothing.
-        // Does nothing without a selection, or before the simulation thread posted the selected entity's values.
+        // Does nothing without a selection. Before the simulation thread posted the selected entity's values (a
+        // selection made just now, from the scene tree), it frames them when they arrive, unless the selection changed.
         Q_INVOKABLE void frame_selection();
 
         // ---- from the Viewport item: positions in logical pixels from its top-left corner ----
@@ -92,6 +93,7 @@ namespace avis::visualizer::ui
         void change_rig(const std::function<void(rendering::camera_rig&)>& change);
         void on_follow_target();
         void on_picks();
+        void on_selected_entity();
         void update_motion();
 
         simulation_bridge& simulation_;
@@ -99,6 +101,8 @@ namespace avis::visualizer::ui
         selection_model& selection_;
         rendering::frame_loop* frames_ = nullptr;
         rendering::follow_settings settings_;
+        scene::object_id pending_frame_ = 0; // frame_selection() waits for its values
+
         rendering::camera_mode mode_ = rendering::camera_mode::follow; // the default (04 §2.2: visualization.camera)
 
         // Mouse state

@@ -17,6 +17,7 @@
 // GUI thread only.
 
 #include "simulation/simulation_command.h"
+#include "ui/entity_key.h"
 
 #include "avis/scene/scene.h"
 #include "avis/scene/types.h"
@@ -32,8 +33,8 @@ namespace avis::visualizer::ui
     class selection_model final : public QObject
     {
         Q_OBJECT
-        // The selected entity's id, 0 for none. QML gets it as a double, exact for the protocol's ids below 2^53.
-        Q_PROPERTY(quint64 selectedId READ selected_id NOTIFY selection_changed)
+        // The selected entity's id as a decimal string (ui/entity_key.h), "0" for none
+        Q_PROPERTY(QString selectedId READ selected_key NOTIFY selection_changed)
         Q_PROPERTY(bool hasSelection READ has_selection NOTIFY selection_changed)
 
     public:
@@ -45,6 +46,11 @@ namespace avis::visualizer::ui
             return selected_;
         }
 
+        QString selected_key() const
+        {
+            return entity_key(selected_);
+        }
+
         bool has_selection() const noexcept
         {
             return selected_ != 0;
@@ -52,8 +58,14 @@ namespace avis::visualizer::ui
 
         // Selects the entity, or its owner for a hidden helper; 0, or an id the tree doesn't have, clears. Sends
         // nothing when the selection stays the same.
-        Q_INVOKABLE void select(quint64 id);
+        void select(quint64 id);
         Q_INVOKABLE void clear();
+
+        // select() for QML, with the id as a decimal string
+        Q_INVOKABLE void selectId(const QString& id)
+        {
+            select(entity_from_key(id));
+        }
 
         // The simulation thread's tree changes (simulation_bridge::tree_changes_received), oldest first
         void apply_tree_changes(const std::vector<scene::tree_change>& changes);

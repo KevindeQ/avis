@@ -10,16 +10,22 @@ qt_add_executable(AVIS_VISUALIZER
 	visualizer_driver.cpp
 	ui/camera_controller.cpp
 	ui/camera_controller.h
+	ui/inspector_model.cpp
+	ui/inspector_model.h
 	ui/log_model.cpp
 	ui/log_model.h
 	ui/renderer_bridge.cpp
 	ui/renderer_bridge.h
+	ui/scene_tree_model.cpp
+	ui/scene_tree_model.h
 	ui/selection_model.cpp
 	ui/selection_model.h
 	ui/simulation_bridge.cpp
 	ui/simulation_bridge.h
 	ui/simulation_status_model.cpp
 	ui/simulation_status_model.h
+	ui/statistics_model.cpp
+	ui/statistics_model.h
 	ui/view_options.cpp
 	ui/view_options.h
 	ui/viewport_renderer.cpp
@@ -28,10 +34,13 @@ qt_add_executable(AVIS_VISUALIZER
 # The QML files are served at the module's root, next to its qmldir, so they see the module's types and each other
 set(AVIS_VISUALIZER_QML_FILES
 	qml/main.qml
+	qml/Inspector.qml
 	qml/LogPanel.qml
 	qml/PanelPlaceholder.qml
 	qml/PendingMenuItem.qml
+	qml/SceneTree.qml
 	qml/SimulationBar.qml
+	qml/StatisticsOverlay.qml
 )
 foreach(qml_file IN LISTS AVIS_VISUALIZER_QML_FILES)
 	get_filename_component(qml_name "${qml_file}" NAME)

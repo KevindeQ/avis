@@ -711,21 +711,37 @@ flowchart LR
 ## 12.14 Scene tree, inspector, statistics overlay
 12 §6, 08 §7, §8.4, §8.5.
 
-- [ ] `ui/scene_tree_model`, a `QAbstractItemModel`, is built from the `tree_change`s the simulation thread posts:
+- [x] `ui/scene_tree_model`, a `QAbstractItemModel`, is built from the `tree_change`s the simulation thread posts:
   - It shows the hierarchy, names, category icons and a visibility toggle (a presentation command).
   - It hides entities marked `hidden` (helpers with `represents`).
   - It shows the stale marker and a search filter (a proxy model).
   - It populates large groups lazily (`canFetchMore`/`fetchMore` past 500 children).
   - Selecting a row selects the entity, and an outside selection expands the parents and scrolls to the row.
   - Its context menu has *Frame selection* and *Show trail*.
-- [ ] `ui/inspector_model` shows the posted `reflected_entity` (task 10): components with fields and units, properties grouped by dotted keys, the update stamps as *"pose: 1.2 s ago (step 1234)"* relative to the current simulation time, and the world bounds. It's read-only and refreshes at the rate posted (≤ 20 Hz) without resetting the view's expansion state (fine-grained `dataChanged`).
-- [ ] The statistics overlay (*Render* menu) is a QML overlay on the viewport. It shows `scene_statistics` (2 Hz), the representation's reduction level and the renderer's GPU timings (4 Hz).
+
+  *As implemented:* `SceneTree.qml` is a `TreeView` over `scene_tree_filter_model` over `scene_tree_model`. The category icons are coloured letter badges (Gr, V, S, O, Ge, H). What's under a hidden entity is hidden too. A parent shows 500 children, then 500 per `fetchMore`; the last row shown has a `more` role, and its delegate fetches the next page when it's created. The search shows every child while it's active, so it covers the whole scene. The stale marker comes from the bridge's new `stale_changes_received`. The context menu also has *Visible*. A double-click selects and frames; `camera_controller::frame_selection` now waits for the new selection's posted values instead of doing nothing. Entity ids go to QML as decimal strings (`ui/entity_key.h`): the demo scene's ids are above 2^56, which a QML number can't hold, and the tree's clicks selected nothing until then. Children are listed in the order they appeared.
+- [x] `ui/inspector_model` shows the posted `reflected_entity` (task 10): components with fields and units, properties grouped by dotted keys, the update stamps as *"pose: 1.2 s ago (step 1234)"* relative to the current simulation time, and the world bounds. It's read-only and refreshes at the rate posted (≤ 20 Hz) without resetting the view's expansion state (fine-grained `dataChanged`).
+
+  *As implemented:* a tree of sections: *updates* (created, pose, properties, geometry, latest), the components, *properties* and *bounds* (with the world position). The time is the simulation bar's (`simulation_status::time`). An update for the same entity is merged by row keys: changed values are `dataChanged`, new and gone rows are inserted and removed, nothing is reset. Another entity resets the model, and `Inspector.qml` expands it fully. The reflected `update_stamp` component is skipped, since the updates section shows the same thing relative to the time. The header shows the name, the id and a *stale* flag.
+- [x] The statistics overlay (*Render* menu) is a QML overlay on the viewport. It shows `scene_statistics` (2 Hz), the representation's reduction level and the renderer's GPU timings (4 Hz).
+
+  *As implemented:* `StatisticsOverlay.qml` over the viewport's top-left corner, toggled by *Render → Statistics Overlay* and kept with the layout (`QSettings`). `ui::statistics_model` formats three sections: the scene (step, entities per category, instances, assets, geometry bytes, labels and trails, the two timings), the representation (budget use, reduction steps or *none*), and the renderer (frames rendered, skipped and failed, the GPU total of the timed passes and the six slowest). The other *Render* entries stay pending until 12.15.
 
 **Tests** (`AVIS_VISUALIZER_UI_TESTS`):
-- [ ] The tree model passes `QAbstractItemModelTester` under 10,000 random added, removed, moved and renamed changes, and matches a reference tree.
-- [ ] Hidden entities never appear.
-- [ ] Lazy population: a group of 5,000 children fetches in pages.
-- [ ] The inspector model keeps the row identity across value updates (no `modelReset`), and formats the stamps relative to a given time.
+- [x] The tree model passes `QAbstractItemModelTester` under 10,000 random added, removed, moved and renamed changes, and matches a reference tree.
+
+  *As implemented:* `test_scene_tree_model.cpp`, seeded, in batches of 1 to 60 changes, with a tester on the model and one on the search proxy, whose text switches on and off every 1,000 changes. At the end every page is fetched and each parent's children (ids and names) are compared with the reference's. The tester found that `canFetchMore` must be false while rows are being inserted or removed: it fetches during the change, which announced the same row twice.
+- [x] Hidden entities never appear.
+
+  *As implemented:* a label helper with something under it, hidden, unhidden, hidden again, the child moved out, and the whole subtree removed with its owner. The random test checks it too.
+- [x] Lazy population: a group of 5,000 children fetches in pages.
+
+  *As implemented:* 500 rows, then nine fetches of 500 (one insertion each), the `more` role on the last row shown, a late child waiting for a fetch, `index_of` fetching up to a deep row, and the search fetching everything. Also: the visibility and trail toggles send their commands once, trails fall back to the category, and the stale marker.
+- [x] The inspector model keeps the row identity across value updates (no `modelReset`), and formats the stamps relative to a given time.
+
+  *As implemented:* `test_inspector_model.cpp`, with the tester: the formatting of stamps and values, the sections, the dotted grouping and the skipped `update_stamp` component; persistent indexes surviving a value update (one `dataChanged`) and a property coming and going (rows inserted and removed); the stamps following `set_time` in place; another entity resetting.
+- [x] Not in the original list: a manual run with `--demo-scene`. The tree lists the scene, a click on a row selects it (outline in the viewport, the inspector filled), a click on the arrow expands, and picking a camera frustum in the viewport expands `ego_vehicle` and highlights `image_01`. The overlay shows live numbers. No QML warnings, exit code 0. The context menu, the search box and the visibility check boxes weren't tried by hand.
+- [x] Not in the original list: `avis_visualizer_ui_tests -class <name>` runs one Qt Test class. Each class rewrites the `-o` file, so this is how to read one class's output.
 
 ## 12.15 Render debug panel and screenshots
 12 §6, §6.3, 11 §11, §12.1.

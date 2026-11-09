@@ -85,6 +85,9 @@ visualizer_driver::visualizer_driver(
     selection_{ [this](avis::visualizer::simulation::simulation_command command) { post(std::move(command)); } },
     view_{ avis::visualizer::representation::presentation_state::from_settings(configuration_.representation),
            [this](avis::visualizer::simulation::simulation_command command) { post(std::move(command)); } },
+    scene_tree_{ [this](avis::visualizer::simulation::simulation_command command) { post(std::move(command)); },
+                 [this](const avis::scene::entity_category category)
+                 { return view_.trails(static_cast<int>(category)); } },
     camera_{ simulation_updates_, renderer_updates_, selection_ }
 {
     Q_ASSERT(instance == nullptr);
@@ -104,7 +107,48 @@ visualizer_driver::visualizer_driver(
         &simulation_updates_,
         &avis::visualizer::ui::simulation_bridge::status_updated,
         &simulation_status_,
-        [this]() { simulation_status_.set_status(simulation_updates_.status()); });
+        [this]()
+        {
+            simulation_status_.set_status(simulation_updates_.status());
+            inspector_.set_time(simulation_updates_.status().time);
+        });
+
+    // The scene tree and the inspector (12.14), and the statistics overlay
+    using bridge = avis::visualizer::ui::simulation_bridge;
+    scene_tree_filter_.set_tree(&scene_tree_);
+    QObject::connect(
+        &simulation_updates_,
+        &bridge::tree_changes_received,
+        &scene_tree_,
+        &avis::visualizer::ui::scene_tree_model::apply_tree_changes);
+    QObject::connect(
+        &simulation_updates_,
+        &bridge::stale_changes_received,
+        &scene_tree_,
+        &avis::visualizer::ui::scene_tree_model::apply_stale_changes);
+    const auto update_stale = [this]()
+    { inspector_.set_stale(inspector_.has_entity() && simulation_updates_.stale(inspector_.entity_id())); };
+    QObject::connect(
+        &simulation_updates_,
+        &bridge::selected_entity_updated,
+        &inspector_,
+        [this, update_stale]()
+        {
+            inspector_.set_entity(simulation_updates_.selected_entity());
+            update_stale();
+        });
+    QObject::connect(&simulation_updates_, &bridge::stale_updated, &inspector_, update_stale);
+    QObject::connect(
+        &simulation_updates_,
+        &bridge::statistics_updated,
+        &statistics_,
+        [this]()
+        { statistics_.set_scene(simulation_updates_.statistics(), simulation_updates_.representation_statistics()); });
+    QObject::connect(
+        &renderer_updates_,
+        &avis::visualizer::ui::renderer_bridge::debug_information_updated,
+        &statistics_,
+        [this]() { statistics_.set_frame(renderer_updates_.debug_information()); });
 
     load_vehicle_proxy();
     start_simulation(demo_scene);
