@@ -140,6 +140,7 @@ target_sources(AVIS_LIB
 
 		scene/assets/asset_cache.cpp
 		scene/assets/gltf_import.cpp
+		scene/assets/image.cpp
 		scene/assets/mesh_builder.cpp
 		scene/assets/mesh_data.cpp
 		scene/assets/wic_decoder.cpp

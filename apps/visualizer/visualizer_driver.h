@@ -115,6 +115,9 @@ private:
     // Loads data/assets/vehicle_proxy.glb when it exists (08 §5.1); the representation task adds the file
     void load_vehicle_proxy();
 
+    // The label font atlas at the screen's scale, or null (logged) when it's missing or broken
+    std::shared_ptr<const avis::visualizer::representation::font_atlas> load_label_font() const;
+
     // On the GUI thread, with what read_qt_adapter found on the render thread: creates the render system on Qt's
     // adapter, the shared frame rings, then the completion notifier. A failure is the startup error (12 §7).
     void start_graphics(const std::optional<avis::visualizer::ui::qt_adapter>& adapter);

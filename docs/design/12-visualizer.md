@@ -51,6 +51,7 @@ apps/visualizer/
     dynamic_mesh.{h,cpp}           # a budgeted mesh and its helper; the progressive shuffle
     geometry_representation.{h,cpp}  # belief geometry chunks
     lidar_representation.{h,cpp}   # lidar sweeps → point meshes
+    font_atlas.{h,cpp}             # the label font atlas: metrics, loading at 1x or 2x (08 §8.1)
     label_representation.{h,cpp}   # labels → glyph-quad meshes on the font atlas (08 §8.1)
     trail_representation.{h,cpp}   # trails → chunked world-space line meshes (08 §8.2)
     stale_representation.{h,cpp}   # dimmed material variants for stale entities (08 §8.4)
@@ -364,6 +365,13 @@ The **scene representation** (`avis::visualizer::representation`, `apps/visualiz
 > - **Belief geometry chunks** are helper children at the chunk's origin. Changes are found by an XXH3 hash of each chunk, so rewriting one chunk rebuilds only that one. Vertex colours replace the style's colour.
 > - **Lidar sweeps** are helpers under `helpers` at their capture pose, so they stay put while the vehicle moves, and represent the lidar. They're lit points without shadows.
 > - **The lidar colour mode and point size** are `presentation_state::lidar`, the scenario's `visualization.lidar`, changed by the `set_lidar_view` presentation command (§4.1) in any clock state.
+>
+> **As implemented** (task 12.10, `representation/font_atlas.h`, `label_representation.h`):
+> - **The font is Noto Sans** (OFL), baked by `dt font-atlas` into `data/assets/fonts/labels*` at 14 px, the default `pixel_height`. The controller loads the atlas at startup, 2× above a device pixel ratio of 1.25, and hands it to the representation, which makes its texture and one material for every label (unlit, blended, the atlas times vertex colours). Without the atlas, labels aren't drawn.
+> - **The representation owns Driver entities' `label` components**, adding and removing them by category from the templates and the *View* toggles.
+> - **A label sits above its anchor**, centred, with the background from the descender to the cap height. Text and background colours are vertex colours.
+> - **Throttled text** waits at most 250 ms; `scene_representation::next_due()` makes the simulation loop republish when it's due, so a paused scene shows the last value.
+> - **Labels beyond `maximum_count`** lose `instance_flags::visible` on their helpers; the nearest to the primary vehicle stay.
 - All visual choices that the Driver doesn't specify (edge widths, lidar colouring, which helpers are visible from the *View* menu) live here, so changing how something looks never touches the renderer.
 - Configuration (`visualizer.yaml` → `representation`):
   ```yaml

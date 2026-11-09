@@ -5,6 +5,7 @@
 #include "rendering/render_system.h"
 #include "rendering/renderer_shaders.h"
 #include "rendering/shared_frame_ring.h"
+#include "representation/font_atlas.h"
 #include "ui/viewport_item.h"
 #include "ui/viewport_renderer.h"
 
@@ -15,6 +16,7 @@
 #include "avis/threading/parallel_helpers.h"
 
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QJSEngine>
 #include <QMetaObject>
 #include <QQmlEngine>
@@ -318,10 +320,47 @@ void visualizer_driver::post(avis::visualizer::simulation::simulation_command co
     }
 }
 
+std::shared_ptr<const avis::visualizer::representation::font_atlas> visualizer_driver::load_label_font() const
+{
+    namespace representation = avis::visualizer::representation;
+
+    // The atlas at the primary screen's scale (12.10): 2x on a high-DPI screen. A window moved to another screen
+    // keeps it; the labels' size in pixels follows the window's ratio either way.
+    const QScreen* const screen = QGuiApplication::primaryScreen();
+    const float device_pixel_ratio = screen != nullptr ? static_cast<float>(screen->devicePixelRatio()) : 1.0f;
+
+    // The metrics file decides where the atlas is: under the working directory, then next to the executable
+    const std::filesystem::path& base = configuration_.representation.labels.font;
+    const std::filesystem::path metrics = find_data_file(representation::font_metrics_path(base));
+    if (metrics.empty())
+    {
+        avis::log::get("visualizer")
+            ->warn("no label font ({}): labels aren't drawn", representation::font_metrics_path(base).string());
+        return nullptr;
+    }
+    std::filesystem::path found = metrics;
+    found.replace_extension();
+    avis::result<representation::font_atlas> atlas = representation::load_font_atlas(found, device_pixel_ratio);
+    if (!atlas)
+    {
+        avis::log::get("visualizer")
+            ->error("the label font could not be loaded, labels aren't drawn: {}", atlas.error());
+        return nullptr;
+    }
+    avis::log::get("visualizer")
+        ->info(
+            "loaded the label font {} at {}x for a device pixel ratio of {}",
+            found.string(),
+            atlas->scale,
+            device_pixel_ratio);
+    return std::make_shared<const representation::font_atlas>(std::move(*atlas));
+}
+
 void visualizer_driver::start_simulation(const bool demo_scene)
 {
     avis::visualizer::simulation::simulation_settings settings{
         .representation = configuration_.representation,
+        .label_font = load_label_font(),
         .demo_scene = demo_scene,
     };
     auto started = avis::visualizer::simulation::simulation_thread::start(

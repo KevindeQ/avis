@@ -3,10 +3,12 @@
 
 add_library(AVIS_VISUALIZER_REPRESENTATION STATIC
 	dynamic_mesh.cpp
+	font_atlas.cpp
 	geometry_budget.cpp
 	geometry_representation.cpp
 	helper_geometry.cpp
 	helper_parts.cpp
+	label_representation.cpp
 	lidar_representation.cpp
 	material_cache.cpp
 	presentation_state.cpp

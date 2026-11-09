@@ -10,6 +10,7 @@
 //   drive it on the test thread with a made-up clock.
 // - simulation_thread runs a simulation_loop on a thread from a thread pool, fed by a command_queue.
 
+#include "representation/font_atlas.h"
 #include "representation/presentation_state.h"
 #include "representation/scene_representation.h"
 #include "simulation/command_queue.h"
@@ -50,6 +51,7 @@ namespace avis::visualizer::simulation
         representation::representation_settings representation; // visualizer.yaml's `representation`
         scene::environment_settings environment; // until a scenario sets its `visualization`
         representation::lidar_view lidar; // the same section's lidar colouring
+        std::shared_ptr<const representation::font_atlas> label_font; // loaded at startup; null: no labels
         bool demo_scene = false; // --demo-scene: the demo scene ticks at 10 Hz
     };
 
@@ -88,7 +90,8 @@ namespace avis::visualizer::simulation
         // Does what's due at `now`: a demo tick, a coalesced republish, then the GUI's updates
         void update(clock::time_point now);
 
-        // When update() has something to do next, at the latest the next statistics
+        // When update() has something to do next, at the latest the next statistics. Work the representation
+        // deferred (next_due) counts too: a republish then shows it without a tick.
         clock::time_point next_due() const noexcept;
 
         // For tests, and for the thread: the scene and the state the commands set. Owned by this thread.

@@ -176,6 +176,14 @@ namespace avis::visualizer::simulation
             }
         }
 
+        // The representation's deferred work (a throttled label text) is due: republish at once
+        if (const auto due = representation_ != nullptr ? representation_->next_due() : std::nullopt;
+            due && now >= *due && !dirty_)
+        {
+            dirty_ = true;
+            dirty_since_ = now - republish_interval;
+        }
+
         if (dirty_ && now >= dirty_since_ + republish_interval)
         {
             republish();
@@ -198,6 +206,10 @@ namespace avis::visualizer::simulation
         if (selected_pending_)
         {
             due = std::min(due, last_selected_post_ + selected_interval);
+        }
+        if (const auto deferred = representation_ != nullptr ? representation_->next_due() : std::nullopt)
+        {
+            due = std::min(due, *deferred);
         }
         return due;
     }
@@ -544,7 +556,7 @@ namespace avis::visualizer::simulation
                 // Before the loop, which detaches it when it goes. Without one, nothing semantic is drawn.
                 std::unique_ptr<representation::representation_system> representation;
                 if (result<std::unique_ptr<representation::representation_system>> created =
-                        representation::representation_system::create(assets))
+                        representation::representation_system::create(assets, { .font = settings.label_font }))
                 {
                     representation = std::move(*created);
                 }

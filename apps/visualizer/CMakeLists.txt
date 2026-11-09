@@ -44,6 +44,25 @@ qt6_add_shaders(AVIS_VISUALIZER "shaders"
         "${AVIS_VISUALIZER_QT_SHADER_DIRECTORY}/fullscreen_texture.frag"
 )
 
+# The label font atlas (08 §8.1, 13 §5): baked by `dt font-atlas`, checked in under data/assets/fonts/, and deployed
+# next to the executable with the font's licence
+set(AVIS_VISUALIZER_FONT_SOURCE_DIRECTORY "${AVIS_SRC_DIR}/data/assets/fonts")
+set(AVIS_VISUALIZER_FONT_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/data/assets/fonts")
+set(AVIS_VISUALIZER_FONT_OUTPUTS "")
+foreach(font_file IN ITEMS labels.json labels.png labels@2x.png OFL.txt)
+	add_custom_command(
+		OUTPUT "${AVIS_VISUALIZER_FONT_OUTPUT_DIRECTORY}/${font_file}"
+		COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+			"${AVIS_VISUALIZER_FONT_SOURCE_DIRECTORY}/${font_file}"
+			"${AVIS_VISUALIZER_FONT_OUTPUT_DIRECTORY}/${font_file}"
+		DEPENDS "${AVIS_VISUALIZER_FONT_SOURCE_DIRECTORY}/${font_file}"
+		COMMENT "Deploying the label font's ${font_file}"
+		VERBATIM)
+	list(APPEND AVIS_VISUALIZER_FONT_OUTPUTS "${AVIS_VISUALIZER_FONT_OUTPUT_DIRECTORY}/${font_file}")
+endforeach()
+add_custom_target(AVIS_VISUALIZER_FONTS DEPENDS ${AVIS_VISUALIZER_FONT_OUTPUTS})
+add_dependencies(AVIS_VISUALIZER AVIS_VISUALIZER_FONTS)
+
 target_compile_features(AVIS_VISUALIZER
 	PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
 

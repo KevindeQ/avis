@@ -167,6 +167,7 @@ target_sources(AVIS_TESTS
 		visualizer/rendering/test_view.cpp
 		visualizer/test_representation_budget.cpp
 		visualizer/test_representation_geometry.cpp
+		visualizer/test_representation_labels.cpp
 		visualizer/test_representation_shapes.cpp
 		visualizer/test_simulation_thread.cpp
 		visualizer/test_visualizer_configuration.cpp)
@@ -223,6 +224,11 @@ get_target_property(AVIS_TEST_RENDERER_SHADER_DIRECTORY AVIS_VISUALIZER_RENDERIN
 target_compile_definitions(AVIS_TESTS
 	PRIVATE
 		AVIS_TEST_RENDERER_SHADER_DIRECTORY="${AVIS_TEST_RENDERER_SHADER_DIRECTORY}")
+
+# The label tests load the checked-in font atlas (docs/tasks/12-visualizer.md §12.10)
+target_compile_definitions(AVIS_TESTS
+	PRIVATE
+		AVIS_TEST_FONT_DIRECTORY="${CMAKE_SOURCE_DIR}/data/assets/fonts")
 
 # test_scene_gltf.cpp loads its fixtures (Khronos sample models, hand-written invalid files) from the source tree
 target_compile_definitions(AVIS_TESTS

@@ -10,6 +10,9 @@
 #include "avis/scene/scene.h"
 #include "avis/scene/types.h"
 
+#include <chrono>
+#include <optional>
+
 namespace avis::visualizer::representation
 {
     struct presentation_state;
@@ -47,6 +50,13 @@ namespace avis::visualizer::representation
         virtual representation_statistics statistics() const noexcept
         {
             return {};
+        }
+
+        // When update() has deferred work that is due without a tick (a label's throttled text, 08 §8.1), on the
+        // steady clock; nullopt when there's none. The simulation loop republishes then.
+        virtual std::optional<std::chrono::steady_clock::time_point> next_due() const noexcept
+        {
+            return std::nullopt;
         }
 
     protected:

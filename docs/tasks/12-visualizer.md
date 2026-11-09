@@ -535,23 +535,55 @@ flowchart LR
 ## 12.10 Representation: labels and the font atlas
 08 §8.1, §8.6, 12 §9, 13 §5.
 
-- [ ] Choose the font (08 §8.6, open): a licence that allows redistribution (OFL) and Latin-1 plus `·`, `±`, `°`, `–`.
-- [ ] `dt font-atlas` in `tools/data-trace` (13 §5). It bakes the font to `data/assets/fonts/labels.png`, `labels@2x.png` and `labels.json` (glyph metrics: advance, bearing, uv rectangle, plus kerning pairs for the glyph set). The output is checked in, with the font's licence next to it.
-- [ ] Load the atlas at startup into the asset cache as a texture with an unlit, alpha-blended material, choosing 1× or 2× by the screen's device pixel ratio.
-- [ ] `label_representation`:
+- [x] Choose the font (08 §8.6, open): a licence that allows redistribution (OFL) and Latin-1 plus `·`, `±`, `°`, `–`.
+
+  *As implemented:* **Noto Sans** (SIL OFL 1.1, no reserved font name), the variable font from `google/fonts` (`ofl/notosans`, commit `8b0a1d0f`) at its default instance, Regular. The source is `tools/data-trace/resources/fonts/NotoSans-VF.ttf` with its `OFL.txt`, so the atlas can be baked again.
+- [x] `dt font-atlas` in `tools/data-trace` (13 §5). It bakes the font to `data/assets/fonts/labels.png`, `labels@2x.png` and `labels.json` (glyph metrics: advance, bearing, uv rectangle, plus kerning pairs for the glyph set). The output is checked in, with the font's licence next to it.
+
+  *As implemented:* `data_trace/fonts/atlas.py`, run as `uv run --group fonts dt font-atlas` from the repository root. Its dependencies, Pillow and uharfbuzz, are in a `fonts` dependency group, so the build's `dt shader-manifest` doesn't need them.
+  - **Both scales share one layout.** Glyphs are rasterised at 2× on cells aligned to even pixels, and the 1× bitmap is the 2× one reduced by 2, so the uv rectangles in the JSON hold for both. The bitmaps are white with the coverage in alpha.
+  - **Metrics** are in 1× pixels at the em size (14 px, the default `pixel_height`), y up from the baseline. Advances and kerning come from HarfBuzz, unhinted: Pillow's Windows wheels have no Raqm, so without it the font's GPOS kerning would be lost. 192 glyphs and 1212 kerning pairs, in a 256 × 128 atlas at 1×.
+  - **The glyph set** is printable ASCII, U+00A0 to U+00FF (which holds `·`, `±` and `°`) and `–`. A glyph missing from the font fails the bake.
+  - A 4 × 4 opaque block in the atlas gives the background quads their texels, so one material draws a whole label.
+  - Tests: `tests/fonts/test_atlas.py` (the metrics, kerning from the font, both bitmaps against the JSON, a missing glyph).
+- [x] Load the atlas at startup into the asset cache as a texture with an unlit, alpha-blended material, choosing 1× or 2× by the screen's device pixel ratio.
+
+  *As implemented:* `representation/font_atlas.h/.cpp`.
+  - **The controller loads it** (`visualizer_driver::load_label_font`): `representation.labels.font` found under the working directory or next to the executable, 2× above a device pixel ratio of 1.25 on the primary screen. It goes to the simulation thread in `simulation_settings::label_font`, and `representation_system::create` makes the texture (RGBA8 sRGB, one mip: mips would bleed between glyphs) and the material. A missing or broken atlas is logged, and labels aren't drawn.
+  - **`parse_font_metrics`** is strict, like the shader manifest's parser: positions and key paths, a repeated glyph, a uv rectangle outside [0, 1] and kerning for unknown glyphs are errors. JSON is read with yaml-cpp.
+  - **PNG decoding** goes through a new public `scene::decode_image` (`avis/scene/assets/image.h`), a thin wrapper over the glTF import's WIC decoder, which stays private.
+  - The build copies the atlas and `OFL.txt` to `<bin>/data/assets/fonts/` (target `AVIS_VISUALIZER_FONTS`).
+- [x] `label_representation`:
   - adds `label` components per category from `representation.labels.templates`, when labels are enabled for the category (*View* menu)
   - formats the text with `scene::format_label` (task 10)
   - lays out glyph quads in pixels relative to the anchor, plus a background quad
   - caches the mesh by text and style, rebuilding it only when the text changes and at most every 250 ms per label
   - creates a child helper at `anchor_offset` (default: the top of the display shape plus 0.3 m), in `overlay_on_top`, `screen_aligned`, not pickable, with the style's `maximum_view_distance` and a `layer_priority` above the box edges
-- [ ] `labels.maximum_count`: only the nearest labels to the primary vehicle are kept; the others' helpers are hidden.
+
+  *As implemented:* `representation/label_representation.h/.cpp`.
+  - **The representation owns the `label` components of Driver entities:** each update gives one to every Driver entity whose category is on in `presentation_state::labels` and has a template, and removes it otherwise. A `label` on another entity is drawn but left alone.
+  - **Layout:** the text is centred on the anchor, with the background's bottom edge on it, so the label sits above its entity. The background spans the descender to the cap height (the `H` glyph), not the ascender, which Noto Sans makes tall for accents, plus 4 × 2 px of padding at 14 px. A space advances without a quad, and a codepoint the atlas lacks draws `?`. Text and background colours are vertex colours (sRGB), under one shared material: unlit, blended, double-sided, the atlas times the vertex colours.
+  - **Throttling** applies to text changes only: a new label or a new style is built at once. A deferred text is reported by `scene_representation::next_due()`, which the simulation loop folds into its own due time and answers with a republish, so the last value shows even while paused. The time comes from `representation_options::clock` (the steady clock), which tests make up.
+  - **Anchor:** the top of the display shape is half the extent's height for a box (centred), the full height for the vehicle proxy and the axes (standing on the origin), and 0 for a frustum or no shape.
+  - `part_specification` gained `layer_priority` and `maximum_view_distance`. Labels have priority 1, above the box edges' 0.
+- [x] `labels.maximum_count`: only the nearest labels to the primary vehicle are kept; the others' helpers are hidden.
+
+  *As implemented:* by the owner's world position, against the entity with `vehicle::primary` (the origin without one); ties go to the lower id, so the choice doesn't depend on map order. Hidden helpers keep their meshes and lose `instance_flags::visible`; the simulation loop's `visibility` stays its own.
 
 **Tests** (`test_representation_labels.cpp`, `[visualizer][unit]`, plus a `[visualizer]` render check):
-- [ ] Layout: `"car 1042"` has eight glyph quads plus a background, advancing by the metrics, with the kerning applied.
-- [ ] Rebuild throttling: a speed changing every 100 ms rebuilds the mesh at most every 250 ms, and an unchanged text never rebuilds it (08 §10).
-- [ ] With 300 labelled objects and `maximum_count` 200, the 200 nearest are visible.
-- [ ] An empty template adds no label.
-- [ ] `[visualizer]`: a label renders at a constant pixel height at 5 m and 50 m and isn't drawn beyond `maximum_view_distance` (through task 11's fixture).
+- [x] Layout: `"car 1042"` has eight glyph quads plus a background, advancing by the metrics, with the kerning applied.
+
+  *As implemented:* **seven** glyph quads plus the background: the space advances but has no ink, so it gets no quad. Checked with hand-made metrics (positions, kerning, the background, colours, the pixel offset, the `?` fallback) and with the checked-in atlas (widths from its advances and kerning, quad sizes from its glyphs).
+- [x] Rebuild throttling: a speed changing every 100 ms rebuilds the mesh at most every 250 ms, and an unchanged text never rebuilds it (08 §10).
+
+  *As implemented:* over 2 s, rebuilds are at least 250 ms apart; the last value waits, `next_due` names when, and an update then shows it.
+- [x] With 300 labelled objects and `maximum_count` 200, the 200 nearest are visible.
+
+  *As implemented:* also, moving the primary vehicle moves the kept set.
+- [x] An empty template adds no label.
+
+  *As implemented:* with the anchor, layer, flags and material of a label; the *View* toggle per category; and a destroyed entity releasing its label mesh. Also: the checked-in atlas parses and loads at 1× and 2× with the whole glyph set, parse errors carry their position and path, UTF-8 decoding replaces invalid sequences, and without a font nothing is labelled.
+- [x] `[visualizer]`: a label renders at a constant pixel height at 5 m and 50 m and isn't drawn beyond `maximum_view_distance` (through task 11's fixture).
 
 ## 12.11 Representation: trails and staleness
 08 §8.2, §8.4, 12 §9.
@@ -792,7 +824,7 @@ Starts once [task 13](13-network.md) (network), [task 14](14-simulation-core.md)
 - **Interop spike outcome.** Settled by 12.2: on Qt 6.11.1, `afterFrameEnd` follows the submission, so rule 4's direct path is used, and `createFrom` works on a shared texture in `COMMON`, with the hand-back to `COMMON` of rule 4. `test_qt_interop.cpp` re-checks both after a Qt upgrade.
 - **Demo scene.** Settled by 12.6: `simulation/demo_scene` is in 12 §2, and `--demo-scene` turns it on. Part A runs without a Driver, and it stays useful for offline UI work and screenshots in docs.
 - **Follow camera pose.** 12 §5 says following uses "the interpolated vehicle pose at render rate". The camera is GUI state, but the interpolation happens in the renderer's extraction. Proposed: the frame loop computes the follow camera after extraction, from the target's interpolated instance, so the camera and the drawn vehicle never disagree. The GUI sends only the mode, target and orbit offset.
-- **Font.** The label font is still open (08 §8.6). It needs an OFL-style licence and the glyph set listed there.
+- **Font.** Settled by 12.10: Noto Sans (OFL), baked by `dt font-atlas`.
 - **Vehicle proxy.** `data/assets/vehicle_proxy.glb` needs a model with a redistributable licence, or a simple procedural mesh built with `mesh_builder`. Recommended: the procedural mesh first (no licence question), with a glTF later.
 - **Representation change tracking.** Re-running the representation for every entity each tick is simplest, but costs O(entities). EnTT observers on the semantic components give the changed set. Recommended: observers from the start, since lidar and geometry updates arrive every tick.
 - **Lockstep tests without a Driver.** Part B's coordinator tests need a Driver-side counterpart. Either the network task provides a fake Driver (a queryable answering the protocol) or the tests use the real Driver binary. Recommended: a fake Driver in `tests/helpers/`, written with the network task.

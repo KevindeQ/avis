@@ -13,15 +13,20 @@
 // The dynamic meshes (belief geometry chunks, lidar sweeps) share the geometry budget (12 §9.1): whenever one of them
 // changes, the budget plans them all, and its reduction level comes back through statistics().
 //
+// Labels (label_representation) are drawn when the options carry a font atlas. Their text rebuilds are throttled on
+// the options' clock, and next_due() says when a deferred one is due.
+//
 // The selection and visibility flags are the simulation loop's: it applies them after this, to each entity and every
 // helper that represents it (task 12.6).
 //
-// Labels, trails and staleness follow in 12.10–12.11. Owned by the simulation thread: the one that first calls
+// Trails and staleness follow in 12.11. Owned by the simulation thread: the one that first calls
 // update(), checked in debug builds.
 
+#include "representation/font_atlas.h"
 #include "representation/geometry_budget.h"
 #include "representation/geometry_representation.h"
 #include "representation/helper_geometry.h"
+#include "representation/label_representation.h"
 #include "representation/lidar_representation.h"
 #include "representation/material_cache.h"
 #include "representation/representation_settings.h"
@@ -35,6 +40,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -43,11 +49,21 @@
 
 namespace avis::visualizer::representation
 {
+    struct representation_options
+    {
+        // The label font, loaded at startup (load_font_atlas); null: no labels
+        std::shared_ptr<const font_atlas> font;
+
+        // The time for label throttling; the steady clock when empty. Tests make it up.
+        std::function<std::chrono::steady_clock::time_point()> clock;
+    };
+
     class representation_system final : public scene_representation
     {
     public:
-        // Creates the shared library in the cache, which must outlive this object
-        static result<std::unique_ptr<representation_system>> create(scene::asset_cache& assets);
+        // Creates the shared library and the label material in the cache, which must outlive this object
+        static result<std::unique_ptr<representation_system>>
+            create(scene::asset_cache& assets, representation_options options = {});
 
         // Disconnects from a scene it's still attached to; the helpers stay in that scene
         ~representation_system() override;
@@ -64,6 +80,11 @@ namespace avis::visualizer::representation
         representation_statistics statistics() const noexcept override
         {
             return { .geometry = reduction_ };
+        }
+
+        std::optional<std::chrono::steady_clock::time_point> next_due() const noexcept override
+        {
+            return labels_->next_due();
         }
 
         const shared_assets& shared() const noexcept
@@ -92,6 +113,11 @@ namespace avis::visualizer::representation
             return lidar_;
         }
 
+        const label_representation& labels() const noexcept
+        {
+            return *labels_;
+        }
+
         // The budget's last plan
         const geometry_reduction& reduction() const noexcept
         {
@@ -110,7 +136,11 @@ namespace avis::visualizer::representation
         }
 
     private:
-        representation_system(scene::asset_cache& assets, std::unique_ptr<shared_assets> shared);
+        representation_system(
+            scene::asset_cache& assets,
+            std::unique_ptr<shared_assets> shared,
+            std::unique_ptr<label_representation> labels,
+            std::function<std::chrono::steady_clock::time_point()> clock);
 
         void attach(scene::scene& scene);
         void disconnect() noexcept;
@@ -135,6 +165,8 @@ namespace avis::visualizer::representation
         geometry_representation geometry_;
         lidar_representation lidar_;
         helper_geometry helpers_;
+        std::unique_ptr<label_representation> labels_;
+        std::function<std::chrono::steady_clock::time_point()> clock_;
 
         scene::scene* scene_ = nullptr; // the attached scene
         std::thread::id owner_thread_;

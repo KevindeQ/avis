@@ -428,7 +428,7 @@ Applied:
 - **13 §5:** `dt font-atlas` bakes the label font to `data/assets/fonts/labels*.png` plus glyph metrics, at 1× and 2× for high-DPI screens. The output is checked in, so the build doesn't run it.
 - **99:** Q-08 points at trails.
 
-Open: which font to use. It needs a licence that allows redistribution (the SIL Open Font License, for example) and a glyph set covering Latin-1 plus `·`, `±`, `°` and `–`.
+Settled (task 12.10): **Noto Sans**, under the SIL Open Font License, which covers Latin-1 plus `·`, `±`, `°` and `–`. Its licence is checked in next to the atlas.
 
 ## 9. Interface
 

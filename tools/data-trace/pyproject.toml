@@ -18,3 +18,7 @@ dt = "data_trace.main_cli:main"
 dev = [
     "pytest>=9.1.1",
 ]
+fonts = [
+    "pillow>=11",
+    "uharfbuzz>=0.50",
+]

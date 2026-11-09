@@ -11,6 +11,7 @@
 #include "avis/scene/scene.h"
 #include "avis/scene/types.h"
 
+#include <cstdint>
 #include <vector>
 
 namespace avis::visualizer::representation
@@ -22,6 +23,8 @@ namespace avis::visualizer::representation
         std::vector<scene::material_handle> materials;
         scene::draw_layer layer = scene::draw_layer::world;
         avis::flags<scene::instance_flags> flags = scene::default_instance_flags;
+        std::uint8_t layer_priority = 0;
+        float maximum_view_distance = 0.0f; // metres; 0 = unlimited
         scene::transform local;
     };
 

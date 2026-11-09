@@ -4,6 +4,12 @@ class ConfigurationError(RuntimeError):
     """
 
 
+class FontAtlasError(RuntimeError):
+    """
+    Raised when a font can't be baked into a label atlas
+    """
+
+
 class ShaderManifestError(RuntimeError):
     """
     Raised when a shader list, a reflection file or a shader's bindings can't be turned into a manifest

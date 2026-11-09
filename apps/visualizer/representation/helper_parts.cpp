@@ -31,7 +31,10 @@ namespace avis::visualizer::representation
             registry.emplace_or_replace<material>(part, material{ .materials = specification.materials });
         }
 
-        render_options wanted{ .layer = specification.layer, .flags = specification.flags };
+        render_options wanted{ .layer = specification.layer,
+                               .layer_priority = specification.layer_priority,
+                               .flags = specification.flags,
+                               .maximum_view_distance = specification.maximum_view_distance };
         if (const render_options* current = registry.try_get<render_options>(part))
         {
             if (current->flags.count(scene::instance_flags::selected) != 0)

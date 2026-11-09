@@ -38,23 +38,41 @@ namespace avis::visualizer::representation
         }
     } // namespace
 
-    result<std::unique_ptr<representation_system>> representation_system::create(scene::asset_cache& assets)
+    result<std::unique_ptr<representation_system>>
+        representation_system::create(scene::asset_cache& assets, representation_options options)
     {
         result<std::unique_ptr<shared_assets>> shared = shared_assets::create(assets);
         if (!shared)
         {
             return std::unexpected(std::move(shared.error()));
         }
-        return std::unique_ptr<representation_system>{ new representation_system{ assets, std::move(*shared) } };
+        result<std::unique_ptr<label_representation>> labels =
+            label_representation::create(assets, std::move(options.font));
+        if (!labels)
+        {
+            return std::unexpected(std::move(labels.error()));
+        }
+        if (!options.clock)
+        {
+            options.clock = [] { return std::chrono::steady_clock::now(); };
+        }
+        return std::unique_ptr<representation_system>{ new representation_system{
+            assets, std::move(*shared), std::move(*labels), std::move(options.clock) } };
     }
 
-    representation_system::representation_system(scene::asset_cache& assets, std::unique_ptr<shared_assets> shared) :
+    representation_system::representation_system(
+        scene::asset_cache& assets,
+        std::unique_ptr<shared_assets> shared,
+        std::unique_ptr<label_representation> labels,
+        std::function<std::chrono::steady_clock::time_point()> clock) :
         shared_{ std::move(shared) },
         materials_{ assets },
         shapes_{ *shared_, materials_ },
         geometry_{ materials_ },
         lidar_{ materials_ },
-        helpers_{ *shared_ }
+        helpers_{ *shared_ },
+        labels_{ std::move(labels) },
+        clock_{ std::move(clock) }
     {}
 
     representation_system::~representation_system()
@@ -111,6 +129,9 @@ namespace avis::visualizer::representation
         {
             plan_budget(scene, std::uint64_t{ settings.geometry.budget_mib } << 20);
         }
+
+        // After the shapes, which the anchors sit on
+        labels_->update(scene, state, clock_());
     }
 
     void representation_system::detach(scene::scene& scene) noexcept
@@ -123,6 +144,7 @@ namespace avis::visualizer::representation
         shapes_.clear();
         geometry_.clear();
         lidar_.clear();
+        labels_->clear();
         helpers_.clear();
         shapes_changed_.clear();
         geometry_changed_.clear();
