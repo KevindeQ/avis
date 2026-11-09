@@ -122,7 +122,7 @@ namespace
         void update()
         {
             world.update_world_transforms();
-            system->update(world, state);
+            system->update(world, state, {});
             world.update_world_transforms();
         }
 
@@ -550,7 +550,7 @@ TEST_CASE("a label renders at a constant pixel height and isn't drawn beyond its
     {
         fixture.world.set_local(*labelled, { .position = { 0.0f, 0.0f, -distance } });
         fixture.world.update_world_transforms();
-        system->update(fixture.world, state);
+        system->update(fixture.world, state, {});
         fixture.publish();
         const avis::tests::rgba8_image image = fixture.render_and_read({ &view, 1 }).front();
         std::uint32_t left = image.width;

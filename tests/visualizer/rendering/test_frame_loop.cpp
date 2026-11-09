@@ -90,6 +90,7 @@ namespace
             const avis::visualizer::representation::representation_statistics&) override
         {}
         void follow_target_changed(const vsim::follow_target&) override {}
+        void stale_changed(std::vector<avis::visualizer::representation::stale_change>) override {}
     };
 
     class recording_frame_sink final : public rendering::frame_sink

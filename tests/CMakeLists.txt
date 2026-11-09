@@ -168,6 +168,7 @@ target_sources(AVIS_TESTS
 		visualizer/test_representation_budget.cpp
 		visualizer/test_representation_geometry.cpp
 		visualizer/test_representation_labels.cpp
+		visualizer/test_representation_trails.cpp
 		visualizer/test_representation_shapes.cpp
 		visualizer/test_simulation_thread.cpp
 		visualizer/test_visualizer_configuration.cpp)

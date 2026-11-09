@@ -77,6 +77,11 @@ namespace
             follows.push_back(target);
         }
 
+        void stale_changed(std::vector<representation::stale_change> changes) override
+        {
+            stale.insert(stale.end(), changes.begin(), changes.end());
+        }
+
         // Every change of `kind` for `id` received so far
         std::size_t count(const scene::tree_change_kind kind, const scene::object_id id) const
         {
@@ -93,6 +98,7 @@ namespace
         std::vector<std::pair<clock_type::time_point, std::optional<scene::reflected_entity>>> selected;
         std::vector<std::pair<clock_type::time_point, scene::scene_statistics>> statistics;
         std::vector<simulation::follow_target> follows;
+        std::vector<representation::stale_change> stale;
 
     private:
         const clock_type::time_point& now_;
@@ -127,7 +133,10 @@ namespace
         fake_representation(const fake_representation&) = delete;
         fake_representation& operator=(const fake_representation&) = delete;
 
-        void update(scene::scene& target, const representation::presentation_state& state) override
+        void update(
+            scene::scene& target,
+            const representation::presentation_state& state,
+            avis::simulation::simulation_duration) override
         {
             ++calls;
             last_stale = state.stale;
@@ -634,6 +643,7 @@ TEST_CASE("simulation thread: runs the loop on a pool thread", "[visualizer][uni
         }
 
         void follow_target_changed(const simulation::follow_target&) override {}
+        void stale_changed(std::vector<representation::stale_change>) override {}
 
         // Waits up to two seconds for `done`
         bool wait_for(const std::function<bool()>& done)

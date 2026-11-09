@@ -17,6 +17,7 @@
 #include <QObject>
 
 #include <optional>
+#include <unordered_set>
 #include <vector>
 
 namespace avis::visualizer::ui
@@ -35,6 +36,7 @@ namespace avis::visualizer::ui
             const scene::scene_statistics& statistics,
             const representation::representation_statistics& representation) override;
         void follow_target_changed(const simulation::follow_target& target) override;
+        void stale_changed(std::vector<representation::stale_change> changes) override;
 
         // ---- GUI thread ----
 
@@ -62,11 +64,18 @@ namespace avis::visualizer::ui
             return follow_;
         }
 
+        // Whether the entity is stale (08 §8.4): the scene tree's marker (12.14) and the selected entity's flag
+        bool stale(const scene::object_id id) const noexcept
+        {
+            return stale_.contains(id);
+        }
+
     Q_SIGNALS:
         void tree_changes_available();
         void selected_entity_updated();
         void statistics_updated();
         void follow_target_updated();
+        void stale_updated();
 
     private:
         std::vector<scene::tree_change> tree_changes_;
@@ -74,6 +83,7 @@ namespace avis::visualizer::ui
         scene::scene_statistics statistics_;
         representation::representation_statistics representation_statistics_;
         simulation::follow_target follow_;
+        std::unordered_set<scene::object_id> stale_;
     };
 } // namespace avis::visualizer::ui
 

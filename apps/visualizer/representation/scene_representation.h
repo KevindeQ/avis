@@ -9,9 +9,11 @@
 
 #include "avis/scene/scene.h"
 #include "avis/scene/types.h"
+#include "avis/simulation/time.h"
 
 #include <chrono>
 #include <optional>
+#include <vector>
 
 namespace avis::visualizer::representation
 {
@@ -29,15 +31,26 @@ namespace avis::visualizer::representation
         friend bool operator==(const representation_statistics&, const representation_statistics&) = default;
     };
 
+    // An entity that became stale or fresh (08 §8.4), for the scene tree's marker and the inspector
+    struct stale_change
+    {
+        scene::object_id id = 0;
+        bool stale = false; // false also when a stale entity was destroyed
+
+        friend bool operator==(const stale_change&, const stale_change&) = default;
+    };
+
     class scene_representation
     {
     public:
         virtual ~scene_representation() = default;
 
-        // On the simulation thread, after the tick's transforms (step 2) or, for a republish, with the transforms of
-        // the last tick. May create, change and destroy helper entities and call set_local on them; the caller
-        // updates the transforms after it (step 5).
-        virtual void update(scene::scene& scene, const presentation_state& state) = 0;
+        // On the simulation thread, after the tick's transforms (step 2) and trails (step 3) or, for a republish, with
+        // the transforms of the last tick. `time` is the simulation time of the snapshot that follows (the tick's, or
+        // the last tick's for a republish); staleness is measured against it. May create, change and destroy helper
+        // entities and call set_local on them; the caller updates the transforms after it (step 5).
+        virtual void update(
+            scene::scene& scene, const presentation_state& state, avis::simulation::simulation_duration time) = 0;
 
         // The scene is about to be destroyed: drop whatever ties this object to it (signal connections). The scene
         // destroys the helpers itself. update() isn't called after this.
@@ -48,6 +61,13 @@ namespace avis::visualizer::representation
 
         // As of the last update()
         virtual representation_statistics statistics() const noexcept
+        {
+            return {};
+        }
+
+        // The entities that became stale or fresh since the last call (08 §8.4); the simulation loop posts them to
+        // the GUI after each publish
+        virtual std::vector<stale_change> take_stale_changes()
         {
             return {};
         }

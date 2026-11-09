@@ -588,23 +588,46 @@ flowchart LR
 ## 12.11 Representation: trails and staleness
 08 §8.2, §8.4, 12 §9.
 
-- [ ] `trail_representation`:
+- [x] `trail_representation`:
   - adds `trail` components per category from `representation.trails`, and per entity from the tree's context menu (presentation command)
   - gives each trailed entity a helper at the world root under `helpers`, named `<name> trail`, hidden from the tree, holding world-space line meshes in the `overlay` layer
   - blocks of 128 samples: completed blocks are immutable, the newest block is rewritten each tick, the oldest when samples expire from it, and consecutive blocks share their boundary sample
   - a `starts_segment` sample breaks the line
   - trail bytes count against the budget and are thinned with belief geometry in step 3 (12 §9.1)
-- [ ] `stale_representation`, when `representation.stale.enabled` is set:
+
+  *As implemented:* `representation/trail_representation.h/.cpp`.
+  - **The representation owns Driver entities' `trail` components**, as it does their labels: each update gives one to every Driver entity whose trail is on (`presentation_state::trail`: its own entry, otherwise its category) and removes it otherwise. An entity switched on from the tree in a category without a duration (`object: 0`) gets `trail_settings`' default of 10 s. A changed duration or spacing is patched in, and the samples stay.
+  - **The `<name> trail` helper holds no mesh.** Each block is a child helper of it with its own mesh (a `dynamic_mesh`), since a helper draws one mesh. All of them represent the entity, so picking a trail selects it and hiding the entity hides its trail.
+  - **Blocks are aligned to the trail's sample sequence:** block k holds samples k × 127 to k × 127 + 127, so 128 with the shared boundary. `scene::update_trails` writes the samples without signals, so every trail is visited at each update; the samples newer than the last one seen are the new ones, and the rest of the count change is what expired. A block is rebuilt only when the samples it holds change, which per tick is the newest and the oldest. A block left with one sample, or only discontinuities, has no mesh.
+  - **Line lists, indexed:** one vertex per sample and a pair of indices per segment, with none into a `starts_segment` sample. Unlit, opaque, in the trail's `line_color` and `line_width` (`material_role::lines`); a new colour or width only swaps the blocks' material.
+  - **The budget** plans blocks as `budget_kind::trail` after the chunks and sweeps. A skipped block keeps its previous version, as a chunk does.
+  - Vehicles have trails by default (`vehicle: 30 s`), so the demo scene now draws the ego's and the ghost's.
+- [x] `stale_representation`, when `representation.stale.enabled` is set:
   - evaluated once per tick over the listed categories
   - an entity whose `update_stamp::latest()` is older than `after_seconds` switches its instances to dimmed material variants (opacity × 0.4, desaturated, one variant per material, cached), and switches back on the next update
   - the tree marker comes through the tree's model (12.14), from a stale flag in the selected-entity and tree data
 
+  *As implemented:* `representation/stale_representation.h/.cpp`.
+  - **The simulation time comes with the update:** `scene_representation::update` gained a `time` argument, the time of the snapshot that follows (the tick's, or the last tick's for a republish). Staleness is measured against it at every update, so a republish gives the tick's answer, and the *View* toggle (`presentation_state::stale`) or new settings apply at once. "Older than" is strict: at exactly `after_seconds` the entity is still fresh.
+  - **It runs last**, after every other part has written its base materials, and swaps the materials of the entity and of every helper that represents it for their variants; when the entity is fresh again it swaps them back. Labels keep theirs: dimmed text is hard to read, and the label pass rewrites its material each update.
+  - **A variant** keeps the base material's settings, with the alpha × 0.4, blended, and the base colour and emissive kept at 30% of their distance from their luminance (`dim`). The cache holds a reference to each variant and to its base, so a stale instance can always go back.
+  - **The stale flag goes to the GUI as changes:** `scene_representation::take_stale_changes()` and a new `gui_sink::stale_changed`, posted after the tree changes of the same publish. A stale entity that is destroyed is posted as fresh. `simulation_bridge` keeps the set and answers `stale(id)` for the tree's marker and the inspector (12.14), rather than a field in the scene library's `tree_change` or `reflected_entity`, which don't know the Visualizer's settings.
+
 **Tests** (`test_representation_trails.cpp`, `[visualizer][unit]`):
-- [ ] 300 samples make three blocks. Per tick, only the newest and the oldest block get new versions (08 §10).
-- [ ] The block boundaries share a sample, so the line has no gaps.
-- [ ] A discontinuity splits the line.
-- [ ] Turning a trail off destroys its helper and meshes.
-- [ ] Staleness: an object switches to the dimmed variant after `after_seconds` and back on the next update. One variant is created per material, not per entity.
+- [x] 300 samples make three blocks. Per tick, only the newest and the oldest block get new versions (08 §10).
+
+  *As implemented:* over ten ticks of one sample in and one out, the middle block keeps its version. Also: the helper's name, owner, place under `helpers` and the blocks' layer and parent; world-space positions; a republish rebuilds nothing; the budget's bytes are the blocks'; and the oldest block goes once only its shared sample is left.
+- [x] The block boundaries share a sample, so the line has no gaps.
+
+  *As implemented:* the blocks together draw each pair of consecutive samples once.
+- [x] A discontinuity splits the line.
+- [x] Turning a trail off destroys its helper and meshes.
+
+  *As implemented:* through the category toggle, with an entity trail on an object getting the default duration. Turned on again, the trail starts empty. Destroying the entity destroys its trail.
+- [x] Staleness: an object switches to the dimmed variant after `after_seconds` and back on the next update. One variant is created per material, not per entity.
+
+  *As implemented:* ten boxes of one colour make two variants (faces and edges); a vehicle outside the stale categories keeps its materials; a republish keeps them dimmed; the changes name the entities; turning staleness off restores every material. A second case checks `dim` alone.
+- [x] Not in the original list: 12.8's demo-scene test now also checks that every vehicle has a drawn trail, with 13 materials, and the other shape tests turn trails off.
 
 ## 12.12 Camera controller and picking
 12 §5.

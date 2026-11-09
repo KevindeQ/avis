@@ -54,7 +54,7 @@ namespace
         void update()
         {
             world.update_world_transforms();
-            system->update(world, state);
+            system->update(world, state, {});
             world.update_world_transforms();
         }
 

@@ -16,6 +16,8 @@
 #include "avis/scene/components/driver.h"
 #include "avis/scene/components/identity.h"
 #include "avis/scene/components/rendering.h"
+#include "avis/scene/components/vehicle.h"
+#include "avis/scene/components/viewing.h"
 #include "avis/scene/scene.h"
 #include "avis/scene/snapshot.h"
 
@@ -70,12 +72,13 @@ namespace
             system = std::move(*created);
             state.grid = false; // only the grid's test wants the helpers
             state.axes_gizmo = false;
+            state.trails.fill(false); // trails have their own tests
         }
 
         void update()
         {
             world.update_world_transforms();
-            system->update(world, state);
+            system->update(world, state, {});
             world.update_world_transforms();
         }
 
@@ -121,6 +124,7 @@ namespace
             const scene::scene_statistics&, const representation::representation_statistics&) override
         {}
         void follow_target_changed(const simulation::follow_target&) override {}
+        void stale_changed(std::vector<representation::stale_change>) override {}
     };
 } // namespace
 
@@ -539,8 +543,16 @@ TEST_CASE("representation: the demo scene runs with every shape drawn", "[visual
         CHECK(world.alive(system->axes_gizmo()));
 
         // The boxes' three colours make three face and three edge materials; the vehicles, ghost and frustums 3 more;
-        // the drivable area, the trajectory and the lidar's points 3 more
-        CHECK(system->materials().size() == 12);
+        // the drivable area, the trajectory and the lidar's points 3 more; the vehicles' trails 1 more (task 12.11)
+        CHECK(system->materials().size() == 13);
+
+        // The vehicles have trails by default, drawn once they've moved (task 12.11)
+        for (const auto [entity, state] : registry.view<vehicle>().each())
+        {
+            CHECK(registry.all_of<trail>(entity));
+            CHECK(world.alive(system->trails().helper(entity)));
+            CHECK(system->trails().block_count(entity) > 0);
+        }
 
         // Reset keeps the grid and the gizmo, under the helpers group; the demo's next tick draws its entities again
         loop.handle(simulation::reset_scene{}, now);

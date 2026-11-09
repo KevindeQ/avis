@@ -19,8 +19,11 @@
 // The selection and visibility flags are the simulation loop's: it applies them after this, to each entity and every
 // helper that represents it (task 12.6).
 //
-// Trails and staleness follow in 12.11. Owned by the simulation thread: the one that first calls
-// update(), checked in debug builds.
+// Trails (trail_representation) draw the samples scene::update_trails takes; their blocks share the geometry budget.
+// Staleness (stale_representation) runs last, after every other part has written its materials, and swaps them for
+// dimmed variants on stale entities.
+//
+// Owned by the simulation thread: the one that first calls update(), checked in debug builds.
 
 #include "representation/font_atlas.h"
 #include "representation/geometry_budget.h"
@@ -33,6 +36,8 @@
 #include "representation/scene_representation.h"
 #include "representation/shape_representation.h"
 #include "representation/shared_assets.h"
+#include "representation/stale_representation.h"
+#include "representation/trail_representation.h"
 
 #include "avis/error.h"
 #include "avis/scene/assets/asset_cache.h"
@@ -73,13 +78,19 @@ namespace avis::visualizer::representation
 
         // Attaches to the scene on the first call (every entity with a semantic component is then visited); later
         // calls must pass the same scene
-        void update(scene::scene& scene, const presentation_state& state) override;
+        void update(
+            scene::scene& scene, const presentation_state& state, avis::simulation::simulation_duration time) override;
 
         void detach(scene::scene& scene) noexcept override;
 
         representation_statistics statistics() const noexcept override
         {
             return { .geometry = reduction_ };
+        }
+
+        std::vector<stale_change> take_stale_changes() override
+        {
+            return stale_.take_changes();
         }
 
         std::optional<std::chrono::steady_clock::time_point> next_due() const noexcept override
@@ -116,6 +127,16 @@ namespace avis::visualizer::representation
         const label_representation& labels() const noexcept
         {
             return *labels_;
+        }
+
+        const trail_representation& trails() const noexcept
+        {
+            return trails_;
+        }
+
+        const stale_representation& stale() const noexcept
+        {
+            return stale_;
         }
 
         // The budget's last plan
@@ -166,6 +187,8 @@ namespace avis::visualizer::representation
         lidar_representation lidar_;
         helper_geometry helpers_;
         std::unique_ptr<label_representation> labels_;
+        trail_representation trails_;
+        stale_representation stale_;
         std::function<std::chrono::steady_clock::time_point()> clock_;
 
         scene::scene* scene_ = nullptr; // the attached scene

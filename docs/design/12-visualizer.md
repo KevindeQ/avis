@@ -372,6 +372,10 @@ The **scene representation** (`avis::visualizer::representation`, `apps/visualiz
 > - **A label sits above its anchor**, centred, with the background from the descender to the cap height. Text and background colours are vertex colours.
 > - **Throttled text** waits at most 250 ms; `scene_representation::next_due()` makes the simulation loop republish when it's due, so a paused scene shows the last value.
 > - **Labels beyond `maximum_count`** lose `instance_flags::visible` on their helpers; the nearest to the primary vehicle stay.
+>
+> **As implemented** (task 12.11, `representation/trail_representation.h`, `stale_representation.h`):
+> - **A trail's helper holds no mesh:** each block of 128 samples is a child helper with its own mesh, aligned to the trail's sample sequence, so only the blocks whose samples changed (the newest and the oldest) are rebuilt. The representation owns Driver entities' `trail` components, as it does their labels. Blocks count against the budget as `budget_kind::trail`.
+> - **Staleness is measured against the snapshot's simulation time**, which `scene_representation::update` now takes, and runs after every other part, swapping materials for cached variants (labels excluded). The stale entities reach the GUI through `gui_sink::stale_changed`, which `simulation_bridge` keeps as a set for the tree's marker and the inspector.
 - All visual choices that the Driver doesn't specify (edge widths, lidar colouring, which helpers are visible from the *View* menu) live here, so changing how something looks never touches the renderer.
 - Configuration (`visualizer.yaml` → `representation`):
   ```yaml

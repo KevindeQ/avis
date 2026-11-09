@@ -15,7 +15,9 @@ add_library(AVIS_VISUALIZER_REPRESENTATION STATIC
 	representation_settings.cpp
 	representation_system.cpp
 	shape_representation.cpp
-	shared_assets.cpp)
+	shared_assets.cpp
+	stale_representation.cpp
+	trail_representation.cpp)
 
 target_compile_features(AVIS_VISUALIZER_REPRESENTATION
 	PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})

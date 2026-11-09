@@ -46,6 +46,10 @@ namespace avis::visualizer::simulation
         // When the target changes, and when its extent changes
         virtual void follow_target_changed(const follow_target& target) = 0;
 
+        // The entities that became stale or fresh (08 §8.4), after the publish that changed them. Never empty. The
+        // scene tree's marker and the inspector's flag both come from the set these changes keep.
+        virtual void stale_changed(std::vector<representation::stale_change> changes) = 0;
+
     protected:
         gui_sink() = default;
         gui_sink(const gui_sink&) = default;

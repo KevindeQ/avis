@@ -260,7 +260,7 @@ namespace avis::visualizer::simulation
     {
         if (representation_ != nullptr)
         {
-            representation_->update(scene_, presentation_);
+            representation_->update(scene_, presentation_, time_current_);
         }
         apply_visibility();
         apply_selection_flags();
@@ -285,6 +285,16 @@ namespace avis::visualizer::simulation
         if (!changes.empty())
         {
             sink_.tree_changed(std::move(changes));
+        }
+
+        // Staleness (08 §8.4): after the tree changes, so a new entity is in the tree before its marker
+        if (representation_ != nullptr)
+        {
+            std::vector<representation::stale_change> stale = representation_->take_stale_changes();
+            if (!stale.empty())
+            {
+                sink_.stale_changed(std::move(stale));
+            }
         }
 
         // The selected entity's values may have changed with the tick

@@ -72,6 +72,8 @@ namespace avis::visualizer::representation
         lidar_{ materials_ },
         helpers_{ *shared_ },
         labels_{ std::move(labels) },
+        trails_{ materials_ },
+        stale_{ assets },
         clock_{ std::move(clock) }
     {}
 
@@ -80,7 +82,8 @@ namespace avis::visualizer::representation
         disconnect();
     }
 
-    void representation_system::update(scene::scene& scene, const presentation_state& state)
+    void representation_system::update(
+        scene::scene& scene, const presentation_state& state, const avis::simulation::simulation_duration time)
     {
         if (scene_ == nullptr)
         {
@@ -125,6 +128,7 @@ namespace avis::visualizer::representation
         {
             replan |= lidar_.update(scene, owner);
         }
+        replan |= trails_.update(scene, state); // every trail: the scene samples them without signals
         if (replan)
         {
             plan_budget(scene, std::uint64_t{ settings.geometry.budget_mib } << 20);
@@ -132,6 +136,9 @@ namespace avis::visualizer::representation
 
         // After the shapes, which the anchors sit on
         labels_->update(scene, state, clock_());
+
+        // Last: every other part has written its base materials
+        stale_.update(scene, state, time);
     }
 
     void representation_system::detach(scene::scene& scene) noexcept
@@ -145,6 +152,8 @@ namespace avis::visualizer::representation
         geometry_.clear();
         lidar_.clear();
         labels_->clear();
+        trails_.clear();
+        stale_.clear();
         helpers_.clear();
         shapes_changed_.clear();
         geometry_changed_.clear();
@@ -212,6 +221,8 @@ namespace avis::visualizer::representation
         geometry_.collect(scene, items_);
         const std::size_t chunks = items_.size();
         lidar_.collect(scene, items_);
+        const std::size_t sweeps = items_.size();
+        trails_.collect(scene, items_);
 
         const geometry_plan plan = plan_geometry(items_, budget_bytes);
         for (const std::uint32_t index : plan.order)
@@ -220,16 +231,21 @@ namespace avis::visualizer::representation
             {
                 geometry_.execute(scene, index, plan.decisions[index]);
             }
-            else
+            else if (index < sweeps)
             {
                 lidar_.execute(scene, index - chunks, plan.decisions[index]);
+            }
+            else
+            {
+                trails_.execute(scene, index - sweeps, plan.decisions[index]);
             }
         }
         geometry_.finish();
         lidar_.finish();
+        trails_.finish();
 
         reduction_ = plan.reduction;
-        reduction_.used_bytes = geometry_.used_bytes(scene) + lidar_.used_bytes(scene);
+        reduction_.used_bytes = geometry_.used_bytes(scene) + lidar_.used_bytes(scene) + trails_.used_bytes(scene);
 
         const auto now = std::chrono::steady_clock::now();
         if (reduction_.skipped != 0 && now >= last_skip_warning_ + skip_warning_interval)

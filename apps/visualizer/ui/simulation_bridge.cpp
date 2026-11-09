@@ -66,6 +66,28 @@ namespace avis::visualizer::ui
             Qt::QueuedConnection);
     }
 
+    void simulation_bridge::stale_changed(std::vector<representation::stale_change> changes)
+    {
+        QMetaObject::invokeMethod(
+            this,
+            [this, changes = std::move(changes)]
+            {
+                for (const representation::stale_change& change : changes)
+                {
+                    if (change.stale)
+                    {
+                        stale_.insert(change.id);
+                    }
+                    else
+                    {
+                        stale_.erase(change.id);
+                    }
+                }
+                Q_EMIT stale_updated();
+            },
+            Qt::QueuedConnection);
+    }
+
     std::vector<scene::tree_change> simulation_bridge::take_tree_changes()
     {
         return std::exchange(tree_changes_, {});
