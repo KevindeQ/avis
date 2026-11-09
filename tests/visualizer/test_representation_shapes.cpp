@@ -125,6 +125,7 @@ namespace
         {}
         void follow_target_changed(const simulation::follow_target&) override {}
         void stale_changed(std::vector<representation::stale_change>) override {}
+        void status_changed(const simulation::simulation_status&) override {}
     };
 } // namespace
 

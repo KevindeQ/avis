@@ -3,8 +3,12 @@
 
 #include "simulation/simulation_thread.h"
 #include "ui/camera_controller.h"
+#include "ui/log_model.h"
 #include "ui/renderer_bridge.h"
+#include "ui/selection_model.h"
 #include "ui/simulation_bridge.h"
+#include "ui/simulation_status_model.h"
+#include "ui/view_options.h"
 #include "visualizer_configuration.h"
 
 #include "avis/error.h"
@@ -57,6 +61,15 @@ class visualizer_driver : public QObject
     Q_PROPERTY(QString logFile READ log_file CONSTANT)
     // The viewport's camera (12 §5): `following`, frame_selection()
     Q_PROPERTY(QObject* camera READ camera CONSTANT)
+    // The one selected entity (12 §6): `selectedId`, `hasSelection`, select(), clear()
+    Q_PROPERTY(QObject* selection READ selection CONSTANT)
+    // The View menu's toggles and Simulation → Reset
+    Q_PROPERTY(QObject* view READ view CONSTANT)
+    // The Log panel: the records, with the panel's filters (`minimumLevel`, `logger`, `text`), and the loggers seen
+    Q_PROPERTY(QObject* log READ log_records CONSTANT)
+    Q_PROPERTY(QObject* logFilter READ log_filter CONSTANT)
+    // The simulation bar: time, step, effective speed, the Driver's status
+    Q_PROPERTY(QObject* simulationStatus READ simulation_status CONSTANT)
 
 public:
     // `configuration_path` is where the configuration is written back (12.16). With `demo_scene` (--demo-scene), the
@@ -79,6 +92,9 @@ public:
     }
 
     QString log_file() const;
+
+    // Help → Open logs folder: the log file's folder in the file manager
+    Q_INVOKABLE void openLogFolder() const;
 
     // Starts graphics on Qt's adapter once the window's scene graph is initialised (12 §3.2 steps 2 and 3), and gives
     // the window's Viewport the shared frame rings then (step 4). Call once, on the GUI thread, right after the QML
@@ -104,6 +120,31 @@ public:
     QObject* camera() noexcept
     {
         return &camera_;
+    }
+
+    QObject* selection() noexcept
+    {
+        return &selection_;
+    }
+
+    QObject* view() noexcept
+    {
+        return &view_;
+    }
+
+    QObject* log_records() noexcept
+    {
+        return &log_;
+    }
+
+    QObject* log_filter() noexcept
+    {
+        return &log_filter_;
+    }
+
+    QObject* simulation_status() noexcept
+    {
+        return &simulation_status_;
     }
 
     // GUI → renderer (12 §4): null until graphics started, and when they couldn't
@@ -144,6 +185,11 @@ private:
     // Tells the frame loop the window's refresh rate and whether it can be seen
     void update_display();
 
+    // The Log panel's records, first so it's the last to go: it's added to the loggers when the controller is
+    // created, and removed when it's destroyed
+    avis::visualizer::ui::log_model log_;
+    avis::visualizer::ui::log_filter_model log_filter_;
+
     // visualizer.yaml, as loaded (12.1), and where it's written back
     avis::visualizer::visualizer_configuration configuration_;
     std::filesystem::path configuration_path_;
@@ -160,6 +206,12 @@ private:
 
     // Where the simulation thread's updates arrive on the GUI thread; outlives the thread
     avis::visualizer::ui::simulation_bridge simulation_updates_;
+
+    // The GUI's side of the presentation state (12 §6): the selection, the View menu, the simulation bar. They post
+    // to the simulation thread, which drops what arrives once it's gone.
+    avis::visualizer::ui::selection_model selection_;
+    avis::visualizer::ui::view_options view_;
+    avis::visualizer::ui::simulation_status_model simulation_status_;
 
     // Owns the scene (12.6). Stopped first at shutdown (12 §3.4). Null when it couldn't start.
     std::unique_ptr<avis::visualizer::simulation::simulation_thread> simulation_;
@@ -185,7 +237,8 @@ private:
     // Where the frame loop's results arrive on the GUI thread; outlives the loop
     avis::visualizer::ui::renderer_bridge renderer_updates_;
 
-    // The viewport's input → the frame loop's camera rig and picks (12.12); given the loop once it exists
+    // The viewport's input → the frame loop's camera rig, and picks → the selection (12.12); given the loop once it
+    // exists
     avis::visualizer::ui::camera_controller camera_;
 
     // In the GUI event loop, on the RHI's completion event; destroyed before graphics_

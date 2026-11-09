@@ -202,3 +202,51 @@ TEST_CASE("get and logging are safe while logging is initialised and shut down",
     threads.clear();
     CHECK_FALSE(avis::log::detail::initialised());
 }
+
+TEST_CASE("add_output writes every logger at its configured level", "[log]")
+{
+    const auto output = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(16);
+    output->set_pattern("[%n] [%l] %v");
+
+    // Only while logging is initialised
+    CHECK_FALSE(avis::log::add_output(output).has_value());
+
+    auto configuration = silent_configuration();
+    configuration.default_level = avis::log_level::info;
+    configuration.levels["rhi"] = avis::log_level::warn;
+    {
+        logging_session session{ configuration };
+        REQUIRE(avis::log::add_output(output).has_value());
+        CHECK_FALSE(avis::log::add_output(output).has_value()); // already added
+        CHECK_FALSE(avis::log::add_output(nullptr).has_value());
+
+        avis::log::get("core")->info("existing logger");
+        avis::log::get("core")->debug("below the default level");
+        avis::log::get("rhi")->info("below its own level");
+        avis::log::get("plugin.late")->warn("created after the output");
+
+        std::vector<std::string> lines = output->last_formatted();
+        for (std::string& line : lines)
+        {
+            while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
+            {
+                line.pop_back();
+            }
+        }
+        CHECK(
+            lines == std::vector<std::string>{ "[core] [info] existing logger",
+                                               "[plugin.late] [warning] created after the output" });
+
+        avis::log::remove_output(output);
+        avis::log::get("core")->info("after removal");
+        CHECK(output->last_formatted().size() == 2);
+
+        // Added again, then dropped by shutdown
+        REQUIRE(avis::log::add_output(output).has_value());
+    }
+    avis::log::remove_output(output); // a no-op after shutdown
+    REQUIRE(avis::log::detail::initialise(silent_configuration()).has_value());
+    avis::log::get("core")->info("after a new initialisation");
+    avis::log::detail::shutdown();
+    CHECK(output->last_formatted().size() == 2);
+}

@@ -10,21 +10,39 @@ qt_add_executable(AVIS_VISUALIZER
 	visualizer_driver.cpp
 	ui/camera_controller.cpp
 	ui/camera_controller.h
+	ui/log_model.cpp
+	ui/log_model.h
 	ui/renderer_bridge.cpp
 	ui/renderer_bridge.h
+	ui/selection_model.cpp
+	ui/selection_model.h
 	ui/simulation_bridge.cpp
 	ui/simulation_bridge.h
+	ui/simulation_status_model.cpp
+	ui/simulation_status_model.h
+	ui/view_options.cpp
+	ui/view_options.h
 	ui/viewport_renderer.cpp
 )
 
-# qml/main.qml is served as main.qml at the module's root, next to its qmldir, so it sees the module's types
-set_source_files_properties(qml/main.qml PROPERTIES QT_RESOURCE_ALIAS main.qml)
+# The QML files are served at the module's root, next to its qmldir, so they see the module's types and each other
+set(AVIS_VISUALIZER_QML_FILES
+	qml/main.qml
+	qml/LogPanel.qml
+	qml/PanelPlaceholder.qml
+	qml/PendingMenuItem.qml
+	qml/SimulationBar.qml
+)
+foreach(qml_file IN LISTS AVIS_VISUALIZER_QML_FILES)
+	get_filename_component(qml_name "${qml_file}" NAME)
+	set_source_files_properties(${qml_file} PROPERTIES QT_RESOURCE_ALIAS ${qml_name})
+endforeach()
 
 qt_add_qml_module(AVIS_VISUALIZER
     URI Avis.Visualizer
     RESOURCE_PREFIX /avis/imports
 	QML_FILES
-        qml/main.qml
+        ${AVIS_VISUALIZER_QML_FILES}
 	SOURCES
 		ui/viewport_item.cpp
 		ui/viewport_item.h

@@ -9,21 +9,19 @@
 // - Follow: an LMB drag orbits. The target is the simulation thread's follow target (the selected vehicle, otherwise
 //   the primary one); losing it switches to free fly.
 // - F frames the selection (frame_selection, also for the scene tree's double-click).
-// - An LMB click without a drag picks: the renderer reads the object id under the cursor, and the simulation thread
-//   selects it (its owner, for a helper, through scene::selection_target). Nothing under the cursor clears the
+// - An LMB click without a drag picks: the renderer reads the object id under the cursor, and the selection model
+//   selects it (its owner, for a helper, as scene::selection_target does). Nothing under the cursor clears the
 //   selection.
 //
 // GUI thread only.
 
 #include "rendering/camera_rig.h"
-#include "simulation/simulation_command.h"
 
 #include <QObject>
 #include <QPointF>
 #include <QSet>
 
 #include <functional>
-#include <optional>
 
 class QKeyEvent;
 class QMouseEvent;
@@ -37,6 +35,7 @@ namespace avis::visualizer::rendering
 namespace avis::visualizer::ui
 {
     class renderer_bridge;
+    class selection_model;
     class simulation_bridge;
 
     class camera_controller final : public QObject
@@ -46,11 +45,11 @@ namespace avis::visualizer::ui
         Q_PROPERTY(bool following READ following WRITE set_following NOTIFY mode_changed)
 
     public:
-        // The bridges must outlive the controller. `post` sends a command to the simulation thread.
+        // The bridges and the selection must outlive the controller; picks select through `selection`
         camera_controller(
             simulation_bridge& simulation,
             renderer_bridge& renderer,
-            std::function<void(simulation::simulation_command)> post,
+            selection_model& selection,
             QObject* parent = nullptr);
 
         // The frame loop whose rig the controller drives, once graphics have started; null: none (input is dropped).
@@ -67,7 +66,7 @@ namespace avis::visualizer::ui
         void set_following(bool follow);
 
         // Frames the selected entity (12 §5): its world bounds, or a 2 m sphere around it when it draws nothing.
-        // Does nothing without a selection.
+        // Does nothing without a selection, or before the simulation thread posted the selected entity's values.
         Q_INVOKABLE void frame_selection();
 
         // ---- from the Viewport item: positions in logical pixels from its top-left corner ----
@@ -97,7 +96,7 @@ namespace avis::visualizer::ui
 
         simulation_bridge& simulation_;
         renderer_bridge& renderer_;
-        std::function<void(simulation::simulation_command)> post_;
+        selection_model& selection_;
         rendering::frame_loop* frames_ = nullptr;
         rendering::follow_settings settings_;
         rendering::camera_mode mode_ = rendering::camera_mode::follow; // the default (04 §2.2: visualization.camera)

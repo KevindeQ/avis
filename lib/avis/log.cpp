@@ -6,6 +6,7 @@
 #include <spdlog/sinks/rotating_file_sink.h>
 #include <spdlog/sinks/stdout_color_sinks.h>
 
+#include <algorithm>
 #include <format>
 #include <mutex>
 #include <shared_mutex>
@@ -161,6 +162,44 @@ namespace avis::log
     std::string_view thread_name() noexcept
     {
         return current_thread_name;
+    }
+
+    result<void> add_output(std::shared_ptr<spdlog::sinks::sink> sink)
+    {
+        auto& registry = global_registry();
+        std::unique_lock lock{ registry.mutex };
+        if (!registry.initialised)
+        {
+            return std::unexpected{ make_error(
+                generic_error_kind::logic_error, "add_output: logging isn't initialised") };
+        }
+        if (sink == nullptr || std::ranges::find(registry.outputs, sink) != registry.outputs.end())
+        {
+            return std::unexpected{ make_error(
+                generic_error_kind::logic_error, "add_output: no sink, or one already added") };
+        }
+        for (auto& [name, entry] : registry.loggers)
+        {
+            entry.sinks->add_sink(sink);
+        }
+        registry.outputs.push_back(std::move(sink)); // and loggers created later
+        return {};
+    }
+
+    void remove_output(const std::shared_ptr<spdlog::sinks::sink>& sink) noexcept
+    {
+        auto& registry = global_registry();
+        std::unique_lock lock{ registry.mutex };
+        const auto found = std::ranges::find(registry.outputs, sink);
+        if (found == registry.outputs.end())
+        {
+            return; // never added, or gone with shutdown
+        }
+        registry.outputs.erase(found);
+        for (auto& [name, entry] : registry.loggers)
+        {
+            entry.sinks->remove_sink(sink);
+        }
     }
 
     namespace detail

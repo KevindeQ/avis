@@ -2,6 +2,7 @@
 
 #include "rendering/frame_loop.h"
 #include "ui/renderer_bridge.h"
+#include "ui/selection_model.h"
 #include "ui/simulation_bridge.h"
 
 #include <QKeyEvent>
@@ -55,14 +56,11 @@ namespace avis::visualizer::ui
     } // namespace
 
     camera_controller::camera_controller(
-        simulation_bridge& simulation,
-        renderer_bridge& renderer,
-        std::function<void(simulation::simulation_command)> post,
-        QObject* parent) :
+        simulation_bridge& simulation, renderer_bridge& renderer, selection_model& selection, QObject* parent) :
         QObject(parent),
         simulation_{ simulation },
         renderer_{ renderer },
-        post_{ std::move(post) }
+        selection_{ selection }
     {
         QObject::connect(
             &simulation_, &simulation_bridge::follow_target_updated, this, &camera_controller::on_follow_target);
@@ -105,8 +103,9 @@ namespace avis::visualizer::ui
 
     void camera_controller::frame_selection()
     {
+        // The values the simulation thread posted last, while they're the selection's
         const std::optional<scene::reflected_entity>& selected = simulation_.selected_entity();
-        if (!selected)
+        if (!selected || selected->id != selection_.selected_id())
         {
             return;
         }
@@ -258,7 +257,7 @@ namespace avis::visualizer::ui
     void camera_controller::on_picks()
     {
         const std::vector<rendering::pick_result> picks = renderer_.take_picks();
-        if (picks.empty() || !post_)
+        if (picks.empty())
         {
             return;
         }
@@ -266,11 +265,11 @@ namespace avis::visualizer::ui
         const rendering::pick_result& pick = picks.back();
         if (pick.hit)
         {
-            post_(simulation::select_entity{ .id = pick.hit->object_id });
+            selection_.select(pick.hit->object_id);
         }
         else
         {
-            post_(simulation::clear_selection{});
+            selection_.clear();
         }
     }
 

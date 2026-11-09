@@ -91,6 +91,7 @@ namespace
         {}
         void follow_target_changed(const vsim::follow_target&) override {}
         void stale_changed(std::vector<avis::visualizer::representation::stale_change>) override {}
+        void status_changed(const vsim::simulation_status&) override {}
     };
 
     class recording_frame_sink final : public rendering::frame_sink

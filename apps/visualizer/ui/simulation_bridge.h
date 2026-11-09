@@ -37,11 +37,9 @@ namespace avis::visualizer::ui
             const representation::representation_statistics& representation) override;
         void follow_target_changed(const simulation::follow_target& target) override;
         void stale_changed(std::vector<representation::stale_change> changes) override;
+        void status_changed(const simulation::simulation_status& status) override;
 
         // ---- GUI thread ----
-
-        // The tree changes received since the last call, oldest first
-        std::vector<scene::tree_change> take_tree_changes();
 
         const std::optional<scene::reflected_entity>& selected_entity() const noexcept
         {
@@ -70,20 +68,29 @@ namespace avis::visualizer::ui
             return stale_.contains(id);
         }
 
+        // The clock, for the simulation bar
+        const simulation::simulation_status& status() const noexcept
+        {
+            return status_;
+        }
+
     Q_SIGNALS:
-        void tree_changes_available();
+        // One batch of the simulation thread's, oldest first; every receiver sees every batch (the selection model,
+        // the scene tree)
+        void tree_changes_received(const std::vector<avis::scene::tree_change>& changes);
         void selected_entity_updated();
         void statistics_updated();
         void follow_target_updated();
         void stale_updated();
+        void status_updated();
 
     private:
-        std::vector<scene::tree_change> tree_changes_;
         std::optional<scene::reflected_entity> selected_;
         scene::scene_statistics statistics_;
         representation::representation_statistics representation_statistics_;
         simulation::follow_target follow_;
         std::unordered_set<scene::object_id> stale_;
+        simulation::simulation_status status_;
     };
 } // namespace avis::visualizer::ui
 

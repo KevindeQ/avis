@@ -56,6 +56,13 @@ namespace avis::log
     void set_thread_name(std::string_view name);
     std::string_view thread_name() noexcept;
 
+    // An application's own output, next to the configured ones (13 §7: the Visualizer's log panel): every logger,
+    // current and later, writes to it at its configured level, until remove_output or shutdown. The sink keeps its own
+    // formatter and must be thread-safe; it's called on the logging thread, where thread_name() names it. Fails when
+    // logging isn't initialised, or when the sink is null or already added.
+    result<void> add_output(std::shared_ptr<spdlog::sinks::sink> sink);
+    void remove_output(const std::shared_ptr<spdlog::sinks::sink>& sink) noexcept;
+
     namespace detail
     {
         // Used by avis::runtime only. Fails if logging is already initialised or a sink can't be created

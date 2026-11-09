@@ -73,14 +73,18 @@ apps/visualizer/
     simulation_bridge.{h,cpp}      # gui_sink on the GUI thread: queued calls, latest values, signals
     renderer_bridge.{h,cpp}        # frame_sink on the GUI thread: debug information, picks, inspections, screenshots
     camera_controller.{h,cpp}
+    selection_model.{h,cpp}        # the one selected entity (§6), resolving helpers to their owner
     scene_tree_model.{h,cpp}       # QAbstractItemModel
     inspector_model.{h,cpp}        # reflected component values + Driver properties
     render_debug_model.{h,cpp}     # render-graph resources/passes, selection
-    log_model.{h,cpp}              # local + driver logs
+    log_model.{h,cpp}              # local + driver logs: the spdlog sink, the ring, the panel's filters
+    simulation_status_model.{h,cpp}  # the simulation bar's text, from the simulation thread's status
+    view_options.{h,cpp}           # the View menu's toggles → presentation commands
     commands/                      # QUndoCommand implementations
   qml/
     main.qml, Viewport.qml, SceneTree.qml, Inspector.qml, SimulationBar.qml,
-    RenderDebugPanel.qml, LogPanel.qml, ScenarioSettings.qml, ConnectDriverDialog.qml, dialogs/
+    RenderDebugPanel.qml, LogPanel.qml, ScenarioSettings.qml, ConnectDriverDialog.qml, dialogs/,
+    PendingMenuItem.qml, PanelPlaceholder.qml   # entries and panels whose backend comes later
 ```
 
 Shader sources aren't part of the application source tree. They're Visualizer **data**, kept in the repository's `data/` folder ([11 §13](11-renderer.md#13-shaders-location-and-build)):
@@ -214,7 +218,7 @@ See [01 §4.1](01-system-architecture.md#41-visualizer). Communication paths:
 |---|---|
 | GUI → simulation | `command_queue<simulation_command>` (MPSC) + condition-variable wake. Carries both simulation and presentation commands (§4.1). |
 | Zenoh → simulation | Lock-free queues of replies and scene stream messages, drained by `scene_stream` and the coordinator |
-| Simulation → GUI | Queued Qt signals (`QMetaObject::invokeMethod(..., Qt::QueuedConnection)`) carrying value types: tree diffs, the selected entity's values with its update stamp and world bounds at up to 20 Hz, the follow target's bounds, and scene statistics at 2 Hz ([08 §7](08-scene-management.md#7-ui-synchronisation)) |
+| Simulation → GUI | Queued Qt signals (`QMetaObject::invokeMethod(..., Qt::QueuedConnection)`) carrying value types: tree diffs, the selected entity's values with its update stamp and world bounds at up to 20 Hz, the follow target's bounds, the clock's status for the simulation bar when it changes, and scene statistics at 2 Hz ([08 §7](08-scene-management.md#7-ui-synchronisation)) |
 | Simulation → renderer | `snapshot_buffer` ([08 §6](08-scene-management.md#6-simulation--render-synchronisation-snapshots)) |
 | GUI → renderer | Latest-value atomics: camera state, viewport size, debug selection, render settings, screenshot requests |
 | Renderer → GUI | Render-graph debug info and GPU timings, about 4 Hz via queued signal |
@@ -270,7 +274,7 @@ The camera is a **presentation concept**: it isn't part of the simulation state 
 > - **Switching to follow keeps the viewpoint** because both springs start from the current camera, the look point along its view direction. Losing the follow target switches to free fly; following before there's a target holds the camera.
 > - **Free fly** also takes over from follow on an RMB drag or a motion key, so the camera can always be grabbed. The speed starts at 10 m/s, and each wheel notch multiplies it by 1.25 (0.5–500 m/s).
 > - **Frame selection** fits the narrower of the vertical and horizontal fields of view. An entity with nothing drawn is framed as a sphere 2 m across around its position, which `reflected_entity::world_position` now carries.
-> - **A click** is an LMB press and release that moved less than 4 logical pixels. Its pixel × the device pixel ratio goes to `frame_loop::request_pick`. The pick result is posted as `select_entity`, or `clear_selection` when nothing was hit, and the simulation thread resolves helpers to their owner (`selection_target`). The selection model of 12.13 will sit in between.
+> - **A click** is an LMB press and release that moved less than 4 logical pixels. Its pixel × the device pixel ratio goes to `frame_loop::request_pick`. The pick result selects through the selection model (§6), or clears it when nothing was hit.
 
 ## 6. Panels and controls
 
@@ -304,6 +308,15 @@ The camera is a **presentation concept**: it isn't part of the simulation state 
 | **Driver** | Connection details, debug-mode indicator, the plug-in catalogue (loadable modules; rejected and pinned plug-ins with their reasons; *"plug-ins locked: run loaded"* while a run is loaded), a **Rescan plug-ins** button ([02 §5.6a](02-communication.md#56a-rescan)), data sources (from `describe`), per-step timing breakdown chart (replay/perception/model/physics/publishing), scene stream rate |
 
 **Selection is shared** by the scene tree, the inspector and viewport picking: one selected entity id lives in a `selection_model`, and all three follow it. Selecting in the tree shows that entity in the inspector, and picking in the viewport selects it in the tree (expanding its parents). When the Driver deletes the selected entity, the selection clears.
+
+> **As implemented** (task 12.13, `qml/main.qml`, `ui/selection_model.h`, `ui/log_model.h`):
+> - **The window** is an `ApplicationWindow`: the menu bar, a horizontal `SplitView` (scene tree, viewport, inspector) above the simulation bar, and a vertical `SplitView` with the bottom tabs. *View → Panels* shows and hides the scene tree, the inspector, the simulation bar and the bottom tabs. The window's geometry, which panels are shown, the splitters (`SplitView.saveState`) and the bottom tab persist with `QSettings` (§8). The scene tree and the inspector are placeholders until 12.14, as are the Render Debug and Driver tabs.
+> - **Entries without a backend** are drawn disabled with a tooltip saying when they come: Part B for the scenario, the Driver and the clock (including *Speed*), "not available yet" for screenshots and the *Render* menu (12.14, 12.15). A disabled item gets no hover, so `PendingMenuItem` stays enabled for the pointer, looks disabled and does nothing; the simulation bar's controls sit in an enabled wrapper with a hover handler.
+> - **The View menu** posts presentation commands through `ui::view_options`, which starts from the simulation thread's own start (`presentation_state::from_settings`). *Simulation → Reset* posts `reset_scene`.
+> - **The selection model resolves helpers itself.** It keeps the hierarchy from the tree changes, which now carry a hidden helper's `owner` (08 §7), so a pick on a label selects its vehicle as `selection_target` would, and selecting the vehicle again sends nothing. An id the tree doesn't have clears. It doesn't read the simulation thread's selected-entity updates back: a late update from before a newer selection can't undo it. When the selected entity or an ancestor is removed, it clears without sending anything, since the simulation thread cleared its own.
+> - **The tree changes reach every receiver:** `simulation_bridge` emits each batch (`tree_changes_received`) instead of keeping them for one taker.
+> - **The simulation bar** reads `simulation::simulation_status`, a new `gui_sink` message the simulation thread posts at startup and whenever the clock changes: the state (03 §3), whether it's local, the step, the step count, the time and the effective speed. In Part A it's local, running at 1× with the demo scene and stopped without it, and the Driver's status reads "local scene".
+> - **The Log panel** is fed by `ui::log_sink`, an spdlog sink added to every logger with `avis::log::add_output` (13 §7). It keeps the records between two takes and wakes the model once per batch; `log_model` is a ring of 10,000 records, oldest first, and `log_filter_model` filters by minimum level, logger and text (ignoring case). Faults are error and critical records, drawn on a red band in bold. What's logged before the controller exists (the configuration's messages) isn't in the panel; it's in the file.
 
 ### 6.1 Editing workflow
 - Editing is available only in `stopped`. Controls are disabled otherwise, and a banner explains why.

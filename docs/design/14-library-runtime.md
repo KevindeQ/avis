@@ -155,6 +155,7 @@ The destructor never throws. Failures during shutdown are logged.
 | `runtime::configuration()` | assert / `std::logic_error` | the active configuration |
 | `runtime::alive()` | `false` | `true` |
 | `avis::log::get(name)` | null logger (messages dropped) | the named logger |
+| `avis::log::add_output(sink)` | fails | adds the sink to every logger, current and later, until `remove_output` or shutdown |
 
 Logging stays usable (as a no-op) outside the runtime, so static destructors and early startup code can log safely. Optional code checks `runtime::alive()` before using the other accessors.
 

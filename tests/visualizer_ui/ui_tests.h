@@ -14,6 +14,12 @@ namespace avis::visualizer_ui_tests
 
     // 12.5: ui::viewport_item and its renderer, fed by the shared frame ring
     std::unique_ptr<QObject> make_viewport_renderer_test();
+
+    // 12.13: ui::selection_model
+    std::unique_ptr<QObject> make_selection_model_test();
+
+    // 12.13: ui::log_model, its filter and its sink
+    std::unique_ptr<QObject> make_log_model_test();
 } // namespace avis::visualizer_ui_tests
 
 #endif

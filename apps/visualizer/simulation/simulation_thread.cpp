@@ -354,6 +354,21 @@ namespace avis::visualizer::simulation
                   .target_from_instance =
                       pose ? scene_.relative_transform(*target, *pose) : Eigen::Affine3f::Identity() });
         }
+
+        if (const simulation_status current = status(); status_posted_ != current)
+        {
+            status_posted_ = current;
+            sink_.status_changed(current);
+        }
+    }
+
+    simulation_status simulation_loop::status() const noexcept
+    {
+        return { .state = demo_ ? clock_state::running : clock_state::stopped,
+                 .local = true,
+                 .step = step_,
+                 .time = time_current_,
+                 .effective_speed = demo_ ? 1.0 : 0.0 };
     }
 
     void simulation_loop::post_gui_updates(const clock::time_point now)

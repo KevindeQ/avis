@@ -130,8 +130,12 @@ namespace avis::visualizer::simulation
         // Step 6
         void publish();
 
-        // After a tick or a republish: tree changes, the follow target, and a check that the selection still exists
+        // After a tick or a republish: tree changes, the follow target, the status, and a check that the selection
+        // still exists
         void after_publish();
+
+        // The clock as the simulation bar shows it. Part A: the demo scene runs at 1×, otherwise the clock is stopped.
+        simulation_status status() const noexcept;
 
         void post_gui_updates(clock::time_point now);
 
@@ -195,6 +199,9 @@ namespace avis::visualizer::simulation
         scene::object_id follow_id_ = 0;
         std::optional<Eigen::Vector3f> follow_extent_;
         scene::object_id follow_pose_instance_ = 0;
+
+        // The status as last posted
+        std::optional<simulation_status> status_posted_;
     };
 
     // Runs a simulation_loop on a thread from a thread pool (an application thread, 01 §4.1). Commands from any thread

@@ -13,8 +13,10 @@ int main(int argc, char* argv[])
     QGuiApplication application{ argc, argv };
 
     int status = 0;
-    for (const auto make_test :
-         { &avis::visualizer_ui_tests::make_qt_interop_test, &avis::visualizer_ui_tests::make_viewport_renderer_test })
+    for (const auto make_test : { &avis::visualizer_ui_tests::make_qt_interop_test,
+                                  &avis::visualizer_ui_tests::make_viewport_renderer_test,
+                                  &avis::visualizer_ui_tests::make_selection_model_test,
+                                  &avis::visualizer_ui_tests::make_log_model_test })
     {
         const std::unique_ptr<QObject> test = make_test();
         status |= QTest::qExec(test.get(), argc, argv);

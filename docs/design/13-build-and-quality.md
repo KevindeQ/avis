@@ -162,7 +162,7 @@ A small **headless stepper** (`apps/stepper`, a CLI) implements the Visualizer s
 
 ## 7. Logging
 - **spdlog**, with named loggers per component: `core`, `io`, `network`, `rhi`, `graph`, `render`, `scene`, `simulation`, `ui`, `driver`, `plugin.<name>`.
-- Sinks: a rotating file (`logs/<application>-<date>.log`, 5 × 10 MiB), an MSVC debug output sink, a console sink (Driver), and a UI ring-buffer sink (Visualizer log panel).
+- Sinks: a rotating file (`logs/<application>-<date>.log`, 5 × 10 MiB), an MSVC debug output sink, a console sink (Driver), and a UI ring-buffer sink (Visualizer log panel), which the application adds to every logger with `avis::log::add_output` at the configured levels.
 - The Driver additionally forwards `info` and above to Zenoh (`…/log`).
 - Format: `[2026-10-16 14:03:22.123] [rhi] [warn] [t:avis-worker-3] message`.
 - Levels are configurable per logger in the app configuration.

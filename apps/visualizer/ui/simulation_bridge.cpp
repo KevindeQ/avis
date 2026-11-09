@@ -2,7 +2,6 @@
 
 #include <QMetaObject>
 
-#include <iterator>
 #include <utility>
 
 namespace avis::visualizer::ui
@@ -13,18 +12,7 @@ namespace avis::visualizer::ui
     {
         QMetaObject::invokeMethod(
             this,
-            [this, changes = std::move(changes)]() mutable
-            {
-                const bool was_empty = tree_changes_.empty();
-                tree_changes_.insert(
-                    tree_changes_.end(),
-                    std::make_move_iterator(changes.begin()),
-                    std::make_move_iterator(changes.end()));
-                if (was_empty)
-                {
-                    Q_EMIT tree_changes_available(); // once until the next take_tree_changes
-                }
-            },
+            [this, changes = std::move(changes)] { Q_EMIT tree_changes_received(changes); },
             Qt::QueuedConnection);
     }
 
@@ -88,8 +76,15 @@ namespace avis::visualizer::ui
             Qt::QueuedConnection);
     }
 
-    std::vector<scene::tree_change> simulation_bridge::take_tree_changes()
+    void simulation_bridge::status_changed(const simulation::simulation_status& status)
     {
-        return std::exchange(tree_changes_, {});
+        QMetaObject::invokeMethod(
+            this,
+            [this, status]
+            {
+                status_ = status;
+                Q_EMIT status_updated();
+            },
+            Qt::QueuedConnection);
     }
 } // namespace avis::visualizer::ui

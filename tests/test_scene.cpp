@@ -369,8 +369,10 @@ TEST_CASE("tree changes report creates, destroys and helpers", "[scene][unit]")
         changes = world.take_tree_changes();
         REQUIRE(changes.size() == 2);
         CHECK_FALSE(changes[0].hidden);
+        CHECK(changes[0].owner == 0);
         CHECK(changes[1].kind == tree_change_kind::added);
         CHECK(changes[1].hidden); // emplaced before take_tree_changes: the added change itself
+        CHECK(changes[1].owner == 20); // what selecting it selects
 
         // Gaining or losing represents after the GUI saw the entity is a renamed change
         const entity late_helper = create(world, 0, entity_category::helper, vehicle);
@@ -381,8 +383,10 @@ TEST_CASE("tree changes report creates, destroys and helpers", "[scene][unit]")
         REQUIRE(changes.size() == 2);
         CHECK(changes[0].kind == tree_change_kind::renamed);
         CHECK(changes[0].hidden);
+        CHECK(changes[0].owner == 20);
         CHECK(changes[1].kind == tree_change_kind::renamed);
         CHECK_FALSE(changes[1].hidden);
+        CHECK(changes[1].owner == 0);
 
         // Destroying a hidden helper records nothing extra for its represents
         world.destroy_entity(late_helper);

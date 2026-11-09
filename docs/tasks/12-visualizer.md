@@ -676,16 +676,37 @@ flowchart LR
 ## 12.13 UI shell, selection model, log
 12 §6.
 
-- [ ] `qml/main.qml` lays out the window of 12 §6: menus, the scene tree, the viewport, the inspector, the simulation bar and the bottom tabs (Log, Render Debug, Driver). The panels can be shown and hidden from *View*, and their layout persists (12.1).
-- [ ] The menus of 12 §6's table are wired to commands. Actions without a backend yet (Driver connection, scenario load and save, Start, Pause, Step, Stop) are disabled, with a tooltip saying they come with Part B.
-- [ ] `ui/selection_model`: one selected entity id, shared by the tree, the inspector and picking. It sends select and clear presentation commands, and clears when the selected entity is removed (from the tree changes).
-- [ ] `ui/log_model`: an spdlog sink (task 1) feeding a ring of the last 10,000 records into the model, with level, logger and text filters. Faults are highlighted. Driver logs join in Part B (02 §5.9).
-- [ ] The simulation bar shows the time, step and status from the simulation thread's status messages. In Part A it shows "local scene".
+- [x] `qml/main.qml` lays out the window of 12 §6: menus, the scene tree, the viewport, the inspector, the simulation bar and the bottom tabs (Log, Render Debug, Driver). The panels can be shown and hidden from *View*, and their layout persists (12.1).
+
+  *As implemented:* an `ApplicationWindow` with two `SplitView`s; `SimulationBar.qml` and `LogPanel.qml` are their own files. *View → Panels* toggles the scene tree, the inspector, the simulation bar and the bottom tabs. `QSettings` (category `layout`) keeps which panels are shown, both splitters (`saveState`) and the bottom tab, next to 12.1's window geometry. The scene tree and inspector (12.14) and the Render Debug (12.15) and Driver (Part B) tabs are `PanelPlaceholder`s saying when they come; the inspector's shows the selected id meanwhile.
+- [x] The menus of 12 §6's table are wired to commands. Actions without a backend yet (Driver connection, scenario load and save, Start, Pause, Step, Stop) are disabled, with a tooltip saying they come with Part B.
+
+  *As implemented:*
+  - **Working:** *File → Exit*; *Simulation → Reset* (`reset_scene`); *View*: panels, camera mode (follow, free fly, kept in step with the viewport's own switches), *Frame Selection* (`F`, enabled with a selection), grid, axes gizmo, visibility, labels and trails per category, stale entities; *Help → About* and *Open Logs Folder*. The View toggles go through `ui::view_options`, which starts from `presentation_state::from_settings` like the simulation thread.
+  - **Part B:** New, Open, Save, Save As, Recent, Undo, Redo, Scenario Settings, Connect Driver, Start, Pause, Step, Stop, Speed, and the simulation bar's controls and speed box.
+  - **Not available yet** (later Part A tasks): the screenshots (12.15) and the *Render* menu (12.14, 12.15).
+  - A disabled item gets no hover, so the menu's pending entries are `PendingMenuItem`s: enabled for the pointer, drawn at 45% opacity, inert, with the tooltip. The bar's controls are disabled inside an enabled wrapper with a `HoverHandler`.
+- [x] `ui/selection_model`: one selected entity id, shared by the tree, the inspector and picking. It sends select and clear presentation commands, and clears when the selected entity is removed (from the tree changes).
+
+  *As implemented:* picking (`camera_controller`) and frame selection go through it, and the scene tree and inspector will (12.14). It keeps the hierarchy from the tree changes, so removing an ancestor clears too, without sending anything (the simulation thread cleared its own selection). To resolve a picked helper to its owner on the GUI side, `scene::tree_change` gained `owner` for hidden helpers (08 §7); selecting an id the tree doesn't have clears. It doesn't adopt the simulation thread's selected-entity updates, so a late update can't undo a newer choice. `simulation_bridge` now emits each batch of tree changes (`tree_changes_received`) for every receiver, instead of keeping them for one `take_tree_changes`.
+- [x] `ui/log_model`: an spdlog sink (task 1) feeding a ring of the last 10,000 records into the model, with level, logger and text filters. Faults are highlighted. Driver logs join in Part B (02 §5.9).
+
+  *As implemented:* `log_sink` is added to every logger, current and later, with the new `avis::log::add_output` (and `remove_output`), at the configured levels; task 1's `attach_sink` is a test hook that logs every level. The sink keeps up to 10,000 records between two takes, with the thread's name, and posts one queued take per batch. The filters are `log_filter_model`, a `QSortFilterProxyModel` (minimum level, one logger, text ignoring case). Faults are error and critical, drawn bold on a red band. The list follows new records while it's scrolled to the end. What main() logs before the controller exists stays in the file only.
+- [x] The simulation bar shows the time, step and status from the simulation thread's status messages. In Part A it shows "local scene".
+
+  *As implemented:* the status message is new: `gui_sink::status_changed(simulation_status)`, posted at startup and when it changes (each demo tick), with the clock state, `local`, the step, the step count (Part B), the time and the effective speed. `ui::simulation_status_model` formats it: *"t = 7.900 s  step 79  effective 1.00x"* and *"Driver: local scene"*.
 
 **Tests** (`AVIS_VISUALIZER_UI_TESTS`):
-- [ ] `selection_model` clears when its entity is removed, and doesn't resend the same selection.
-- [ ] `log_model` passes `QAbstractItemModelTester`, its filters work, and the ring drops the oldest records.
+- [x] `selection_model` clears when its entity is removed, and doesn't resend the same selection.
+
+  *As implemented:* `test_selection_model.cpp`: each change sent once, a helper selecting its owner (and not resending), an unknown id clearing, removal of the entity or an ancestor clearing without a command, and moves followed.
+- [x] `log_model` passes `QAbstractItemModelTester`, its filters work, and the ring drops the oldest records.
+
+  *As implemented:* `test_log_model.cpp`, with the tester on the model and on the filter: the ring at 100 and at the default 10,000, a batch larger than the ring, the roles and the logger list, each filter and their combination as records arrive and drop out, and the sink feeding the model through the event loop. Catch2 (`[log]`): `add_output` reaches existing and later loggers at their levels, and goes with `remove_output` and shutdown. `[visualizer]`: the simulation loop's status. `[scene]`: the tree change's `owner`.
 - [ ] Manual checklist: every menu entry either works or is disabled with its tooltip.
+
+  *As implemented:* partly checked. `--demo-scene` runs 10 s with no QML warnings and closes with exit code 0, and a screenshot shows the layout: the menus, both placeholders, the viewport, the simulation bar counting steps with "Driver: local scene", and the Log tab with live records. The menus and their tooltips haven't been tried by hand yet.
+- [x] Not in the original list: 12.12 left `AVIS_VISUALIZER_UI_TESTS` failing to link (the viewport item calls the camera controller). The target now compiles `camera_controller` and both bridges too.
 
 ## 12.14 Scene tree, inspector, statistics overlay
 12 §6, 08 §7, §8.4, §8.5.

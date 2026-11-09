@@ -82,6 +82,11 @@ namespace
             stale.insert(stale.end(), changes.begin(), changes.end());
         }
 
+        void status_changed(const simulation::simulation_status& status) override
+        {
+            statuses.push_back(status);
+        }
+
         // Every change of `kind` for `id` received so far
         std::size_t count(const scene::tree_change_kind kind, const scene::object_id id) const
         {
@@ -99,6 +104,7 @@ namespace
         std::vector<std::pair<clock_type::time_point, scene::scene_statistics>> statistics;
         std::vector<simulation::follow_target> follows;
         std::vector<representation::stale_change> stale;
+        std::vector<simulation::simulation_status> statuses;
 
     private:
         const clock_type::time_point& now_;
@@ -261,7 +267,9 @@ TEST_CASE("simulation loop: a burst of presentation commands gives one republish
     CHECK(ego->world_current == fixture.ego_instance(before)->world_current);
 }
 
-TEST_CASE("simulation loop: the time fields of ticks and of Part A without a scene source", "[visualizer][unit]")
+TEST_CASE(
+    "simulation loop: the time fields and the status of ticks and of Part A without a scene source",
+    "[visualizer][unit]")
 {
     SECTION("no scene source: step 0, and an anchor at rest")
     {
@@ -273,6 +281,15 @@ TEST_CASE("simulation loop: the time fields of ticks and of Part A without a sce
         CHECK(reference->anchor.t_base == avis::simulation::simulation_duration{ 0 });
         CHECK(reference->anchor.wall_base == start_time);
         CHECK(reference->anchor.rate == 0.0);
+
+        // The simulation bar: a stopped local clock, posted once
+        REQUIRE(fixture.sink.statuses.size() == 1);
+        CHECK(
+            fixture.sink.statuses[0] ==
+            simulation::simulation_status{ .state = simulation::clock_state::stopped, .local = true });
+        fixture.handle(simulation::set_staleness{ .enabled = true });
+        fixture.advance_to(start_time + 50ms); // a republish: no new status
+        CHECK(fixture.sink.statuses.size() == 1);
     }
 
     SECTION("demo ticks: a step committed while running, at speed 1")
@@ -289,6 +306,15 @@ TEST_CASE("simulation loop: the time fields of ticks and of Part A without a sce
         CHECK(reference->anchor.wall_base == start_time + 130ms);
         CHECK(reference->anchor.rate == 1.0);
         CHECK(fixture.loop->next_due() <= start_time + 230ms);
+
+        // One status per step: the first publish's, then each tick's
+        REQUIRE(fixture.sink.statuses.size() == 3);
+        CHECK(
+            fixture.sink.statuses.back() == simulation::simulation_status{ .state = simulation::clock_state::running,
+                                                                           .local = true,
+                                                                           .step = 2,
+                                                                           .time = 200ms,
+                                                                           .effective_speed = 1.0 });
     }
 }
 
@@ -644,6 +670,7 @@ TEST_CASE("simulation thread: runs the loop on a pool thread", "[visualizer][uni
 
         void follow_target_changed(const simulation::follow_target&) override {}
         void stale_changed(std::vector<representation::stale_change>) override {}
+        void status_changed(const simulation::simulation_status&) override {}
 
         // Waits up to two seconds for `done`
         bool wait_for(const std::function<bool()>& done)

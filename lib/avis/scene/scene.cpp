@@ -740,6 +740,7 @@ namespace avis::scene
         {
             return; // not created by scene
         }
+        const auto* represents = registry_.try_get<components::represents>(entity);
         tree_changes_.push_back(
             {
                 .kind = kind,
@@ -747,7 +748,8 @@ namespace avis::scene
                 .parent = parent_id_of(entity),
                 .name = identity->name,
                 .category = identity->category,
-                .hidden = registry_.all_of<components::represents>(entity),
+                .hidden = represents != nullptr,
+                .owner = represents != nullptr ? id_of(represents->owner) : 0,
             });
     }
 
@@ -1012,6 +1014,7 @@ namespace avis::scene
                 if (change->kind == tree_change_kind::added)
                 {
                     change->hidden = true;
+                    change->owner = id_of(registry_.get<components::represents>(entity).owner);
                     return;
                 }
                 break;
@@ -1028,6 +1031,7 @@ namespace avis::scene
         }
         record_change(tree_change_kind::renamed, entity);
         tree_changes_.back().hidden = false; // the component is still there while on_destroy runs
+        tree_changes_.back().owner = 0;
     }
 
     void scene::on_draw_set_change(entt::registry&, entity)

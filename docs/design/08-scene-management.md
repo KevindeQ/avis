@@ -833,6 +833,7 @@ namespace avis::scene
         std::string name;
         entity_category category;
         bool hidden = false;                             // helpers with `represents`
+        object_id owner = 0;                             // hidden: the entity it represents, which selecting it selects (task 12.13)
     };
 
     class scene

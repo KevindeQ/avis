@@ -12,9 +12,11 @@
 #include "avis/scene/scene.h"
 #include "avis/scene/statistics.h"
 #include "avis/scene/types.h"
+#include "avis/simulation/time.h"
 
 #include <Eigen/Geometry>
 
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -41,6 +43,30 @@ namespace avis::visualizer::simulation
         }
     };
 
+    // The clock states of 03 §3
+    enum class clock_state : std::uint8_t
+    {
+        stopped,
+        loading,
+        running,
+        paused
+    };
+
+    // What the simulation bar shows (12 §6): the clock, and what drives it
+    struct simulation_status
+    {
+        clock_state state = clock_state::stopped;
+        // No Driver: Part A's local scene (the demo scene, or nothing, ticks). The bar says "local scene" for the
+        // Driver's status light.
+        bool local = true;
+        avis::simulation::step_index step = 0;
+        std::optional<avis::simulation::step_index> step_count; // from the Driver's load (Part B); none: open-ended
+        avis::simulation::simulation_duration time{ 0 }; // t_k of the last committed step
+        double effective_speed = 0.0; // s_effective (03 §5.1); 0 unless running
+
+        friend bool operator==(const simulation_status&, const simulation_status&) = default;
+    };
+
     class gui_sink
     {
     public:
@@ -63,6 +89,9 @@ namespace avis::visualizer::simulation
         // The entities that became stale or fresh (08 §8.4), after the publish that changed them. Never empty. The
         // scene tree's marker and the inspector's flag both come from the set these changes keep.
         virtual void stale_changed(std::vector<representation::stale_change> changes) = 0;
+
+        // The clock's status, at startup and whenever it changes (a step, a state change)
+        virtual void status_changed(const simulation_status& status) = 0;
 
     protected:
         gui_sink() = default;

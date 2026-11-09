@@ -16,12 +16,14 @@
 #include "avis/threading/parallel_helpers.h"
 
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QGuiApplication>
 #include <QJSEngine>
 #include <QMetaObject>
 #include <QQmlEngine>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QUrl>
 #include <QWindow>
 #include <QWinEventNotifier>
 
@@ -80,12 +82,29 @@ visualizer_driver::visualizer_driver(
     configuration_{ std::move(configuration) },
     configuration_path_{ std::move(configuration_path) },
     assets_{ avis::runtime::io_context() },
-    camera_{ simulation_updates_,
-             renderer_updates_,
-             [this](avis::visualizer::simulation::simulation_command command) { post(std::move(command)); } }
+    selection_{ [this](avis::visualizer::simulation::simulation_command command) { post(std::move(command)); } },
+    view_{ avis::visualizer::representation::presentation_state::from_settings(configuration_.representation),
+           [this](avis::visualizer::simulation::simulation_command command) { post(std::move(command)); } },
+    camera_{ simulation_updates_, renderer_updates_, selection_ }
 {
     Q_ASSERT(instance == nullptr);
     instance = this;
+
+    // The Log panel sees what's logged from here on (13 §7)
+    log_.install();
+    log_filter_.setSourceModel(&log_);
+
+    // The selection follows the tree (12 §6); the simulation bar, the clock
+    QObject::connect(
+        &simulation_updates_,
+        &avis::visualizer::ui::simulation_bridge::tree_changes_received,
+        &selection_,
+        &avis::visualizer::ui::selection_model::apply_tree_changes);
+    QObject::connect(
+        &simulation_updates_,
+        &avis::visualizer::ui::simulation_bridge::status_updated,
+        &simulation_status_,
+        [this]() { simulation_status_.set_status(simulation_updates_.status()); });
 
     load_vehicle_proxy();
     start_simulation(demo_scene);
@@ -121,6 +140,15 @@ visualizer_driver* visualizer_driver::create(QQmlEngine* engine, QJSEngine* /*sc
 QString visualizer_driver::log_file() const
 {
     return QString::fromStdWString(visualizer_log::file_path().wstring());
+}
+
+void visualizer_driver::openLogFolder() const
+{
+    const std::filesystem::path folder = visualizer_log::file_path().parent_path();
+    if (folder.empty() || !QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdWString(folder.wstring()))))
+    {
+        avis::log::get("ui")->warn("the logs folder could not be opened ({})", folder.string());
+    }
 }
 
 void visualizer_driver::watch_window(QQuickWindow& window)
