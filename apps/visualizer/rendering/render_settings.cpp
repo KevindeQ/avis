@@ -63,6 +63,7 @@ namespace avis::visualizer::rendering
         }
 
         section shadows = render.child("shadows");
+        shadows.read("enabled", settings.shadows.enabled);
         shadows.read("cascades", settings.shadows.cascades);
         shadows.check(
             "cascades",
@@ -78,6 +79,7 @@ namespace avis::visualizer::rendering
         }
 
         section ao = render.child("ao");
+        ao.read("enabled", settings.ao.enabled);
         ao.read("half_resolution", settings.ao.half_resolution);
         ao.read("radius", settings.ao.radius);
         ao.check("radius", settings.ao.radius > 0.0f, "expected a positive radius");
@@ -156,12 +158,14 @@ namespace avis::visualizer::rendering
         render["shader_directory"] = yaml_reading::path_scalar(settings.shader_directory);
 
         YAML::Node shadows = yaml_reading::flow_map();
+        shadows["enabled"] = scalar(settings.shadows.enabled);
         shadows["cascades"] = scalar(settings.shadows.cascades);
         shadows["resolution"] = scalar(settings.shadows.resolution);
         shadows["distance"] = scalar(settings.shadows.distance);
         render["shadows"] = shadows;
 
         YAML::Node ao = yaml_reading::flow_map();
+        ao["enabled"] = scalar(settings.ao.enabled);
         ao["half_resolution"] = scalar(settings.ao.half_resolution);
         ao["radius"] = scalar(settings.ao.radius);
         ao["falloff"] = scalar(settings.ao.falloff);

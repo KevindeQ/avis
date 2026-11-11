@@ -4,7 +4,8 @@
 // The Render menu's settings (docs/design/12-visualizer.md §6): AO, TAA and shadows on or off, the tonemapper and the
 // exposure. They're render settings in the frame loop's latest-value block (12 §4.1), not presentation commands: each
 // change sends the whole rendering::render_options, which the next frame applies, and no snapshot is needed. They start
-// from visualizer.yaml's `render` section and aren't written back (12.16 persists UI preferences). GUI thread only.
+// from visualizer.yaml's `render` section, and apply_to() gives the section back with them (12 §8): ao.enabled,
+// taa.enabled, shadows.enabled, tonemapper and exposure. GUI thread only.
 
 #include "rendering/frame_loop.h"
 
@@ -32,9 +33,10 @@ namespace avis::visualizer::ui
         static constexpr double minimum_ev100 = -6.0;
         static constexpr double maximum_ev100 = 20.0;
 
-        // `initial` is what the frame loop starts with (render_options::from_settings); `send` gets every change
+        // Starts from render_options::from_settings(settings), which the frame loop starts with; `send` gets every
+        // change
         render_options_model(
-            const rendering::render_options& initial,
+            const rendering::render_settings& settings,
             std::function<void(const rendering::render_options&)> send,
             QObject* parent = nullptr);
 
@@ -43,6 +45,9 @@ namespace avis::visualizer::ui
         {
             return options_;
         }
+
+        // `settings` with the menu's choices; the AO intensity stays the configured one
+        void apply_to(rendering::render_settings& settings) const;
 
         bool ambient_occlusion() const noexcept
         {
@@ -93,7 +98,7 @@ namespace avis::visualizer::ui
         void send();
 
         rendering::render_options options_;
-        float ao_intensity_; // the configured one, or 1 when it's 0
+        float ao_intensity_; // the configured one, or 1 when it's 0 (render.ao.intensity)
         std::function<void(const rendering::render_options&)> send_;
     };
 } // namespace avis::visualizer::ui

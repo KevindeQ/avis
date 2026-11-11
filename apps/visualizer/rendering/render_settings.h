@@ -28,6 +28,7 @@ namespace avis::visualizer::rendering
 
     struct shadow_settings
     {
+        bool enabled = true; // Render → Shadows (12 §6): off gives every view no cascades
         std::uint32_t cascades = 4; // 1-4: they use viewport slots 1-4 of the sort key (11 §4.2)
         std::uint32_t resolution = 2048; // texels per cascade side
         float distance = 200.0f; // metres
@@ -37,6 +38,7 @@ namespace avis::visualizer::rendering
 
     struct ambient_occlusion_settings
     {
+        bool enabled = true; // Render → Ambient Occlusion (12 §6): off leaves GTAO's passes out
         bool half_resolution = true;
         float radius = 1.5f; // metres
         float falloff = 0.4f; // the fraction of the radius over which occluders fade out, in (0, 1]

@@ -25,10 +25,15 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string_view>
 
 namespace avis::visualizer::rendering
 {
     class scene_renderer;
+
+    // The prefix render_system::create gives a failure to load the renderer's shaders (12 §10.3), which the startup
+    // error's dialog names as such (12 §7)
+    inline constexpr std::string_view shader_loading_step = "the renderer's shaders could not be loaded";
 
     struct render_system_configuration
     {

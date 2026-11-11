@@ -99,48 +99,57 @@ namespace avis::visualizer::representation
                 }
             }
         }
-
-        // A sequence of distinct category names, replacing `target`
-        void
-            read_category_list(section& parent, const std::string_view key, std::vector<scene::entity_category>& target)
-        {
-            if (parent.failed())
-            {
-                return;
-            }
-            const YAML::Node node = parent.given(key);
-            if (!is_given(node))
-            {
-                return;
-            }
-            const std::string path = parent.path_of(key);
-            const yaml_reading::reader& reader = parent.reader_of();
-            if (auto checked = reader.expect_sequence(node, path); !checked)
-            {
-                parent.fail(std::move(checked).error());
-                return;
-            }
-            std::vector<scene::entity_category> categories;
-            for (std::size_t index = 0; index < node.size(); ++index)
-            {
-                const std::string element = yaml_reading::element_path(path, index);
-                auto category = parse_category(reader, node[index], element);
-                if (!category)
-                {
-                    parent.fail(std::move(category).error());
-                    return;
-                }
-                if (std::ranges::contains(categories, *category))
-                {
-                    parent.fail(reader.error_at(
-                        node[index], element, std::format("'{}' is listed twice", scene::to_string(*category))));
-                    return;
-                }
-                categories.push_back(*category);
-            }
-            target = std::move(categories);
-        }
     } // namespace
+
+    void read_category_list(section& parent, const std::string_view key, std::vector<scene::entity_category>& target)
+    {
+        if (parent.failed())
+        {
+            return;
+        }
+        const YAML::Node node = parent.given(key);
+        if (!is_given(node))
+        {
+            return;
+        }
+        const std::string path = parent.path_of(key);
+        const yaml_reading::reader& reader = parent.reader_of();
+        if (auto checked = reader.expect_sequence(node, path); !checked)
+        {
+            parent.fail(std::move(checked).error());
+            return;
+        }
+        std::vector<scene::entity_category> categories;
+        for (std::size_t index = 0; index < node.size(); ++index)
+        {
+            const std::string element = yaml_reading::element_path(path, index);
+            auto category = parse_category(reader, node[index], element);
+            if (!category)
+            {
+                parent.fail(std::move(category).error());
+                return;
+            }
+            if (std::ranges::contains(categories, *category))
+            {
+                parent.fail(reader.error_at(
+                    node[index], element, std::format("'{}' is listed twice", scene::to_string(*category))));
+                return;
+            }
+            categories.push_back(*category);
+        }
+        target = std::move(categories);
+    }
+
+    YAML::Node category_list_to_yaml(const std::vector<scene::entity_category>& categories)
+    {
+        YAML::Node list{ YAML::NodeType::Sequence };
+        list.SetStyle(YAML::EmitterStyle::Flow);
+        for (const scene::entity_category category : categories)
+        {
+            list.push_back(scalar(scene::to_string(category)));
+        }
+        return list;
+    }
 
     per_category<std::string> label_settings::make_default_templates()
     {
@@ -318,13 +327,7 @@ namespace avis::visualizer::representation
         YAML::Node stale = yaml_reading::flow_map();
         stale["enabled"] = scalar(settings.stale.enabled);
         stale["after_seconds"] = scalar(settings.stale.after_seconds);
-        YAML::Node categories{ YAML::NodeType::Sequence };
-        categories.SetStyle(YAML::EmitterStyle::Flow);
-        for (const scene::entity_category category : settings.stale.categories)
-        {
-            categories.push_back(scalar(scene::to_string(category)));
-        }
-        stale["categories"] = categories;
+        stale["categories"] = category_list_to_yaml(settings.stale.categories);
         representation["stale"] = stale;
         return representation;
     }

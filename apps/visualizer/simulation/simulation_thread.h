@@ -51,6 +51,9 @@ namespace avis::visualizer::simulation
         representation::representation_settings representation; // visualizer.yaml's `representation`
         scene::environment_settings environment; // until a scenario sets its `visualization`
         representation::lidar_view lidar; // the same section's lidar colouring
+        // The View menu's toggles as the last run left them (visualizer.yaml's ui.view); without them, the ones
+        // presentation_state::from_settings derives
+        std::optional<representation::view_toggles> view;
         std::shared_ptr<const representation::font_atlas> label_font; // loaded at startup; null: no labels
         bool demo_scene = false; // --demo-scene: the demo scene ticks at 10 Hz
     };

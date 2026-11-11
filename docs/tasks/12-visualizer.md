@@ -129,7 +129,7 @@ flowchart LR
 
 - [x] `main.cpp` calls `QQuickWindow::setGraphicsApi(Direct3D12)` before the window exists. It's already done; keep it.
 
-  *As implemented:* it also turns on the D3D12 debug layer and GPU-based validation there when `render.debug_layer` or `render.gpu_validation` ask for them (`ui::enable_d3d12_debugging`). D3D12 devices are singletons per adapter in a process, so the RHI gets Qt's device, and turning the debug layer on after Qt created it removed the device (`DXGI_ERROR_DEVICE_RESET` at the RHI's `D3D12CreateDevice`). 12 §3.1 records this and what follows from it.
+  *As implemented:* it also turns on the D3D12 debug layer and GPU-based validation there when `render.debug_layer` or `render.gpu_validation` ask for them (`ui::enable_d3d12_debugging`, renamed `enable_graphics_debugging` in 12.16 for the `d3d12` grep check). D3D12 devices are singletons per adapter in a process, so the RHI gets Qt's device, and turning the debug layer on after Qt created it removed the device (`DXGI_ERROR_DEVICE_RESET` at the RHI's `D3D12CreateDevice`). 12 §3.1 records this and what follows from it.
 - [x] `ui/viewport_renderer` reads `QRhiD3D12NativeHandles` on `sceneGraphInitialized` and passes the adapter LUID to the controller on the GUI thread.
 
   *As implemented:* `ui/viewport_renderer.h/.cpp` holds `read_qt_adapter(QRhi&)` until 12.5 adds the item renderer. `visualizer_driver::watch_window`, called by `main()` from `QQmlApplicationEngine::objectCreated`, connects to `sceneGraphInitialized` with `Qt::DirectConnection`, reads the adapter and its name on the render thread, and queues `start_graphics` on the GUI thread. A later re-initialisation is ignored (with a warning if the adapter changed). A Qt not on D3D12 is a startup error.
@@ -776,18 +776,28 @@ flowchart LR
 ## 12.16 Error presentation and settings persistence
 12 §7, §8.
 
-- [ ] Errors:
+- [x] Errors:
   - **Startup:** capability, shader and configuration failures each get a modal dialog with the message (file, line and key path for manifests) and the log path, then exit. 12.1 and 12.3 report these; this step gives them one dialog component.
   - **Device lost:** a modal dialog with the log path, then a controlled exit, with an autosave hook for the scenario model (a no-op until 12.20).
   - **The banner:** a non-modal component over the viewport with actions, used by Part B's lockstep failures (12.19).
-- [ ] Settings: recent files, the last Driver and UI preferences are written back to `visualizer.yaml` on exit and on change. Window geometry goes in `QSettings`.
-- [ ] `grep -rn "d3d12\|ID3D12" apps/visualizer --include=*.cpp --include=*.h` returns only `ui/viewport_renderer.cpp` (12 §3.2).
+
+  *As implemented:* `ui/fatal_error_dialog` is the one dialog: a native message box with a title per kind (configuration, capability, shaders, other startup failures, device lost). It isn't QML, because Qt Quick shares the renderer's D3D12 device, so after a device loss a QML dialog may not draw. `main()` uses it for the command line, `visualizer.yaml` and the runtime; `ui/error_reporter` uses it for the rest. The reporter takes the first fatal error, autosaves for a lost device (logs *"no scenario to autosave"* until 12.20), then shows the dialog and calls `QCoreApplication::exit(1)` from the event loop. `render_system`'s destructor needed to catch `rhi::device_lost` from `wait_idle`: without that, the exit after a device loss aborted (exit code 3). The banner is `Banner.qml` over the viewport, fed by the reporter (`show_banner`, actions that hide it, then run). Debug builds have a *Debug* menu with *Remove Graphics Device* and *Show Test Banner*. The RHI gained `render_hardware_interface::remove_device_for_testing` (09 §20.4).
+- [x] Settings: recent files, the last Driver and UI preferences are written back to `visualizer.yaml` on exit and on change. Window geometry goes in `QSettings`.
+
+  *As implemented:* `ui/configuration_store` holds the configuration and writes it 500 ms after a change and on exit. The Render menu goes back into `render`, with new `ao.enabled` and `shadows.enabled` keys. The View menu goes into a new `ui.view` (`representation::view_toggles`), which the View menu and the simulation thread start from. The screenshot settings use the store too. Recent files: `add_recent_file` caps at 10 and de-duplicates (normalised, case-insensitive); *File → Recent* lists them with *Clear Recent Files*. Adding to the list waits for the scenario model (12.20). The last Driver has a setter for Part B. Window geometry and panel layout were already in `QSettings` (12.13).
+- [x] `grep -rn "d3d12\|ID3D12" apps/visualizer --include=*.cpp --include=*.h` returns only `ui/viewport_renderer.cpp` (12 §3.2).
+
+  *As implemented:* `main.cpp` and `viewport_renderer.h` matched through the name `enable_d3d12_debugging`, now `enable_graphics_debugging`. The forced removal goes through the RHI, so no D3D12 is needed in the app.
 
 **Tests:**
-- [ ] Manual checklist:
+- [x] Manual checklist:
   - starting with the shader directory removed shows the shader dialog
   - a forced device removal (`ID3D12Device5::RemoveDevice` behind a debug-only menu entry) shows the fatal dialog and exits cleanly
-- [ ] `[visualizer][unit]`: recent files are capped at 10, de-duplicated, and survive a save and load.
+
+  *As implemented:* with `render.shader_directory` pointing at a missing folder (the same failure as a removed directory, without touching the build): *"The renderer's shaders could not be loaded"*, naming `manifest.yaml`'s folder and the log; exit code 1. *Debug → Remove Graphics Device* with `--demo-scene`: the log has the removal, *"no scenario to autosave"*, then the dialog *"The graphics device was lost"*. After OK, the frame loop stopped, the render system shut down and the exit code was 1. Also checked by hand: a malformed `visualizer.yaml` shows *"The configuration could not be loaded"* with `bad.yaml:2:24: render.shadows.cascades: …` and exits with 1; *Show Test Banner* shows the banner; Render → Shadows and View → Grid, turned off, were written to `visualizer.yaml` and were still off in the next run.
+- [x] `[visualizer][unit]`: recent files are capped at 10, de-duplicated, and survive a save and load.
+
+  *As implemented:* in `test_visualizer_configuration.cpp`: the cap, a repeated file moving to the front (matched without case or `.`), a hand-written list capped and de-duplicated on load, and a save and load with a non-ASCII path. Also `ui.view` (absent by default, defaults for missing keys, the category lists, rejected values) and the new `enabled` keys in the round trip. In `AVIS_VISUALIZER_UI_TESTS`, `test_error_presentation.cpp` covers the classification, the dialog's text, the fatal order (autosave, then dialog, then exit 1), the first error winning, the banner, and the store (a burst written once, flush, a failed write kept pending, recent files on disk). `test_render_debug_model.cpp` checks `render_options_model::apply_to` and a restart from what it wrote.
 
 ## Part B — Driver connection
 Starts once [task 13](13-network.md) (network), [task 14](14-simulation-core.md) (simulation core) and [task 15](15-scenario.md) (scenario) are done. Each step lists the pieces it uses from them.

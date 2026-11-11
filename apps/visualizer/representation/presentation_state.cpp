@@ -29,6 +29,26 @@ namespace avis::visualizer::representation
         return found == entity_visible.end() || found->second;
     }
 
+    view_toggles presentation_state::toggles() const noexcept
+    {
+        return { .grid = grid,
+                 .axes_gizmo = axes_gizmo,
+                 .category_visible = category_visible,
+                 .labels = labels,
+                 .trails = trails,
+                 .stale = stale };
+    }
+
+    void presentation_state::apply(const view_toggles& toggles) noexcept
+    {
+        grid = toggles.grid;
+        axes_gizmo = toggles.axes_gizmo;
+        category_visible = toggles.category_visible;
+        labels = toggles.labels;
+        trails = toggles.trails;
+        stale = toggles.stale;
+    }
+
     bool presentation_state::trail(const scene::object_id id, const scene::entity_category category) const noexcept
     {
         const auto found = entity_trails.find(id);

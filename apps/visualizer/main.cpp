@@ -1,4 +1,5 @@
 ﻿#include "log_location.h"
+#include "ui/fatal_error_dialog.h"
 #include "ui/viewport_renderer.h"
 #include "visualizer_configuration.h"
 #include "visualizer_driver.h"
@@ -20,7 +21,7 @@
 #include <utility>
 #include <vector>
 
-// The command line (CommandLineToArgvW) and the startup message box
+// The command line (CommandLineToArgvW)
 #ifndef NOMINMAX
 #    define NOMINMAX
 #endif
@@ -79,16 +80,12 @@ namespace
         return std::string{ reinterpret_cast<const char*>(text.data()), text.size() };
     }
 
-    // An error before the QML engine exists: on stderr, and in a message box since the Visualizer has no console
-    void report_startup_error(const std::string_view message)
+    // An error before the QML engine exists: on stderr, and in the fatal-error dialog (12 §7) since the Visualizer has
+    // no console. Nothing is logged yet, so the dialog names no log.
+    void report_startup_error(const visualizer::ui::fatal_error_kind kind, const std::string_view message)
     {
         std::fputs(std::format("avis: {}\n", message).c_str(), stderr);
-
-        const int length =
-            MultiByteToWideChar(CP_UTF8, 0, message.data(), static_cast<int>(message.size()), nullptr, 0);
-        std::wstring text(static_cast<std::size_t>(length), L'\0');
-        MultiByteToWideChar(CP_UTF8, 0, message.data(), static_cast<int>(message.size()), text.data(), length);
-        MessageBoxW(nullptr, text.c_str(), L"The Visualizer could not start", MB_OK | MB_ICONERROR);
+        visualizer::ui::show_fatal_error_dialog({ .kind = kind, .message = std::string{ message } });
     }
 } // namespace
 
@@ -99,7 +96,7 @@ int main(int argc, char* argv[])
     const avis::result<visualizer::command_line_options> options = visualizer::parse_command_line(arguments);
     if (!options)
     {
-        report_startup_error(options.error().message);
+        report_startup_error(visualizer::ui::fatal_error_kind::configuration, options.error().message);
         return 1;
     }
     const std::filesystem::path configuration_path =
@@ -109,7 +106,7 @@ int main(int argc, char* argv[])
         visualizer::load_visualizer_configuration(configuration_path);
     if (!loaded)
     {
-        report_startup_error(std::format("the configuration could not be loaded: {}", loaded.error().message));
+        report_startup_error(visualizer::ui::fatal_error_kind::configuration, loaded.error().message);
         return 1;
     }
 
@@ -126,7 +123,8 @@ int main(int argc, char* argv[])
     }
     catch (const avis::runtime_error& error)
     {
-        report_startup_error(std::format("failed to start the runtime: {}", error.error()));
+        report_startup_error(
+            visualizer::ui::fatal_error_kind::startup, std::format("failed to start the runtime: {}", error.error()));
         return 1;
     }
 
@@ -155,7 +153,7 @@ int main(int argc, char* argv[])
 
     // Before Qt's device exists: turning the debug layer on later would remove it
     const visualizer::rendering::render_settings& render = loaded->configuration.render;
-    if (const auto unavailable = visualizer::ui::enable_d3d12_debugging(render.debug_layer, render.gpu_validation))
+    if (const auto unavailable = visualizer::ui::enable_graphics_debugging(render.debug_layer, render.gpu_validation))
     {
         log->warn("the D3D12 debug layer could not be turned on: {}", unavailable->toStdString());
     }
@@ -166,7 +164,8 @@ int main(int argc, char* argv[])
     QCoreApplication::setOrganizationName("Avis");
     QCoreApplication::setApplicationName("Visualizer");
 
-    // The controller, which QML reaches as the VisualizerDriver singleton; it outlives the engine
+    // The controller, which QML reaches as the VisualizerDriver singleton; it outlives the engine. A fatal error ends
+    // the event loop with exit code 1 after its dialog (12 §7).
     visualizer_driver driver{ std::move(loaded->configuration), configuration_path, options->demo_scene };
 
     QQmlApplicationEngine engine;

@@ -10,6 +10,7 @@
 #include "ui/viewport_renderer.h"
 
 #include "avis/log.h"
+#include "avis/rhi/render_hardware_interface.h"
 #include "avis/rhi/resources.h"
 #include "avis/rhi/shared.h"
 #include "avis/runtime.h"
@@ -70,6 +71,19 @@ namespace
         return {};
     }
 
+    // What the View menu and the simulation thread start with: the toggles the last run left (ui.view), otherwise the
+    // ones the representation settings give
+    avis::visualizer::representation::presentation_state
+        initial_presentation(const avis::visualizer::visualizer_configuration& configuration)
+    {
+        auto state = avis::visualizer::representation::presentation_state::from_settings(configuration.representation);
+        if (configuration.ui.view)
+        {
+            state.apply(*configuration.ui.view);
+        }
+        return state;
+    }
+
     std::string luid_text(const avis::rhi::adapter_luid luid)
     {
         return std::format("{:08x}:{:08x}", static_cast<std::uint32_t>(luid.high), luid.low);
@@ -80,11 +94,15 @@ visualizer_driver::visualizer_driver(
     avis::visualizer::visualizer_configuration configuration,
     std::filesystem::path configuration_path,
     const bool demo_scene) :
-    configuration_{ std::move(configuration) },
-    configuration_path_{ std::move(configuration_path) },
+    errors_{ visualizer_log::file_path(),
+             { .autosave = [this]() { autosave_scenario(); },
+               .show = [this](const avis::visualizer::ui::fatal_error& error)
+               { avis::visualizer::ui::show_fatal_error_dialog(error, window_); },
+               .exit = [](const int code) { QCoreApplication::exit(code); } } },
+    settings_{ std::move(configuration), std::move(configuration_path) },
     assets_{ avis::runtime::io_context() },
     selection_{ [this](avis::visualizer::simulation::simulation_command command) { post(std::move(command)); } },
-    view_{ avis::visualizer::representation::presentation_state::from_settings(configuration_.representation),
+    view_{ initial_presentation(settings_.configuration()),
            [this](avis::visualizer::simulation::simulation_command command) { post(std::move(command)); } },
     scene_tree_{ [this](avis::visualizer::simulation::simulation_command command) { post(std::move(command)); },
                  [this](const avis::scene::entity_category category)
@@ -104,7 +122,7 @@ visualizer_driver::visualizer_driver(
                            frame_loop_->request_inspection(request);
                        }
                    } },
-    render_options_{ rendering::render_options::from_settings(configuration_.render),
+    render_options_{ settings_.configuration().render,
                      [this](const rendering::render_options& options)
                      {
                          if (frame_loop_ != nullptr)
@@ -112,7 +130,7 @@ visualizer_driver::visualizer_driver(
                              frame_loop_->set_render_options(options);
                          }
                      } },
-    screenshots_{ configuration_.screenshots,
+    screenshots_{ settings_.configuration().screenshots,
                   { .request =
                         [this](rendering::screenshot_request request)
                     {
@@ -124,8 +142,12 @@ visualizer_driver::visualizer_driver(
                         return true;
                     },
                     .metadata = [this](const bool window) { return screenshot_metadata(window); },
-                    .save = [this](const avis::visualizer::screenshot_settings& settings)
-                    { save_screenshot_settings(settings); } } },
+                    .save =
+                        [this](const avis::visualizer::screenshot_settings& settings)
+                    {
+                        settings_.update([&](avis::visualizer::visualizer_configuration& configuration)
+                                         { configuration.screenshots = settings; });
+                    } } },
     demo_scene_{ demo_scene }
 {
     Q_ASSERT(instance == nullptr);
@@ -205,6 +227,30 @@ visualizer_driver::visualizer_driver(
         &renderer_bridge::screenshots_available,
         &screenshots_,
         [this]() { screenshots_.add_results(renderer_updates_.take_screenshots()); });
+
+    // UI preferences go back to visualizer.yaml as they change (12 §8): the Render menu into `render`, the View menu
+    // into ui.view. The store waits a moment for more changes, and everything left is written when the event loop
+    // ends, and again (if anything changed since) when the store goes.
+    QObject::connect(
+        &render_options_,
+        &avis::visualizer::ui::render_options_model::options_changed,
+        &settings_,
+        [this]()
+        {
+            settings_.update([this](avis::visualizer::visualizer_configuration& configuration)
+                             { render_options_.apply_to(configuration.render); });
+        });
+    QObject::connect(
+        &view_,
+        &avis::visualizer::ui::view_options::changed,
+        &settings_,
+        [this]()
+        {
+            settings_.update([this](avis::visualizer::visualizer_configuration& configuration)
+                             { configuration.ui.view = view_.toggles(); });
+        });
+    QObject::connect(
+        QCoreApplication::instance(), &QCoreApplication::aboutToQuit, &settings_, [this]() { settings_.flush(); });
 
     load_vehicle_proxy();
     start_simulation(demo_scene);
@@ -319,21 +365,23 @@ void visualizer_driver::start_graphics(const std::optional<avis::visualizer::ui:
 
     if (!adapter)
     {
-        set_startup_error("Qt Quick isn't rendering with Direct3D 12, so the renderer can't share its frames with it");
+        errors_.report_fatal(
+            avis::visualizer::ui::fatal_error_kind::startup,
+            "Qt Quick isn't rendering with Direct3D 12, so the renderer can't share its frames with it");
         return;
     }
     log->info("Qt Quick renders on {} (LUID {})", adapter->name.toStdString(), luid_text(adapter->luid));
 
     rendering::render_system_configuration configuration{
         .adapter = adapter->luid,
-        .settings = configuration_.render,
-        .shader_directory = rendering::resolve_shader_directory(configuration_.render, executable_directory()),
+        .settings = this->configuration().render,
+        .shader_directory = rendering::resolve_shader_directory(this->configuration().render, executable_directory()),
     };
     auto created = rendering::render_system::create(configuration);
     if (!created)
     {
         log->error("the Visualizer could not start: {}", std::format("{}", created.error()));
-        set_startup_error(QString::fromStdString(created.error().message));
+        errors_.report_fatal(avis::visualizer::ui::classify_graphics_failure(created.error()), created.error().message);
         return;
     }
     graphics_ = std::move(*created);
@@ -357,15 +405,15 @@ void visualizer_driver::start_graphics(const std::optional<avis::visualizer::ui:
 
 void visualizer_driver::start_frame_loop()
 {
-    // A lost device is the fatal path (12 §7): for now the startup error's dialog, then exit (12.16 adds the autosave)
+    // A lost device is the fatal path (12 §7): the autosave, the dialog, then a controlled exit
     QObject::connect(
         &renderer_updates_,
         &avis::visualizer::ui::renderer_bridge::fatal_error_occurred,
         this,
         [this](const QString& message)
-        { set_startup_error(QStringLiteral("The graphics device was lost: ") + message); });
+        { errors_.report_fatal(avis::visualizer::ui::fatal_error_kind::device_lost, message.toStdString()); });
 
-    rendering::frame_loop_settings settings{ .maximum_fps = configuration_.render.maximum_fps };
+    rendering::frame_loop_settings settings{ .maximum_fps = configuration().render.maximum_fps };
     frame_loop_ = std::make_unique<rendering::frame_loop>(
         *graphics_,
         *frame_rings_,
@@ -388,14 +436,9 @@ void visualizer_driver::start_frame_loop()
 avis::visualizer::rendering::screenshot_metadata visualizer_driver::screenshot_metadata(const bool window) const
 {
     // The render settings in use: the configured ones with the Render menu's changes
-    const rendering::render_options& options = render_options_.options();
-    rendering::render_settings settings = configuration_.render;
-    settings.ao = options.ao;
-    settings.exposure = options.exposure;
-    settings.tonemapper = options.tonemapper;
-    settings.taa.enabled = options.taa;
-    YAML::Node node = rendering::to_yaml(settings);
-    node["shadows"]["enabled"] = options.shadows;
+    rendering::render_settings settings = configuration().render;
+    render_options_.apply_to(settings);
+    const YAML::Node node = rendering::to_yaml(settings);
     YAML::Emitter emitter;
     emitter << YAML::Flow << node;
 
@@ -415,22 +458,39 @@ avis::visualizer::rendering::screenshot_metadata visualizer_driver::screenshot_m
     return metadata;
 }
 
-void visualizer_driver::save_screenshot_settings(const avis::visualizer::screenshot_settings& settings)
+void visualizer_driver::autosave_scenario()
 {
-    configuration_.screenshots = settings;
-    if (configuration_path_.empty())
+    // No scenario model before 12.20: nothing can be dirty
+    avis::log::get("ui")->info("no scenario to autosave");
+}
+
+void visualizer_driver::removeGraphicsDevice()
+{
+    if constexpr (debug_build())
     {
-        return;
+        if (graphics_ == nullptr)
+        {
+            avis::log::get("ui")->warn("Debug → Remove Graphics Device: graphics haven't started");
+            return;
+        }
+        avis::log::get("ui")->warn("Debug → Remove Graphics Device: removing the renderer's device");
+        graphics_->hardware_interface().remove_device_for_testing();
     }
-    if (const avis::result<void> saved =
-            avis::visualizer::save_visualizer_configuration(configuration_, configuration_path_);
-        !saved)
-    {
-        avis::log::get("ui")->error(
-            "the screenshot settings could not be saved to {}: {}",
-            configuration_path_.string(),
-            std::format("{}", saved.error()));
-    }
+}
+
+void visualizer_driver::showTestBanner()
+{
+    using banner_action = avis::visualizer::ui::error_reporter::banner_action;
+    const auto logged = [](const char* const name)
+    { return [name]() { avis::log::get("ui")->info("the test banner's {} was clicked", name); }; };
+    errors_.show_banner(
+        QStringLiteral("A test banner: the Driver hasn't answered step 42 for 5 s (Debug → Show Test Banner)"),
+        { banner_action{
+              .id = QStringLiteral("retry"), .text = QStringLiteral("Retry Step"), .run = logged("Retry Step") },
+          banner_action{ .id = QStringLiteral("reload"),
+                         .text = QStringLiteral("Reload Plug-ins"),
+                         .run = logged("Reload Plug-ins") },
+          banner_action{ .id = QStringLiteral("stop"), .text = QStringLiteral("Stop"), .run = logged("Stop") } });
 }
 
 void visualizer_driver::update_display()
@@ -452,16 +512,6 @@ bool visualizer_driver::eventFilter(QObject* const watched, QEvent* const event)
         update_display();
     }
     return QObject::eventFilter(watched, event);
-}
-
-void visualizer_driver::set_startup_error(const QString& message)
-{
-    if (!startup_error_.isEmpty())
-    {
-        return;
-    }
-    startup_error_ = message;
-    Q_EMIT startup_error_changed();
 }
 
 void visualizer_driver::poll_completions()
@@ -517,7 +567,7 @@ std::shared_ptr<const avis::visualizer::representation::font_atlas> visualizer_d
     const float device_pixel_ratio = screen != nullptr ? static_cast<float>(screen->devicePixelRatio()) : 1.0f;
 
     // The metrics file decides where the atlas is: under the working directory, then next to the executable
-    const std::filesystem::path& base = configuration_.representation.labels.font;
+    const std::filesystem::path& base = configuration().representation.labels.font;
     const std::filesystem::path metrics = find_data_file(representation::font_metrics_path(base));
     if (metrics.empty())
     {
@@ -546,17 +596,19 @@ std::shared_ptr<const avis::visualizer::representation::font_atlas> visualizer_d
 void visualizer_driver::start_simulation(const bool demo_scene)
 {
     avis::visualizer::simulation::simulation_settings settings{
-        .representation = configuration_.representation,
+        .representation = configuration().representation,
         .label_font = load_label_font(),
         .demo_scene = demo_scene,
     };
+    settings.view = configuration().ui.view;
     auto started = avis::visualizer::simulation::simulation_thread::start(
         avis::runtime::thread_pool(), assets_, snapshots_, simulation_updates_, std::move(settings));
     if (!started)
     {
         avis::log::get("visualizer")->error("the simulation thread could not start: {}", started.error());
-        set_startup_error(
-            QString::fromStdString(std::format("The simulation thread could not start: {}", started.error().message)));
+        errors_.report_fatal(
+            avis::visualizer::ui::fatal_error_kind::startup,
+            std::format("The simulation thread could not start: {}", started.error().message));
         return;
     }
     simulation_ = std::move(*started);

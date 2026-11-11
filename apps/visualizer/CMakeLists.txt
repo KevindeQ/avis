@@ -10,6 +10,12 @@ qt_add_executable(AVIS_VISUALIZER
 	visualizer_driver.cpp
 	ui/camera_controller.cpp
 	ui/camera_controller.h
+	ui/configuration_store.cpp
+	ui/configuration_store.h
+	ui/error_reporter.cpp
+	ui/error_reporter.h
+	ui/fatal_error_dialog.cpp
+	ui/fatal_error_dialog.h
 	ui/inspector_model.cpp
 	ui/inspector_model.h
 	ui/log_model.cpp
@@ -40,6 +46,7 @@ qt_add_executable(AVIS_VISUALIZER
 # The QML files are served at the module's root, next to its qmldir, so they see the module's types and each other
 set(AVIS_VISUALIZER_QML_FILES
 	qml/main.qml
+	qml/Banner.qml
 	qml/ExposureDialog.qml
 	qml/Inspector.qml
 	qml/LogPanel.qml

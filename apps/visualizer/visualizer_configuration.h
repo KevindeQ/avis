@@ -6,6 +6,7 @@
 // (IO context, logging); files are read and written synchronously. No Qt.
 
 #include "rendering/render_settings.h"
+#include "representation/presentation_state.h"
 #include "representation/representation_settings.h"
 
 #include "avis/error.h"
@@ -42,14 +43,29 @@ namespace avis::visualizer
     };
 
     // `ui`: what the Visualizer remembers between runs (12 §6.2, §8). Window geometry and panel layout are per-user UI
-    // state and live in QSettings instead.
+    // state and live in QSettings instead. The Render menu's choices go back into `render` (ao, taa and shadows
+    // `enabled`, the tonemapper, the exposure).
     struct ui_settings
     {
+        // How many recent files File → Recent keeps
+        static constexpr std::size_t maximum_recent_files = 10;
+
         std::string last_driver; // the id of the last connected Driver; empty = none
-        std::vector<std::filesystem::path> recent_files; // most recent first
+        // Most recent first, at most maximum_recent_files, each once (same_recent_file)
+        std::vector<std::filesystem::path> recent_files;
+        // The View menu's toggles as the last run left them; until one changes, the ones the `representation`
+        // section gives (presentation_state::from_settings)
+        std::optional<representation::view_toggles> view;
 
         friend bool operator==(const ui_settings&, const ui_settings&) = default;
     };
+
+    // Puts `file` first in `settings.recent_files`, removing an earlier entry for it, and drops the oldest past
+    // maximum_recent_files. An empty path changes nothing.
+    void add_recent_file(ui_settings& settings, const std::filesystem::path& file);
+
+    // Whether two recent-file paths name the same file: compared lexically normalised, without case (Windows paths)
+    bool same_recent_file(const std::filesystem::path& left, const std::filesystem::path& right);
 
     // A section kept as written, until the code that reads it exists (`lockstep` and `network` until Part B), or one
     // the Visualizer doesn't know. Null when the file doesn't have it.

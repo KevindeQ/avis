@@ -66,10 +66,17 @@ namespace avis::visualizer::rendering
 
     render_options render_options::from_settings(const render_settings& settings)
     {
-        return { .ao = settings.ao,
-                 .exposure = settings.exposure,
-                 .tonemapper = settings.tonemapper,
-                 .taa = settings.taa.enabled };
+        render_options options{ .ao = settings.ao,
+                                .exposure = settings.exposure,
+                                .tonemapper = settings.tonemapper,
+                                .taa = settings.taa.enabled,
+                                .shadows = settings.shadows.enabled };
+        // AO off is an intensity of 0, which leaves GTAO's passes out
+        if (!settings.ao.enabled)
+        {
+            options.ao.intensity = 0.0f;
+        }
+        return options;
     }
 
     frame_loop::frame_loop(

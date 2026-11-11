@@ -59,6 +59,12 @@ namespace avis::visualizer::ui
         Q_INVOKABLE bool trails(int category) const;
         Q_INVOKABLE void setTrails(int category, bool enabled);
 
+        // What visualizer.yaml's ui.view keeps (12 §8)
+        representation::view_toggles toggles() const noexcept
+        {
+            return state_.toggles();
+        }
+
         // Simulation → Reset: destroys every Driver entity (12 §4.1)
         Q_INVOKABLE void resetScene();
 

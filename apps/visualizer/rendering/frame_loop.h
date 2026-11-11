@@ -70,7 +70,7 @@ namespace avis::visualizer::rendering
         bool shadows = true; // scene_renderer::set_shadows_enabled
         scene::color selection_color = default_selection_color; // linear
 
-        // From the `render` section, with the default outline colour
+        // From the `render` section, with the default outline colour; ao.enabled off is an AO intensity of 0
         static render_options from_settings(const render_settings& settings);
 
         friend bool operator==(const render_options&, const render_options&) = default;

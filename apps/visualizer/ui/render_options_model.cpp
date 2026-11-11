@@ -7,14 +7,23 @@
 namespace avis::visualizer::ui
 {
     render_options_model::render_options_model(
-        const rendering::render_options& initial,
+        const rendering::render_settings& settings,
         std::function<void(const rendering::render_options&)> send,
         QObject* const parent) :
         QObject(parent),
-        options_{ initial },
-        ao_intensity_{ initial.ao.intensity > 0.0f ? initial.ao.intensity : 1.0f },
+        options_{ rendering::render_options::from_settings(settings) },
+        ao_intensity_{ settings.ao.intensity > 0.0f ? settings.ao.intensity : 1.0f },
         send_{ std::move(send) }
     {}
+
+    void render_options_model::apply_to(rendering::render_settings& settings) const
+    {
+        settings.ao.enabled = ambient_occlusion();
+        settings.taa.enabled = options_.taa;
+        settings.shadows.enabled = options_.shadows;
+        settings.tonemapper = options_.tonemapper;
+        settings.exposure = options_.exposure;
+    }
 
     void render_options_model::send()
     {
@@ -31,6 +40,7 @@ namespace avis::visualizer::ui
         {
             return;
         }
+        options_.ao.enabled = enabled;
         options_.ao.intensity = enabled ? ao_intensity_ : 0.0f;
         send();
     }

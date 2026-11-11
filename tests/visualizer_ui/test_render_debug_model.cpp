@@ -343,7 +343,7 @@ namespace
 
         void render_options_send_each_change()
         {
-            rendering::render_options initial;
+            rendering::render_settings initial;
             initial.ao.intensity = 0.75f;
             std::vector<rendering::render_options> sent_options;
             render_options_model model{ initial,
@@ -376,6 +376,27 @@ namespace
             model.set_tonemapper(7);
             model.set_ev100(20.0);
             QCOMPARE(sent_options.size(), std::size_t{ 8 });
+
+            // The choices go back into the `render` section (12 §8), the AO intensity staying the configured one
+            rendering::render_settings saved = initial;
+            model.set_ambient_occlusion(false);
+            model.apply_to(saved);
+            QCOMPARE(saved.ao.enabled, false);
+            QCOMPARE(saved.ao.intensity, 0.75f);
+            QCOMPARE(saved.taa.enabled, false);
+            QCOMPARE(saved.shadows.enabled, false);
+            QCOMPARE(saved.tonemapper, rendering::tonemap_operator::agx);
+            QCOMPARE(saved.exposure.mode, rendering::exposure_mode::manual);
+            QCOMPARE(saved.exposure.ev100, 20.0f);
+
+            // ... and start the next run: AO off, coming back at the configured intensity
+            render_options_model restored{ saved, {} };
+            QCOMPARE(restored.ambient_occlusion(), false);
+            QCOMPARE(restored.options().ao.intensity, 0.0f);
+            QCOMPARE(restored.shadows(), false);
+            QCOMPARE(restored.options(), model.options());
+            restored.set_ambient_occlusion(true);
+            QCOMPARE(restored.options().ao.intensity, 0.75f);
 
             // Without a configured intensity, AO comes back at 1
             initial.ao.intensity = 0.0f;

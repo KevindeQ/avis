@@ -7,6 +7,7 @@ qt_add_executable(AVIS_VISUALIZER_UI_TESTS
 	test_log_model.cpp
 	test_scene_tree_model.cpp
 	test_qt_interop.cpp
+	test_error_presentation.cpp
 	test_render_debug_model.cpp
 	test_screenshot_controller.cpp
 	test_selection_model.cpp
@@ -25,7 +26,13 @@ qt_add_executable(AVIS_VISUALIZER_UI_TESTS
 	${AVIS_SRC_DIR}/apps/visualizer/ui/simulation_bridge.cpp
 	${AVIS_SRC_DIR}/apps/visualizer/ui/simulation_bridge.h
 
-	# The UI models (12.13 to 12.15), the same way
+	# The UI models (12.13 to 12.16), the same way
+	${AVIS_SRC_DIR}/apps/visualizer/ui/configuration_store.cpp
+	${AVIS_SRC_DIR}/apps/visualizer/ui/configuration_store.h
+	${AVIS_SRC_DIR}/apps/visualizer/ui/error_reporter.cpp
+	${AVIS_SRC_DIR}/apps/visualizer/ui/error_reporter.h
+	${AVIS_SRC_DIR}/apps/visualizer/ui/fatal_error_dialog.cpp
+	${AVIS_SRC_DIR}/apps/visualizer/ui/fatal_error_dialog.h
 	${AVIS_SRC_DIR}/apps/visualizer/ui/inspector_model.cpp
 	${AVIS_SRC_DIR}/apps/visualizer/ui/inspector_model.h
 	${AVIS_SRC_DIR}/apps/visualizer/ui/log_model.cpp

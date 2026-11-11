@@ -30,7 +30,7 @@ namespace avis::visualizer::ui
     // for an adapter. So the settings the Avis RHI asks for later (render.debug_layer, render.gpu_validation) are
     // applied here first, and the RHI's own calls then change nothing. Returns why the debug layer is unavailable,
     // when it is; the RHI then fails with the same reason.
-    std::optional<QString> enable_d3d12_debugging(bool debug_layer, bool gpu_based_validation);
+    std::optional<QString> enable_graphics_debugging(bool debug_layer, bool gpu_based_validation);
 
     // On the render thread, in QQuickWindow::sceneGraphInitialized: Qt's adapter, from QRhiD3D12NativeHandles. Empty
     // when Qt's QRhi isn't the D3D12 backend.

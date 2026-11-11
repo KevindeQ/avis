@@ -6,6 +6,7 @@
 #include "avis/log.h"
 #include "avis/rhi/command_list.h"
 #include "avis/rhi/configuration.h"
+#include "avis/rhi/error.h"
 #include "avis/rhi/memory.h"
 #include "avis/rhi/pipeline.h"
 #include "avis/rhi/queue.h"
@@ -148,8 +149,7 @@ namespace avis::visualizer::rendering
 
         // On the calling thread, where waiting is allowed at startup (12 §10.3)
         auto library = with_step(
-            threading::sync_wait_result(load_renderer_shaders(configuration.shader_directory)),
-            "the renderer's shaders could not be loaded");
+            threading::sync_wait_result(load_renderer_shaders(configuration.shader_directory)), shader_loading_step);
         if (!library)
         {
             return std::unexpected(std::move(library.error()));
@@ -190,7 +190,16 @@ namespace avis::visualizer::rendering
         // run on the copy queue: wait for the GPU, which also completes what waits on it, then go in reverse
         if (rhi_ != nullptr)
         {
-            rhi_->wait_idle();
+            try
+            {
+                rhi_->wait_idle();
+            }
+            catch (const rhi::device_lost&)
+            {
+                // A lost device runs nothing more, and every wait on it has completed with device_lost (09 §20.4):
+                // the objects can go. This is the controlled exit after the fatal dialog (12 §7).
+                log::get("render")->info("shutting down after the device was lost");
+            }
         }
         renderer_.reset();
         shaders_.reset();

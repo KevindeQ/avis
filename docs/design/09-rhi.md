@@ -2282,6 +2282,7 @@ namespace avis::rhi::d3d12
 - **One report.** The DRED report is collected only once, by whichever thread sees the removal first (`device::removal_report_`, a `std::once_flag`), and logged on the "rhi" logger.
 - **Waking waiters.** A removed device signals its fences to `UINT64_MAX`, which fires every armed event, so outstanding GPU waits complete and re-check the flag (§23.5).
 - **Tests** force removal with `ID3D12Device5::RemoveDevice` on the native device, `rhi.state().device().native()` (§4.3), and check that every sender completes with `device_lost`, synchronous calls throw, and the report is logged once.
+- **Applications** that want to try their own device-lost path call `render_hardware_interface::remove_device_for_testing()`, the same `RemoveDevice` without reaching into `state()`. The Visualizer has it behind a debug-only menu entry ([12 §7](12-visualizer.md#7-error-presentation)).
 
 ## 21. Resources and memory
 

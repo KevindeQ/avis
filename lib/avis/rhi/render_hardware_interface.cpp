@@ -1,5 +1,6 @@
 #include "avis/rhi/render_hardware_interface.h"
 
+#include "avis/rhi/d3d12/device.h"
 #include "avis/rhi/d3d12/device_state.h"
 #include "avis/rhi/error.h"
 #include "avis/threading/parallel_helpers.h"
@@ -107,6 +108,11 @@ namespace avis::rhi
             };
         }
         state_->wait_idle();
+    }
+
+    void render_hardware_interface::remove_device_for_testing() noexcept
+    {
+        state_->device().native().RemoveDevice();
     }
 
     d3d12::device_state& render_hardware_interface::state() noexcept

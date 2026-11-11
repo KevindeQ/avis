@@ -9,9 +9,11 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
+#include <cwctype>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <ranges>
 #include <system_error>
 #include <utility>
 
@@ -159,16 +161,71 @@ namespace avis::visualizer
                 {
                     return std::unexpected{ std::move(files).error() };
                 }
-                for (const std::string& file : *files)
+                // Oldest first, so the first entry ends up first; repeats and entries past the cap go
+                for (const std::string& file : *files | std::views::reverse)
                 {
-                    settings.recent_files.push_back(from_utf8(file));
+                    add_recent_file(settings, from_utf8(file));
                 }
             }
             if (auto failure = ui.take_failure())
             {
                 return std::unexpected{ std::move(*failure) };
             }
+
+            if (is_given(ui.given("view")))
+            {
+                // Every category visible, no labels or trails, then what the keys say
+                section view = ui.child("view");
+                representation::view_toggles toggles;
+                toggles.category_visible.fill(true);
+                view.read("grid", toggles.grid);
+                view.read("axes_gizmo", toggles.axes_gizmo);
+                view.read("stale_entities", toggles.stale);
+                std::vector<scene::entity_category> hidden;
+                std::vector<scene::entity_category> labels;
+                std::vector<scene::entity_category> trails;
+                representation::read_category_list(view, "hidden", hidden);
+                representation::read_category_list(view, "labels", labels);
+                representation::read_category_list(view, "trails", trails);
+                if (auto failure = view.take_failure())
+                {
+                    return std::unexpected{ std::move(*failure) };
+                }
+                for (const scene::entity_category category : hidden)
+                {
+                    toggles.category_visible[static_cast<std::size_t>(category)] = false;
+                }
+                for (const scene::entity_category category : labels)
+                {
+                    toggles.labels[static_cast<std::size_t>(category)] = true;
+                }
+                for (const scene::entity_category category : trails)
+                {
+                    toggles.trails[static_cast<std::size_t>(category)] = true;
+                }
+                settings.view = toggles;
+            }
+            if (auto failure = ui.take_failure())
+            {
+                return std::unexpected{ std::move(*failure) };
+            }
             return settings;
+        }
+
+        // The categories whose entry in `values` is `wanted`, without helper (the representation creates helpers)
+        std::vector<scene::entity_category>
+            categories_where(const representation::per_category<bool>& values, const bool wanted)
+        {
+            std::vector<scene::entity_category> categories;
+            for (std::size_t index = 0; index < values.size(); ++index)
+            {
+                const auto category = static_cast<scene::entity_category>(index);
+                if (category != scene::entity_category::helper && values[index] == wanted)
+                {
+                    categories.push_back(category);
+                }
+            }
+            return categories;
         }
 
         YAML::Node runtime_to_yaml(const runtime_configuration& configuration)
@@ -230,9 +287,49 @@ namespace avis::visualizer
                 recent.push_back(yaml_reading::path_scalar(file));
             }
             ui["recent_files"] = recent;
+            if (settings.view)
+            {
+                const representation::view_toggles& toggles = *settings.view;
+                YAML::Node view = yaml_reading::flow_map();
+                view["grid"] = scalar(toggles.grid);
+                view["axes_gizmo"] = scalar(toggles.axes_gizmo);
+                view["hidden"] =
+                    representation::category_list_to_yaml(categories_where(toggles.category_visible, false));
+                view["labels"] = representation::category_list_to_yaml(categories_where(toggles.labels, true));
+                view["trails"] = representation::category_list_to_yaml(categories_where(toggles.trails, true));
+                view["stale_entities"] = scalar(toggles.stale);
+                ui["view"] = view;
+            }
             return ui;
         }
     } // namespace
+
+    bool same_recent_file(const std::filesystem::path& left, const std::filesystem::path& right)
+    {
+        const auto folded = [](const std::filesystem::path& path)
+        {
+            std::wstring text = path.lexically_normal().generic_wstring();
+            std::ranges::transform(
+                text, text.begin(), [](const wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+            return text;
+        };
+        return folded(left) == folded(right);
+    }
+
+    void add_recent_file(ui_settings& settings, const std::filesystem::path& file)
+    {
+        if (file.empty())
+        {
+            return;
+        }
+        std::erase_if(
+            settings.recent_files, [&](const std::filesystem::path& recent) { return same_recent_file(recent, file); });
+        settings.recent_files.insert(settings.recent_files.begin(), file);
+        if (settings.recent_files.size() > ui_settings::maximum_recent_files)
+        {
+            settings.recent_files.resize(ui_settings::maximum_recent_files);
+        }
+    }
 
     bool operator==(const raw_section& left, const raw_section& right)
     {

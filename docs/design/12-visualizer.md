@@ -81,6 +81,9 @@ apps/visualizer/
     render_debug_model.{h,cpp}     # render-graph passes and resources, memory, the debug blit's selection, the pixel inspector
     render_options_model.{h,cpp}   # the Render menu: AO, TAA, shadows, tonemapper, exposure → frame_loop::set_render_options
     screenshot_controller.{h,cpp}  # File → Screenshot: names, requests, window grabs, toasts (§6.3)
+    error_reporter.{h,cpp}         # fatal errors (autosave, dialog, controlled exit) and the banner (§7)
+    fatal_error_dialog.{h,cpp}     # the one dialog for startup failures and a lost device: a native message box (§7)
+    configuration_store.{h,cpp}    # visualizer.yaml while running: UI preferences written on change and on exit (§8)
     log_model.{h,cpp}              # local + driver logs: the spdlog sink, the ring, the panel's filters
     simulation_status_model.{h,cpp}  # the simulation bar's text, from the simulation thread's status
     view_options.{h,cpp}           # the View menu's toggles → presentation commands
@@ -88,7 +91,7 @@ apps/visualizer/
   qml/
     main.qml, Viewport.qml, SceneTree.qml, Inspector.qml, StatisticsOverlay.qml, SimulationBar.qml,
     RenderDebugPanel.qml, LogPanel.qml, ScenarioSettings.qml, ConnectDriverDialog.qml, dialogs/,
-    ScreenshotDialog.qml, ExposureDialog.qml, Toast.qml
+    ScreenshotDialog.qml, ExposureDialog.qml, Toast.qml, Banner.qml
     PendingMenuItem.qml, PanelPlaceholder.qml   # entries and panels whose backend comes later
 ```
 
@@ -337,7 +340,7 @@ The camera is a **presentation concept**: it isn't part of the simulation state 
 > - **The Render Debug panel** (`RenderDebugPanel.qml`) lists the last frame's passes (a queue colour: graphics blue, compute orange, copy green; the GPU time; culled passes struck through) and resources (qualified name, format, size, imported or aliased), with the frame's totals and the transient memory: the heap, the resources in it, aliased and not, and what aliasing saves. The rows refresh in place (`dataChanged`) while the graph keeps its passes and resources, about 4 Hz.
 > - **A click on one of the main view's resources** selects it for the debug blit: the ones `scene_renderer` can show (its debug resources and `cluster_lights`, not `ldr_color` nor the histories). Each starts with a mode and range that fit it (`debug_defaults`: linear depth over 0 to 200 m, the octahedral normal, velocity over 16 texels, the cascade index, the cluster light count over 0 to 32, luminance over 0 to 10 for HDR colour). The mode, the channels (raw only), the range, the mip and slice (within the resource), and fullscreen or picture-in-picture (corner, scale) then change it; each change sends `frame_loop::set_debug_blits`. *Render → Debug View* shows or hides the selection, and opens the panel when there is none.
 > - **The pixel inspector:** hovering the viewport with Alt held sends `frame_loop::request_inspection` at the cursor in device pixels; the value (RGBA, integer channels, the stored and linear depth, or the cluster's lights) shows next to the cursor and in the panel. A late result for an earlier selection is dropped.
-> - **The Render menu** toggles AO (an intensity of 0, which leaves GTAO out; on restores the configured intensity), TAA and shadows, and picks the tonemapper and the exposure (*Exposure…*: automatic, or a manual EV100 from −6 to 20). They're `rendering::render_options` (§4.1), which gained `shadows`: `scene_renderer::set_shadows_enabled(false)` gives every view no cascades, as a sun that casts none. They start from `render` and aren't written back; 12.16 persists UI preferences.
+> - **The Render menu** toggles AO (an intensity of 0, which leaves GTAO out; on restores the configured intensity), TAA and shadows, and picks the tonemapper and the exposure (*Exposure…*: automatic, or a manual EV100 from −6 to 20). They're `rendering::render_options` (§4.1), which gained `shadows`: `scene_renderer::set_shadows_enabled(false)` gives every view no cascades, as a sun that casts none. They start from `render` and go back into it (§8).
 
 ### 6.1 Editing workflow
 - Editing is available only in `stopped`. Controls are disabled otherwise, and a banner explains why.
@@ -383,8 +386,21 @@ Available in every clock state, from *File → Screenshot* and a toolbar button 
 - Lockstep failures ([02 §7](02-communication.md#7-failure-handling)), meaning silence for `communication_timeout` or a fault, not slowness: the simulation pauses, a non-modal banner over the viewport offers *Retry step*, *Reload plug-ins* or *Stop*, and the detail goes to the log. *Reload plug-ins* re-sends `load`, which rescans first. A pinned plug-in (abandoned after an SEH fault) reloads from the same build, and the banner says a Driver restart is needed to pick up a rebuild. With a Driver in debug mode, timeouts and liveliness loss don't pause ([02 §7.1](02-communication.md#71-with-a-driver-in-debug-mode)).
 - Unrecoverable render error (device lost): a modal dialog with the log path, then a controlled exit. The scenario is autosaved first if dirty.
 
+> **As implemented** (task 12.16, `ui/error_reporter.h`, `ui/fatal_error_dialog.h`, `qml/Banner.qml`):
+> - **One dialog** for every fatal error: the configuration (before the runtime starts, from `main()`), the capability gate, the shaders, any other startup failure, and a lost device. Each has its own title (*"The renderer's shaders could not be loaded"*, *"The graphics device was lost"*, …); the text is the error's message (which carries the file, line and key path for `visualizer.yaml` and `manifest.yaml`), the log's path when there is one, and that the Visualizer closes. `ui::classify_graphics_failure` sorts `render_system::create`'s errors: the RHI's gate kinds are *capability*, the `rendering::shader_loading_step` prefix is *shaders*.
+> - **It's a native message box**, not a QML dialog. Qt Quick renders on the renderer's D3D12 device, since D3D12 keeps one device per adapter in a process (§3.1), so a forced removal takes Qt's device too, and a QML dialog may not draw then. Qt 6.11 has no native `MessageDialog` on Windows. A configuration error also comes before the QML engine exists. `main.qml`'s `startupError` dialog is gone.
+> - **The fatal path** is `ui::error_reporter::report_fatal`. The first error is logged as critical and wins. For a lost device, the autosave hook runs first (a no-op until the scenario model, 12.20). Then, from the event loop, the dialog is shown over the window, then `QCoreApplication::exit(1)`. `main()` tears down in the order of §3.4. `render_system`'s destructor treats `rhi::device_lost` from `wait_idle` as done, since nothing more runs on a lost device. Debug builds have *Debug → Remove Graphics Device* (`rhi::render_hardware_interface::remove_device_for_testing`) and *Show Test Banner*.
+> - **The banner** (`Banner.qml`) sits across the top of the viewport. It shows the message and one button per action, plus ✕. A new banner replaces the one shown. An action hides the banner, then runs. The message is logged as a warning. A fatal error takes the banner down. Part B's lockstep failures (12.19) are its first users.
+
 ## 8. Settings persistence
 `visualizer.yaml` ([01 §7](01-system-architecture.md#7-configuration)) holds the render settings, Zenoh configuration (scouting timeout), the last used Driver and recent files. Window geometry and panel layout are kept with `QSettings` (registry), since they're per-user UI state.
+
+> **As implemented** (task 12.16, `ui/configuration_store.h`):
+> - **The store** owns the configuration `main()` loaded. Every change goes through `update()`, and a change that makes a difference starts a 500 ms timer, so a burst (the exposure slider) is one write. `QCoreApplication::aboutToQuit` and the store's destructor flush what's left. Writes use `save_visualizer_configuration` (a temporary file renamed over the old one). A failed write is logged once until one succeeds, and the change stays pending.
+> - **The Render menu** goes back into `render`: `ao.enabled` and `shadows.enabled` (new keys, default `true`, 11 §14), `taa.enabled`, `tonemapper` and `exposure`. The AO intensity stays the configured one, and `render_options::from_settings` turns `ao.enabled: false` into an intensity of 0.
+> - **The View menu** goes into `ui.view`: `{ grid, axes_gizmo, hidden, labels, trails, stale_entities }`, the three lists being entity category names. `ui.view` is absent until a toggle changes. Then `presentation_state::apply(view_toggles)` sets the View menu and the simulation thread's first state from it (`simulation_settings::view`). Per-entity choices (the scene tree's check boxes and trails) aren't kept.
+> - **Recent files** are `ui.recent_files`, most recent first, at most 10. A file opened again moves to the front, matched lexically normalised and without case (`add_recent_file`, `same_recent_file`). A hand-edited list is capped and de-duplicated on load. *File → Recent* lists them, with *Clear Recent Files*. Opening one, and adding to the list, come with the scenario model (12.20). `ui.last_driver` has `configuration_store::set_last_driver` for Part B.
+> - **Screenshots** write `screenshots.custom` and `include_debug_view` through the same store.
 
 ## 9. Scene representation
 The **scene representation** (`avis::visualizer::representation`, `apps/visualizer/representation/`) is the layer between the Driver-streamed scene and the scene-agnostic renderer ([11 §2.1](11-renderer.md#21-scene-agnostic-boundary)). It runs on the simulation thread at the end of `apply_result` ([03 §4.3](03-simulation-core.md#43-apply_resultk)). For each streamed component it ensures the entity, or helper child entities, carry `mesh`, `material` and `render_options` components. The snapshot then picks those up like any other mesh. It never interprets what an entity *means*: it only looks at display shapes, geometry and sweeps.
@@ -556,7 +572,7 @@ The renderer starts after the RHI exists (§3.2 step 3) and before the first fra
 *As implemented* (tasks 11.22 and 12.3), until `frame_loop` exists:
 - `rendering::render_system::create` runs these steps once Qt's adapter is known (task 12.3, §3.2), waiting for the load on the GUI thread. The failures of the RHI and of every graphics object are startup errors too.
 - The message is prefixed with the step that failed, for example *"the renderer's shaders could not be loaded: manifest.yaml not found in …"*, and logged in full.
-- `main.qml` shows it in a `QtQuick.Dialogs` `MessageDialog`, then exits with code 1.
+- `main.qml` shows it in a `QtQuick.Dialogs` `MessageDialog`, then exits with code 1. Since 12.16, the native fatal-error dialog of §7 shows it instead.
 - The log is `visualizer.log` next to the executable until `visualizer.yaml`'s `logging` section is read.
 
 ### 10.4 Testing

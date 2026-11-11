@@ -6,7 +6,8 @@ import QtQuick.Layouts
 
 // The Visualizer's window (12 §6): the menus, the scene tree, the viewport, the inspector, the simulation bar and the
 // bottom tabs (Log, Render Debug, Driver). The panels are shown and hidden from View; the window's geometry and the
-// panel layout persist with QSettings (12 §8).
+// panel layout persist with QSettings (12 §8), the menus' choices in visualizer.yaml (the controller writes them). The
+// fatal errors have a native dialog, shown by the controller; the banner over the viewport is the non-modal one (12 §7).
 ApplicationWindow {
     id: root
 
@@ -24,6 +25,8 @@ ApplicationWindow {
     readonly property QtObject renderDebug: VisualizerDriver.renderDebug
     readonly property QtObject renderOptions: VisualizerDriver.renderOptions
     readonly property QtObject screenshots: VisualizerDriver.screenshots
+    readonly property QtObject settings: VisualizerDriver.settings
+    readonly property QtObject errors: VisualizerDriver.errors
 
     // What the menus' pending entries say (12.13: disabled, with a tooltip saying when they come)
     readonly property string partB: "Comes with Driver support (Part B)"
@@ -36,15 +39,6 @@ ApplicationWindow {
         { name: "Geometry", value: 4 },
         { name: "Groups", value: 0 }
     ]
-
-    // Set when graphics fail to start, which happens once Qt's scene graph is up (12 §3.2)
-    readonly property string startupError: VisualizerDriver.startupError
-
-    onStartupErrorChanged: {
-        if (root.startupError !== "") {
-            startup_error_dialog.open()
-        }
-    }
 
     // Window geometry is per-user UI state, kept with QSettings (12 §8). Restored when the window is created, saved
     // when it closes. A maximised window keeps the normal geometry it had before, so un-maximising after a restart goes
@@ -102,8 +96,36 @@ ApplicationWindow {
             PendingMenuItem { text: "&Save"; reason: root.partB }
             PendingMenuItem { text: "Save &As…"; reason: root.partB }
             Menu {
+                id: recent_menu
                 title: "&Recent"
-                PendingMenuItem { text: "No recent scenarios"; reason: root.partB }
+
+                // ui.recent_files (12 §8), most recent first; opening one comes with the scenario model (12.20)
+                Instantiator {
+                    model: root.settings.recentFiles
+                    delegate: PendingMenuItem {
+                        required property int index
+                        required property string modelData
+                        text: (index < 9 ? "&" + (index + 1) + " " : "10 ") + modelData
+                        reason: "Opening scenarios comes with the scenario model (Part B)"
+                    }
+                    onObjectAdded: (index, object) => recent_menu.insertItem(index, object)
+                    onObjectRemoved: (index, object) => recent_menu.removeItem(object)
+                }
+                MenuItem {
+                    text: "No recent scenarios"
+                    enabled: false
+                    visible: root.settings.recentFiles.length === 0
+                    height: visible ? implicitHeight : 0
+                }
+                MenuSeparator {
+                    visible: root.settings.recentFiles.length > 0
+                    height: visible ? implicitHeight : 0
+                }
+                Action {
+                    text: "&Clear Recent Files"
+                    enabled: root.settings.recentFiles.length > 0
+                    onTriggered: root.settings.clearRecentFiles()
+                }
             }
             MenuSeparator {}
             Menu {
@@ -397,6 +419,22 @@ ApplicationWindow {
             }
         }
 
+        // Debug builds only (removed in Component.onCompleted otherwise): the error paths of 12 §7, by hand
+        Menu {
+            id: debug_menu
+            title: "&Debug"
+
+            Action {
+                // ID3D12Device5::RemoveDevice through the RHI: the fatal dialog, then a controlled exit
+                text: "&Remove Graphics Device"
+                onTriggered: VisualizerDriver.removeGraphicsDevice()
+            }
+            Action {
+                text: "Show Test &Banner"
+                onTriggered: VisualizerDriver.showTestBanner()
+            }
+        }
+
         Menu {
             title: "&Help"
 
@@ -481,9 +519,19 @@ ApplicationWindow {
 
                     StatisticsOverlay {
                         anchors.left: parent.left
-                        anchors.top: parent.top
+                        anchors.top: banner.visible ? banner.bottom : parent.top
                         anchors.margins: 8
                         visible: layout_settings.statisticsOverlay
+                    }
+
+                    // Errors the Visualizer goes on after, with their actions (12 §7)
+                    Banner {
+                        id: banner
+                        errors: root.errors
+                        anchors.left: parent.left
+                        anchors.right: screenshot_button.left
+                        anchors.top: parent.top
+                        anchors.margins: 6
                     }
 
                     // Screenshots from over the viewport (12 §6.3)
@@ -584,20 +632,6 @@ ApplicationWindow {
         buttons: MessageDialog.Ok
     }
 
-    // A startup error (12 §7, 12a §5): shown modally, then the Visualizer exits
-    MessageDialog {
-        id: startup_error_dialog
-
-        title: "The Visualizer could not start"
-        text: root.startupError
-        informativeText: "The log has the details: " + VisualizerDriver.logFile
-        buttons: MessageDialog.Ok
-        modality: Qt.ApplicationModal
-
-        onAccepted: Qt.exit(1)
-        onRejected: Qt.exit(1)
-    }
-
     Component.onCompleted: {
         if (window_settings.width > 0 && window_settings.height > 0) {
             root.x = window_settings.x
@@ -615,8 +649,8 @@ ApplicationWindow {
             bottom_split.restoreState(layout_settings.bottom)
         }
         bottom_tabs.currentIndex = layout_settings.bottomTab
-        if (root.startupError !== "") {
-            startup_error_dialog.open()
+        if (!VisualizerDriver.debugBuild) {
+            root.menuBar.removeMenu(debug_menu)
         }
     }
 }

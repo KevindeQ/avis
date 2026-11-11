@@ -769,8 +769,8 @@ render:
   gpu_validation: false
   maximum_fps: 0                 # 0 = match display refresh reported by Qt
   shader_directory: ""           # empty = <executable directory>/data/shaders/visualizer
-  shadows: { cascades: 4, resolution: 2048, distance: 200.0 }   # cascades ≤ 4: they use viewport slots 1–4 of the sort key (§4.2)
-  ao: { half_resolution: true, radius: 1.5, falloff: 0.4, slices: 2, steps: 4, intensity: 1.0 }   # falloff: fraction of the radius
+  shadows: { enabled: true, cascades: 4, resolution: 2048, distance: 200.0 }   # cascades ≤ 4: they use viewport slots 1–4 of the sort key (§4.2)
+  ao: { enabled: true, half_resolution: true, radius: 1.5, falloff: 0.4, slices: 2, steps: 4, intensity: 1.0 }   # falloff: fraction of the radius
   taa: { enabled: true }
   exposure: { mode: auto, ev100: 12.0 }
   tonemapper: aces               # aces | agx

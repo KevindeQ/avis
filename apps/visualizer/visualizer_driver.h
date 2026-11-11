@@ -3,6 +3,8 @@
 
 #include "simulation/simulation_thread.h"
 #include "ui/camera_controller.h"
+#include "ui/configuration_store.h"
+#include "ui/error_reporter.h"
 #include "ui/inspector_model.h"
 #include "ui/log_model.h"
 #include "ui/render_debug_model.h"
@@ -60,10 +62,14 @@ class visualizer_driver : public QObject
     QML_NAMED_ELEMENT(VisualizerDriver)
     QML_SINGLETON
 
-    // Why the Visualizer can't run, empty while it can (12 §7, 12a §5): main.qml shows it in a modal dialog, then
-    // exits. Set at most once, when graphics fail to start.
-    Q_PROPERTY(QString startupError READ startup_error NOTIFY startup_error_changed)
-    // The log file the dialog names (log_location.h)
+    // The fatal errors and the banner over the viewport (12 §7, 12.16): `fatal`, `bannerShown`, `bannerMessage`,
+    // `bannerActions`, triggerBannerAction()
+    Q_PROPERTY(QObject* errors READ errors CONSTANT)
+    // visualizer.yaml as it's kept up to date (12 §8): `recentFiles`, clearRecentFiles()
+    Q_PROPERTY(QObject* settings READ settings CONSTANT)
+    // A debug build: the Debug menu (Remove Graphics Device, Show Test Banner) is there
+    Q_PROPERTY(bool debugBuild READ debug_build CONSTANT)
+    // The log file the dialogs name (log_location.h)
     Q_PROPERTY(QString logFile READ log_file CONSTANT)
     // The viewport's camera (12 §5): `following`, frame_selection()
     Q_PROPERTY(QObject* camera READ camera CONSTANT)
@@ -91,8 +97,8 @@ class visualizer_driver : public QObject
     Q_PROPERTY(QObject* screenshots READ screenshots CONSTANT)
 
 public:
-    // `configuration_path` is where the configuration is written back (12.16). With `demo_scene` (--demo-scene), the
-    // demo scene stands in for the Driver (12.6).
+    // `configuration_path` is where the configuration is written back, on change and on exit (12 §8). With
+    // `demo_scene` (--demo-scene), the demo scene stands in for the Driver (12.6).
     visualizer_driver(
         avis::visualizer::visualizer_configuration configuration,
         std::filesystem::path configuration_path,
@@ -105,12 +111,33 @@ public:
     // The QML singleton: the instance main() created. The engine doesn't own it.
     static visualizer_driver* create(QQmlEngine* engine, QJSEngine* script_engine);
 
-    QString startup_error() const
+    QObject* errors() noexcept
     {
-        return startup_error_;
+        return &errors_;
+    }
+
+    QObject* settings() noexcept
+    {
+        return &settings_;
+    }
+
+    static constexpr bool debug_build() noexcept
+    {
+#ifdef NDEBUG
+        return false;
+#else
+        return true;
+#endif
     }
 
     QString log_file() const;
+
+    // Debug → Remove Graphics Device (debug builds): forces the device-lost path (12 §7) with
+    // rhi::render_hardware_interface::remove_device_for_testing. Does nothing in a release build or without graphics.
+    Q_INVOKABLE void removeGraphicsDevice();
+
+    // Debug → Show Test Banner (debug builds): the banner Part B's lockstep failures use, with actions that log
+    Q_INVOKABLE void showTestBanner();
 
     // Help → Open logs folder: the log file's folder in the file manager
     Q_INVOKABLE void openLogFolder() const;
@@ -211,9 +238,6 @@ protected:
     // The window's Expose events: an occluded window ticks at the hidden rate (12 §3.4)
     bool eventFilter(QObject* watched, QEvent* event) override;
 
-Q_SIGNALS:
-    void startup_error_changed();
-
 private:
     // Loads data/assets/vehicle_proxy.glb when it exists (08 §5.1); the representation task adds the file
     void load_vehicle_proxy();
@@ -222,14 +246,23 @@ private:
     std::shared_ptr<const avis::visualizer::representation::font_atlas> load_label_font() const;
 
     // On the GUI thread, with what read_qt_adapter found on the render thread: creates the render system on Qt's
-    // adapter, the shared frame rings, then the completion notifier. A failure is the startup error (12 §7).
+    // adapter, the shared frame rings, then the completion notifier. A failure is a fatal error (12 §7).
     void start_graphics(const std::optional<avis::visualizer::ui::qt_adapter>& adapter);
-    void set_startup_error(const QString& message);
+
+    // The autosave hook before a lost device closes the Visualizer (12 §7): nothing to save until the scenario model
+    // (12.20)
+    void autosave_scenario();
+
+    // visualizer.yaml as loaded, with the UI's changes
+    const avis::visualizer::visualizer_configuration& configuration() const noexcept
+    {
+        return settings_.configuration();
+    }
 
     // Runs the RHI's housekeeping when its completion event fires (12 §3.4, D-93)
     void poll_completions();
 
-    // Starts the simulation thread on the runtime's thread pool; a failure is the startup error
+    // Starts the simulation thread on the runtime's thread pool; a failure is a fatal error
     void start_simulation(bool demo_scene);
 
     // After start_graphics: the frame chain that renders into the rings (12 §3.4), with a default camera until the
@@ -243,17 +276,16 @@ private:
     // and for a window screenshot the camera
     avis::visualizer::rendering::screenshot_metadata screenshot_metadata(bool window) const;
 
-    // Writes visualizer.yaml back with `settings` as its screenshots section; a failure is logged
-    void save_screenshot_settings(const avis::visualizer::screenshot_settings& settings);
-
     // The Log panel's records, first so it's the last to go: it's added to the loggers when the controller is
     // created, and removed when it's destroyed
     avis::visualizer::ui::log_model log_;
     avis::visualizer::ui::log_filter_model log_filter_;
 
-    // visualizer.yaml, as loaded (12.1), and where it's written back
-    avis::visualizer::visualizer_configuration configuration_;
-    std::filesystem::path configuration_path_;
+    // The fatal errors and the banner, before anything that reports one
+    avis::visualizer::ui::error_reporter errors_;
+
+    // visualizer.yaml, as loaded (12.1) and changed by the UI, written back on change and on exit (12 §8)
+    avis::visualizer::ui::configuration_store settings_;
 
     // Declared before the simulation thread, whose scene releases its assets on destruction. glTF loads read through
     // the runtime's IO context: main() creates the runtime before this controller, and destroys it after.
@@ -282,10 +314,9 @@ private:
     // Owns the scene (12.6). Stopped first at shutdown (12 §3.4). Null when it couldn't start.
     std::unique_ptr<avis::visualizer::simulation::simulation_thread> simulation_;
 
-    QString startup_error_;
     bool graphics_requested_ = false; // the window's first sceneGraphInitialized arrived
 
-    // Null until Qt's adapter is known, and when graphics couldn't start (startup_error_ says why)
+    // Null until Qt's adapter is known, and when graphics couldn't start (errors_ has why)
     std::unique_ptr<avis::visualizer::rendering::render_system> graphics_;
 
     // The rings that carry frames to the viewport (12 §3.3), with graphics_; the frame loop (12.7) writes them. The

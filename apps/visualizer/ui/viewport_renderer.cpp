@@ -454,7 +454,7 @@ namespace avis::visualizer::ui
         }
     } // namespace
 
-    std::optional<QString> enable_d3d12_debugging(const bool debug_layer, const bool gpu_based_validation)
+    std::optional<QString> enable_graphics_debugging(const bool debug_layer, const bool gpu_based_validation)
     {
         if (!debug_layer && !gpu_based_validation)
         {

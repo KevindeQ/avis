@@ -14,7 +14,13 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
+
+namespace avis::visualizer::rendering::yaml_reading
+{
+    class section;
+} // namespace avis::visualizer::rendering::yaml_reading
 
 namespace avis::visualizer::representation
 {
@@ -109,6 +115,14 @@ namespace avis::visualizer::representation
     // The `representation` section with every key, for writing visualizer.yaml; parse_representation_settings reads it
     // back unchanged
     YAML::Node to_yaml(const representation_settings& settings);
+
+    // A sequence of distinct entity category names, every category but helper, replacing `target`: "[vehicle,
+    // object]". A failure (an unknown or repeated name) goes to `parent`, naming the element's key path.
+    void read_category_list(
+        rendering::yaml_reading::section& parent, std::string_view key, std::vector<scene::entity_category>& target);
+
+    // The same list as a flow sequence, for writing
+    YAML::Node category_list_to_yaml(const std::vector<scene::entity_category>& categories);
 } // namespace avis::visualizer::representation
 
 #endif

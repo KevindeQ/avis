@@ -32,6 +32,9 @@ namespace avis::visualizer_ui_tests
 
     // 12.15: ui::screenshot_controller
     std::unique_ptr<QObject> make_screenshot_controller_test();
+
+    // 12.16: ui::error_reporter, the fatal dialog's text and ui::configuration_store
+    std::unique_ptr<QObject> make_error_presentation_test();
 } // namespace avis::visualizer_ui_tests
 
 #endif

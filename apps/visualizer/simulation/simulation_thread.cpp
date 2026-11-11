@@ -59,6 +59,10 @@ namespace avis::visualizer::simulation
             settings.representation, settings.environment) }
     {
         presentation_.lidar = settings.lidar;
+        if (settings.view)
+        {
+            presentation_.apply(*settings.view);
+        }
         scene_.set_environment(presentation_.environment);
         anchor_ = { .t_base = avis::simulation::simulation_duration{ 0 }, .wall_base = now, .rate = 0.0 };
         if (settings.demo_scene)

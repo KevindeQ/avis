@@ -10,6 +10,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -108,6 +109,8 @@ representation:
         configuration.runtime.logging.file = std::filesystem::path{ "logs/visualizer.log" };
         configuration.render.frames_in_flight = 3;
         configuration.render.ao.falloff = 0.3f;
+        configuration.render.ao.enabled = false;
+        configuration.render.shadows.enabled = false;
         configuration.render.tonemapper = avis::visualizer::rendering::tonemap_operator::agx;
         configuration.render.shader_directory = std::filesystem::path{ u8"shaders/\u00e9t\u00e9" };
         configuration.representation.boxes.edge_width = 1.5f;
@@ -121,6 +124,15 @@ representation:
         configuration.ui.last_driver = "driver-0";
         configuration.ui.recent_files = { std::filesystem::path{ "E:/scenarios/a.yaml" },
                                           std::filesystem::path{ "E:/scenarios/b.yaml" } };
+        avis::visualizer::representation::view_toggles view;
+        view.grid = false;
+        view.category_visible.fill(true);
+        view.category_visible[index_of(entity_category::sensor)] = false;
+        view.labels[index_of(entity_category::object)] = true;
+        view.trails[index_of(entity_category::vehicle)] = true;
+        view.trails[index_of(entity_category::object)] = true;
+        view.stale = true;
+        configuration.ui.view = view;
         return configuration;
     }
 } // namespace
@@ -237,6 +249,10 @@ TEST_CASE("every configuration section rejects a bad value with its key path", "
         check_rejected("ui: { last_driver: [a] }", "ui.last_driver");
         check_rejected("ui: { recent_files: a.yaml }", "ui.recent_files");
         check_rejected("ui: { recent_files: [a.yaml, [b]] }", "ui.recent_files[1]");
+        check_rejected("ui: { view: on }", "ui.view");
+        check_rejected("ui: { view: { grid: 3 } }", "ui.view.grid");
+        check_rejected("ui: { view: { hidden: [vehicle, robot] } }", "ui.view.hidden[1]");
+        check_rejected("ui: { view: { labels: [object, object] } }", "ui.view.labels[1]");
     }
 
     SECTION("malformed YAML reports its position")
@@ -325,6 +341,122 @@ notes: "kept as written"
         CHECK(reread->unknown_sections.node["notes"].as<std::string>() == "kept as written");
         CHECK(text.find("experiments") < text.find("notes"));
         CHECK(text.find("ui:") < text.find("experiments"));
+    }
+}
+
+TEST_CASE("recent files are capped, de-duplicated and kept across a save and load", "[visualizer][unit]")
+{
+    const auto file = [](const int index)
+    { return std::filesystem::path{ std::format("E:/scenarios/s{}.yaml", index) }; };
+
+    SECTION("the most recent first, at most 10")
+    {
+        ui_settings settings;
+        for (int index = 0; index < 15; ++index)
+        {
+            add_recent_file(settings, file(index));
+        }
+        REQUIRE(settings.recent_files.size() == ui_settings::maximum_recent_files);
+        CHECK(settings.recent_files.front() == file(14));
+        CHECK(settings.recent_files.back() == file(5));
+    }
+
+    SECTION("a file opened again moves to the front, matched without case or redundant parts")
+    {
+        ui_settings settings;
+        add_recent_file(settings, file(1));
+        add_recent_file(settings, file(2));
+        add_recent_file(settings, file(3));
+        add_recent_file(settings, std::filesystem::path{ "e:/Scenarios/./S1.YAML" });
+        REQUIRE(settings.recent_files.size() == 3);
+        CHECK(settings.recent_files[0] == std::filesystem::path{ "e:/Scenarios/./S1.YAML" });
+        CHECK(settings.recent_files[1] == file(3));
+        CHECK(settings.recent_files[2] == file(2));
+        CHECK(same_recent_file(file(1), std::filesystem::path{ "E:\\scenarios\\s1.yaml" }));
+        CHECK_FALSE(same_recent_file(file(1), file(2)));
+
+        add_recent_file(settings, {});
+        CHECK(settings.recent_files.size() == 3);
+    }
+
+    SECTION("a file listing too many or repeated entries reads capped and de-duplicated, in its order")
+    {
+        std::string list;
+        for (int index = 0; index < 12; ++index)
+        {
+            list += std::format("{}E:/scenarios/s{}.yaml", list.empty() ? "" : ", ", index);
+        }
+        const auto configuration = parse(std::format("ui: {{ recent_files: [E:/scenarios/s3.yaml, {}] }}", list));
+        REQUIRE(configuration.has_value());
+        const std::vector<std::filesystem::path>& recent = configuration->ui.recent_files;
+        REQUIRE(recent.size() == ui_settings::maximum_recent_files);
+        CHECK(recent[0] == file(3));
+        CHECK(recent[1] == file(0));
+        CHECK(recent[2] == file(1));
+        CHECK(recent[3] == file(2));
+        CHECK(recent[4] == file(4));
+        CHECK(recent[9] == file(9));
+    }
+
+    SECTION("they survive a save and load")
+    {
+        const avis::tests::temporary_directory directory;
+        const std::filesystem::path path = directory.path() / "visualizer.yaml";
+        visualizer_configuration configuration;
+        for (int index = 0; index < 12; ++index)
+        {
+            add_recent_file(configuration.ui, file(index));
+        }
+        add_recent_file(configuration.ui, std::filesystem::path{ u8"E:/sc\u00e9narios/\u00e9t\u00e9.yaml" });
+        REQUIRE(save_visualizer_configuration(configuration, path).has_value());
+
+        const auto loaded = load_visualizer_configuration(path);
+        REQUIRE(loaded.has_value());
+        CHECK_FALSE(loaded->created);
+        CHECK(loaded->configuration.ui.recent_files == configuration.ui.recent_files);
+        CHECK(loaded->configuration.ui.recent_files.size() == ui_settings::maximum_recent_files);
+        CHECK(
+            loaded->configuration.ui.recent_files.front() ==
+            std::filesystem::path{ u8"E:/sc\u00e9narios/\u00e9t\u00e9.yaml" });
+    }
+}
+
+TEST_CASE("the View menu's toggles are kept in ui.view", "[visualizer][unit]")
+{
+    using avis::visualizer::representation::view_toggles;
+
+    SECTION("absent until the menu changes one")
+    {
+        const auto configuration = parse("ui: { last_driver: d }");
+        REQUIRE(configuration.has_value());
+        CHECK_FALSE(configuration->ui.view.has_value());
+        CHECK(to_yaml_text(visualizer_configuration{}).find(" view:") == std::string::npos);
+    }
+
+    SECTION("the keys left out keep every category visible, without labels or trails")
+    {
+        const auto configuration = parse("ui: { view: { labels: [vehicle] } }");
+        REQUIRE(configuration.has_value());
+        REQUIRE(configuration->ui.view.has_value());
+        const view_toggles& view = *configuration->ui.view;
+        CHECK(view.grid);
+        CHECK(view.axes_gizmo);
+        CHECK_FALSE(view.stale);
+        for (std::size_t index = 0; index < view.category_visible.size(); ++index)
+        {
+            CHECK(view.category_visible[index]);
+            CHECK_FALSE(view.trails[index]);
+            CHECK(view.labels[index] == (index == index_of(entity_category::vehicle)));
+        }
+    }
+
+    SECTION("written as category lists")
+    {
+        const std::string text = to_yaml_text(changed_configuration());
+        CAPTURE(text);
+        CHECK_THAT(text, ContainsSubstring("hidden: [sensor]"));
+        CHECK_THAT(text, ContainsSubstring("labels: [object]"));
+        CHECK_THAT(text, ContainsSubstring("trails: [vehicle, object]"));
     }
 }
 

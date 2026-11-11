@@ -40,6 +40,20 @@ namespace avis::visualizer::representation
         friend bool operator==(const lidar_view&, const lidar_view&) = default;
     };
 
+    // The View menu's toggles (12 §6), which visualizer.yaml's ui.view keeps between runs (12 §8): the helpers, and
+    // visibility, labels and trails per entity category. Per-entity choices aren't kept.
+    struct view_toggles
+    {
+        bool grid = true;
+        bool axes_gizmo = true;
+        per_category<bool> category_visible{};
+        per_category<bool> labels{};
+        per_category<bool> trails{};
+        bool stale = false;
+
+        friend bool operator==(const view_toggles&, const view_toggles&) = default;
+    };
+
     struct presentation_state
     {
         scene::object_id selected = 0; // 0 = nothing selected
@@ -68,6 +82,10 @@ namespace avis::visualizer::representation
         // staleness as configured
         static presentation_state
             from_settings(const representation_settings& settings, const scene::environment_settings& environment = {});
+
+        // The View menu's part of the state, and setting it back (the per-entity entries stay)
+        view_toggles toggles() const noexcept;
+        void apply(const view_toggles& toggles) noexcept;
 
         // An entity's visibility from these toggles, without its ancestors
         bool visible(scene::object_id id, scene::entity_category category) const noexcept;
