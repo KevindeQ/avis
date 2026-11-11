@@ -336,6 +336,7 @@ namespace avis::visualizer::rendering
                     renderer.set_ao_parameters(taken.options.ao);
                     renderer.set_exposure_parameters(taken.options.exposure);
                     renderer.set_tonemapper(taken.options.tonemapper);
+                    renderer.set_shadows_enabled(taken.options.shadows);
                     renderer.set_selection_color(taken.options.selection_color);
                     applied_options_version_ = taken.options_version;
                 }

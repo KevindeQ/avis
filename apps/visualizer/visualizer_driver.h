@@ -5,8 +5,11 @@
 #include "ui/camera_controller.h"
 #include "ui/inspector_model.h"
 #include "ui/log_model.h"
+#include "ui/render_debug_model.h"
+#include "ui/render_options_model.h"
 #include "ui/renderer_bridge.h"
 #include "ui/scene_tree_model.h"
+#include "ui/screenshot_controller.h"
 #include "ui/selection_model.h"
 #include "ui/simulation_bridge.h"
 #include "ui/simulation_status_model.h"
@@ -80,6 +83,12 @@ class visualizer_driver : public QObject
     Q_PROPERTY(QObject* inspector READ inspector CONSTANT)
     // The statistics overlay's text: `scene`, `representation`, `gpu`
     Q_PROPERTY(QObject* statistics READ statistics CONSTANT)
+    // The Render Debug panel (12.15): passes, resources, memory, the debug blit's selection, the pixel inspector
+    Q_PROPERTY(QObject* renderDebug READ render_debug CONSTANT)
+    // The Render menu's AO, TAA, shadows, tonemapper and exposure
+    Q_PROPERTY(QObject* renderOptions READ render_options CONSTANT)
+    // File -> Screenshot (12 §6.3) and its toasts
+    Q_PROPERTY(QObject* screenshots READ screenshots CONSTANT)
 
 public:
     // `configuration_path` is where the configuration is written back (12.16). With `demo_scene` (--demo-scene), the
@@ -177,6 +186,21 @@ public:
         return &statistics_;
     }
 
+    QObject* render_debug() noexcept
+    {
+        return &render_debug_;
+    }
+
+    QObject* render_options() noexcept
+    {
+        return &render_options_;
+    }
+
+    QObject* screenshots() noexcept
+    {
+        return &screenshots_;
+    }
+
     // GUI → renderer (12 §4): null until graphics started, and when they couldn't
     avis::visualizer::rendering::frame_loop* frames() noexcept
     {
@@ -214,6 +238,13 @@ private:
 
     // Tells the frame loop the window's refresh rate and whether it can be seen
     void update_display();
+
+    // What a screenshot records (11 §12.1): the scenario, the step and time, the Driver, the render settings in use,
+    // and for a window screenshot the camera
+    avis::visualizer::rendering::screenshot_metadata screenshot_metadata(bool window) const;
+
+    // Writes visualizer.yaml back with `settings` as its screenshots section; a failure is logged
+    void save_screenshot_settings(const avis::visualizer::screenshot_settings& settings);
 
     // The Log panel's records, first so it's the last to go: it's added to the loggers when the controller is
     // created, and removed when it's destroyed
@@ -275,6 +306,13 @@ private:
     // The viewport's input → the frame loop's camera rig, and picks → the selection (12.12); given the loop once it
     // exists
     avis::visualizer::ui::camera_controller camera_;
+
+    // The Render Debug panel, the Render menu and the screenshots (12.15): they send to the frame loop while it
+    // exists. The screenshots wait for their window captures' writes when they're destroyed.
+    avis::visualizer::ui::render_debug_model render_debug_;
+    avis::visualizer::ui::render_options_model render_options_;
+    avis::visualizer::ui::screenshot_controller screenshots_;
+    bool demo_scene_ = false; // the screenshots' scenario name
 
     // In the GUI event loop, on the RHI's completion event; destroyed before graphics_
     std::unique_ptr<QWinEventNotifier> completion_notifier_;

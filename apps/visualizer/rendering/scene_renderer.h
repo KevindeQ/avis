@@ -327,6 +327,18 @@ namespace avis::visualizer::rendering
             return tonemapper_;
         }
 
+        // Whether the sun's shadow cascades are rendered (11 §7), on at creation; for the Render menu (12 §6). Off, a
+        // view has no cascades, as with a sun that casts no shadows. Takes effect with the next frame.
+        void set_shadows_enabled(const bool enabled) noexcept
+        {
+            shadows_enabled_ = enabled;
+        }
+
+        bool shadows_enabled() const noexcept
+        {
+            return shadows_enabled_;
+        }
+
         // The selection outline's colour (11 §10.5), linear; its alpha is ignored. Takes effect with the next frame.
         void set_selection_color(const scene::color color) noexcept
         {
@@ -584,6 +596,7 @@ namespace avis::visualizer::rendering
         exposure_settings exposure_parameters_; // settings_.exposure until set_exposure_parameters
         tonemap_operator tonemapper_; // settings_.tonemapper until set_tonemapper
         scene::color selection_color_ = default_selection_color;
+        bool shadows_enabled_ = true;
         graphics::shader_library& shaders_;
         rhi::root_signature_handle standard_signature_;
         view_history_store histories_;

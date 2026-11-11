@@ -67,6 +67,7 @@ namespace avis::visualizer::rendering
         exposure_settings exposure;
         tonemap_operator tonemapper = tonemap_operator::aces;
         bool taa = true; // with render.taa.enabled
+        bool shadows = true; // scene_renderer::set_shadows_enabled
         scene::color selection_color = default_selection_color; // linear
 
         // From the `render` section, with the default outline colour

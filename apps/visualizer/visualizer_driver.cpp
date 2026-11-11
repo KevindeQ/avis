@@ -27,6 +27,7 @@
 #include <QWindow>
 #include <QWinEventNotifier>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -88,7 +89,44 @@ visualizer_driver::visualizer_driver(
     scene_tree_{ [this](avis::visualizer::simulation::simulation_command command) { post(std::move(command)); },
                  [this](const avis::scene::entity_category category)
                  { return view_.trails(static_cast<int>(category)); } },
-    camera_{ simulation_updates_, renderer_updates_, selection_ }
+    camera_{ simulation_updates_, renderer_updates_, selection_ },
+    render_debug_{ [this](std::vector<rendering::debug_selection> blits)
+                   {
+                       if (frame_loop_ != nullptr)
+                       {
+                           frame_loop_->set_debug_blits(std::move(blits));
+                       }
+                   },
+                   [this](const rendering::inspector_request request)
+                   {
+                       if (frame_loop_ != nullptr)
+                       {
+                           frame_loop_->request_inspection(request);
+                       }
+                   } },
+    render_options_{ rendering::render_options::from_settings(configuration_.render),
+                     [this](const rendering::render_options& options)
+                     {
+                         if (frame_loop_ != nullptr)
+                         {
+                             frame_loop_->set_render_options(options);
+                         }
+                     } },
+    screenshots_{ configuration_.screenshots,
+                  { .request =
+                        [this](rendering::screenshot_request request)
+                    {
+                        if (frame_loop_ == nullptr)
+                        {
+                            return false;
+                        }
+                        frame_loop_->request_screenshot(std::move(request));
+                        return true;
+                    },
+                    .metadata = [this](const bool window) { return screenshot_metadata(window); },
+                    .save = [this](const avis::visualizer::screenshot_settings& settings)
+                    { save_screenshot_settings(settings); } } },
+    demo_scene_{ demo_scene }
 {
     Q_ASSERT(instance == nullptr);
     instance = this;
@@ -150,6 +188,24 @@ visualizer_driver::visualizer_driver(
         &statistics_,
         [this]() { statistics_.set_frame(renderer_updates_.debug_information()); });
 
+    // The Render Debug panel and the screenshots (12.15)
+    using renderer_bridge = avis::visualizer::ui::renderer_bridge;
+    QObject::connect(
+        &renderer_updates_,
+        &renderer_bridge::debug_information_updated,
+        &render_debug_,
+        [this]() { render_debug_.set_information(renderer_updates_.debug_information()); });
+    QObject::connect(
+        &renderer_updates_,
+        &renderer_bridge::inspections_available,
+        &render_debug_,
+        [this]() { render_debug_.add_inspections(renderer_updates_.take_inspections()); });
+    QObject::connect(
+        &renderer_updates_,
+        &renderer_bridge::screenshots_available,
+        &screenshots_,
+        [this]() { screenshots_.add_results(renderer_updates_.take_screenshots()); });
+
     load_vehicle_proxy();
     start_simulation(demo_scene);
 }
@@ -199,6 +255,7 @@ void visualizer_driver::watch_window(QQuickWindow& window)
 {
     // Items declared in a QML Window are QObject children of the window, and visual children of its content item
     window_ = &window;
+    screenshots_.set_window(&window);
     viewport_ = window.findChild<avis::visualizer::ui::viewport_item*>();
     if (viewport_ == nullptr)
     {
@@ -317,7 +374,7 @@ void visualizer_driver::start_frame_loop()
         renderer_updates_,
         viewport_ != nullptr ? viewport_->make_wake() : std::function<void()>{},
         std::move(settings),
-        rendering::render_options::from_settings(configuration_.render));
+        render_options_.options());
 
     // Above the demo scene's 25 m track, looking at its centre (Z up). The camera controller then switches to its
     // mode, follow by default, which springs from this viewpoint to the target.
@@ -326,6 +383,54 @@ void visualizer_driver::start_frame_loop()
     camera_.set_frame_loop(frame_loop_.get());
     update_display();
     frame_loop_->start();
+}
+
+avis::visualizer::rendering::screenshot_metadata visualizer_driver::screenshot_metadata(const bool window) const
+{
+    // The render settings in use: the configured ones with the Render menu's changes
+    const rendering::render_options& options = render_options_.options();
+    rendering::render_settings settings = configuration_.render;
+    settings.ao = options.ao;
+    settings.exposure = options.exposure;
+    settings.tonemapper = options.tonemapper;
+    settings.taa.enabled = options.taa;
+    YAML::Node node = rendering::to_yaml(settings);
+    node["shadows"]["enabled"] = options.shadows;
+    YAML::Emitter emitter;
+    emitter << YAML::Flow << node;
+
+    const avis::visualizer::simulation::simulation_status& status = simulation_updates_.status();
+    rendering::screenshot_metadata metadata{
+        // Part A has no scenario file: the demo scene, or the empty local scene
+        .scenario = demo_scene_ ? "demo" : "local",
+        .step = status.step,
+        .simulation_time = std::chrono::duration<double>(status.time).count(),
+        .driver_id = {}, // no Driver until Part B
+        .render_settings = emitter.c_str(),
+    };
+    if (window && frame_loop_ != nullptr)
+    {
+        metadata.camera_pose = rendering::screenshot_camera_text(frame_loop_->camera_state().camera());
+    }
+    return metadata;
+}
+
+void visualizer_driver::save_screenshot_settings(const avis::visualizer::screenshot_settings& settings)
+{
+    configuration_.screenshots = settings;
+    if (configuration_path_.empty())
+    {
+        return;
+    }
+    if (const avis::result<void> saved =
+            avis::visualizer::save_visualizer_configuration(configuration_, configuration_path_);
+        !saved)
+    {
+        avis::log::get("ui")->error(
+            "the screenshot settings could not be saved to {}: {}",
+            configuration_path_.string(),
+            std::format("{}", saved.error()));
+    }
 }
 
 void visualizer_driver::update_display()

@@ -207,6 +207,11 @@ namespace avis::visualizer::rendering
         constexpr std::uint64_t screenshot_bytes_per_pixel = 128;
     } // namespace
 
+    std::string screenshot_camera_text(const camera& pose)
+    {
+        return camera_text(pose);
+    }
+
     // ---- PNG ----
 
     std::vector<png_text> screenshot_text(const screenshot_metadata& metadata)

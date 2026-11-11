@@ -36,7 +36,9 @@ int main(int argc, char* argv[])
                                   &avis::visualizer_ui_tests::make_selection_model_test,
                                   &avis::visualizer_ui_tests::make_log_model_test,
                                   &avis::visualizer_ui_tests::make_scene_tree_model_test,
-                                  &avis::visualizer_ui_tests::make_inspector_model_test })
+                                  &avis::visualizer_ui_tests::make_inspector_model_test,
+                                  &avis::visualizer_ui_tests::make_render_debug_model_test,
+                                  &avis::visualizer_ui_tests::make_screenshot_controller_test })
     {
         const std::unique_ptr<QObject> test = make_test();
         const char* const name = test->metaObject()->className();

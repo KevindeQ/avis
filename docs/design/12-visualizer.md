@@ -78,7 +78,9 @@ apps/visualizer/
     inspector_model.{h,cpp}        # reflected component values + Driver properties + update stamps, updated in place
     statistics_model.{h,cpp}       # the statistics overlay's text: scene statistics, reduction level, GPU timings
     entity_key.h                   # entity ids as decimal strings for QML (a 64-bit id doesn't fit a QML number)
-    render_debug_model.{h,cpp}     # render-graph resources/passes, selection
+    render_debug_model.{h,cpp}     # render-graph passes and resources, memory, the debug blit's selection, the pixel inspector
+    render_options_model.{h,cpp}   # the Render menu: AO, TAA, shadows, tonemapper, exposure → frame_loop::set_render_options
+    screenshot_controller.{h,cpp}  # File → Screenshot: names, requests, window grabs, toasts (§6.3)
     log_model.{h,cpp}              # local + driver logs: the spdlog sink, the ring, the panel's filters
     simulation_status_model.{h,cpp}  # the simulation bar's text, from the simulation thread's status
     view_options.{h,cpp}           # the View menu's toggles → presentation commands
@@ -86,6 +88,7 @@ apps/visualizer/
   qml/
     main.qml, Viewport.qml, SceneTree.qml, Inspector.qml, StatisticsOverlay.qml, SimulationBar.qml,
     RenderDebugPanel.qml, LogPanel.qml, ScenarioSettings.qml, ConnectDriverDialog.qml, dialogs/,
+    ScreenshotDialog.qml, ExposureDialog.qml, Toast.qml
     PendingMenuItem.qml, PanelPlaceholder.qml   # entries and panels whose backend comes later
 ```
 
@@ -313,8 +316,8 @@ The camera is a **presentation concept**: it isn't part of the simulation state 
 **Selection is shared** by the scene tree, the inspector and viewport picking: one selected entity id lives in a `selection_model`, and all three follow it. Selecting in the tree shows that entity in the inspector, and picking in the viewport selects it in the tree (expanding its parents). When the Driver deletes the selected entity, the selection clears.
 
 > **As implemented** (task 12.13, `qml/main.qml`, `ui/selection_model.h`, `ui/log_model.h`):
-> - **The window** is an `ApplicationWindow`: the menu bar, a horizontal `SplitView` (scene tree, viewport, inspector) above the simulation bar, and a vertical `SplitView` with the bottom tabs. *View → Panels* shows and hides the scene tree, the inspector, the simulation bar and the bottom tabs. The window's geometry, which panels are shown, the splitters (`SplitView.saveState`) and the bottom tab persist with `QSettings` (§8). The Render Debug and Driver tabs are placeholders until 12.15 and Part B.
-> - **Entries without a backend** are drawn disabled with a tooltip saying when they come: Part B for the scenario, the Driver and the clock (including *Speed*), "not available yet" for screenshots and the *Render* menu's rendering entries (12.15). A disabled item gets no hover, so `PendingMenuItem` stays enabled for the pointer, looks disabled and does nothing; the simulation bar's controls sit in an enabled wrapper with a hover handler.
+> - **The window** is an `ApplicationWindow`: the menu bar, a horizontal `SplitView` (scene tree, viewport, inspector) above the simulation bar, and a vertical `SplitView` with the bottom tabs. *View → Panels* shows and hides the scene tree, the inspector, the simulation bar and the bottom tabs. The window's geometry, which panels are shown, the splitters (`SplitView.saveState`) and the bottom tab persist with `QSettings` (§8). The Driver tab is a placeholder until Part B.
+> - **Entries without a backend** are drawn disabled with a tooltip saying when they come: Part B for the scenario, the Driver and the clock (including *Speed*), "not available yet" for screenshots and the *Render* menu's rendering entries until 12.15, which gave them a backend. A disabled item gets no hover, so `PendingMenuItem` stays enabled for the pointer, looks disabled and does nothing; the simulation bar's controls sit in an enabled wrapper with a hover handler.
 > - **The View menu** posts presentation commands through `ui::view_options`, which starts from the simulation thread's own start (`presentation_state::from_settings`). *Simulation → Reset* posts `reset_scene`.
 > - **The selection model resolves helpers itself.** It keeps the hierarchy from the tree changes, which now carry a hidden helper's `owner` (08 §7), so a pick on a label selects its vehicle as `selection_target` would, and selecting the vehicle again sends nothing. An id the tree doesn't have clears. It doesn't read the simulation thread's selected-entity updates back: a late update from before a newer selection can't undo it. When the selected entity or an ancestor is removed, it clears without sending anything, since the simulation thread cleared its own.
 > - **The tree changes reach every receiver:** `simulation_bridge` emits each batch (`tree_changes_received`) instead of keeping them for one taker.
@@ -329,6 +332,12 @@ The camera is a **presentation concept**: it isn't part of the simulation state 
 > - **Updates keep the rows.** A new value for the same entity is a `dataChanged` on its row; rows that come or go are inserted or removed by their key, so the view's expansion state survives the 20 Hz refresh. The stamps re-format in place when the time changes. Another entity, or none, resets the model, and a new entity starts fully expanded.
 > - **Entity ids reach QML as decimal strings** (`ui/entity_key.h`): ids use all 64 bits (the source is in the top byte, so the demo scene's and the helpers' ids are above 2^56), and a QML number is exact only below 2^53. The selection's `selectedId`, the tree's `entityId` role and the inspector's `entityId` are strings, and QML selects with `selectId`.
 > - **The statistics overlay** (*Render → Statistics Overlay*, kept with the layout) sits over the viewport's top-left corner and takes no input. It shows the scene statistics (08 §8.5), the geometry budget's use and reduction level (§9.1), and the frame loop's counters with the GPU time of the last timed frame and its six slowest passes (`frame_debug_information`, about 4 Hz).
+
+> **As implemented** (task 12.15, `ui/render_debug_model.h`, `ui/render_options_model.h`):
+> - **The Render Debug panel** (`RenderDebugPanel.qml`) lists the last frame's passes (a queue colour: graphics blue, compute orange, copy green; the GPU time; culled passes struck through) and resources (qualified name, format, size, imported or aliased), with the frame's totals and the transient memory: the heap, the resources in it, aliased and not, and what aliasing saves. The rows refresh in place (`dataChanged`) while the graph keeps its passes and resources, about 4 Hz.
+> - **A click on one of the main view's resources** selects it for the debug blit: the ones `scene_renderer` can show (its debug resources and `cluster_lights`, not `ldr_color` nor the histories). Each starts with a mode and range that fit it (`debug_defaults`: linear depth over 0 to 200 m, the octahedral normal, velocity over 16 texels, the cascade index, the cluster light count over 0 to 32, luminance over 0 to 10 for HDR colour). The mode, the channels (raw only), the range, the mip and slice (within the resource), and fullscreen or picture-in-picture (corner, scale) then change it; each change sends `frame_loop::set_debug_blits`. *Render → Debug View* shows or hides the selection, and opens the panel when there is none.
+> - **The pixel inspector:** hovering the viewport with Alt held sends `frame_loop::request_inspection` at the cursor in device pixels; the value (RGBA, integer channels, the stored and linear depth, or the cluster's lights) shows next to the cursor and in the panel. A late result for an earlier selection is dropped.
+> - **The Render menu** toggles AO (an intensity of 0, which leaves GTAO out; on restores the configured intensity), TAA and shadows, and picks the tonemapper and the exposure (*Exposure…*: automatic, or a manual EV100 from −6 to 20). They're `rendering::render_options` (§4.1), which gained `shadows`: `scene_renderer::set_shadows_enabled(false)` gives every view no cascades, as a sun that casts none. They start from `render` and aren't written back; 12.16 persists UI preferences.
 
 ### 6.1 Editing workflow
 - Editing is available only in `stopped`. Controls are disabled otherwise, and a banner explains why.
@@ -360,6 +369,13 @@ Available in every clock state, from *File → Screenshot* and a toolbar button 
     include_debug_view: false
   ```
 - **Video capture** of the viewport is out of scope for this iteration ([00 §3](00-overview.md#3-scope-of-iteration-1)).
+
+> **As implemented** (task 12.15, `ui/screenshot_controller.h`):
+> - **The commands** are *File → Screenshot* actions with the shortcuts, also in a *Screenshot* menu over the viewport's top-right corner. *Include Debug View* is a checkable entry there too, kept as `screenshots.include_debug_view`; F12 sends it with the viewport request. Shift+F12 opens `ScreenshotDialog.qml` (the presets, or the last used size, up to 7680 × 4320); its size and tick are written back to `visualizer.yaml` as `screenshots.custom` and `screenshots.include_debug_view` when they change.
+> - **File names** are `avis-<scenario>-step<k>-<yyyyMMdd-HHmmss>.png`, the scenario's characters outside `[A-Za-z0-9._-]` replaced by `_`. Two in the same second get `-2`, `-3`, …, also against names given but not written yet. The folder is `screenshots.folder`, or the Pictures known folder's `Avis` (`%USERPROFILE%/Pictures/Avis` unless the user moved Pictures), created on demand.
+> - **The metadata** comes from the controller: in Part A the scenario is `demo` with `--demo-scene` and `local` without, the step and time are the simulation bar's, there is no Driver id, and the render settings are the `render` section with the Render menu's changes, as flow YAML. The renderer fills the camera for its own screenshots; a window screenshot records the frame loop's camera (`rendering::screenshot_camera_text`, now public).
+> - **Window with UI** grabs the window on the GUI thread, then encodes it on a parallel worker with the renderer's `encode_png` (the same text chunks) and writes it with the IO layer's atomic replace. The controller's destructor waits for those writes.
+> - **The toast** (`Toast.qml`) sits at the bottom of the viewport: *"Viewport screenshot saved: <file>"* with *Open* and *Show in folder* (Explorer with the file selected), or the failure on a red band. Every result is logged too, failures as errors.
 
 ## 7. Error presentation
 - Startup capability failure ([09 §4.4](09-rhi.md#44-capability-gate)): a modal dialog naming the missing feature (for example *"Shader Model 6.6 is required; your GPU/driver reports 6.5"*), then exit.

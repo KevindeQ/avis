@@ -746,22 +746,32 @@ flowchart LR
 ## 12.15 Render debug panel and screenshots
 12 §6, §6.3, 11 §11, §12.1.
 
-- [ ] `ui/render_debug_model` and `RenderDebugPanel.qml`:
+- [x] `ui/render_debug_model` and `RenderDebugPanel.qml`:
   - the passes (queue colour, GPU ms, culled) and resources (qualified name, format, size, aliased) from the renderer's debug information
   - selecting a resource sets the debug selection (mode, channel, range, mip and slice, fullscreen or picture-in-picture)
   - memory statistics (aliased vs non-aliased)
   - Alt+hover sends pixel-inspector requests and shows the value
-- [ ] The *Render* menu toggles AO, TAA and shadows, and sets the tonemapper and exposure. These are render settings in the latest-value block; no snapshot is needed (12 §4.1).
-- [ ] Screenshots (12 §6.3):
+
+  *As implemented:* three columns: the passes, the resources, and the selection's controls with the inspector's value. Only the main view's resources the renderer can blit are selectable (`debug_defaults`), and each starts with a mode and range that fit it; a new selection keeps the layout (fullscreen or picture-in-picture). The rows update in place while the graph keeps its names. The inspector also shows its value next to the cursor while Alt is held. *Render → Debug View* shows or hides the selection.
+- [x] The *Render* menu toggles AO, TAA and shadows, and sets the tonemapper and exposure. These are render settings in the latest-value block; no snapshot is needed (12 §4.1).
+
+  *As implemented:* `ui/render_options_model` sends `rendering::render_options`. AO off is an intensity of 0 (GTAO's passes are left out); shadows needed a switch in the renderer, `render_options::shadows` → `scene_renderer::set_shadows_enabled`, which gives every view no cascades. *Exposure…* is a dialog: automatic, or a manual EV100 from −6 to 20. The settings start from `render` and aren't written back (12.16).
+- [x] Screenshots (12 §6.3):
   - **Viewport (F12):** a request with `include_debug_view`.
   - **Custom resolution (Shift+F12):** a dialog with the presets and the last used value, saved to `screenshots.custom`.
   - **Window with UI (Ctrl+F12):** `QQuickWindow::grabWindow()` on the GUI thread, saved as PNG on a parallel worker.
   - File names follow 11 §12.1 in `screenshots.folder`. The metadata comes from the simulation thread's status (scenario, step, time, Driver id) and the camera.
   - A toast shows *Open* and *Show in folder*, and errors appear as a toast and in the log.
 
+  *As implemented:* `ui/screenshot_controller`, with `ScreenshotDialog.qml` and `Toast.qml`; also a *Screenshot* menu over the viewport and a checkable *Include Debug View*. Changing the custom size or the tick writes `visualizer.yaml` back. Part A's scenario name is `demo` or `local` and there is no Driver id. Names that collide within a second get `-2`, `-3`. The window screenshot reuses the renderer's PNG encoder, so its text chunks match, with the frame loop's camera (`screenshot_camera_text`, made public).
+
 **Tests:**
-- [ ] `AVIS_VISUALIZER_UI_TESTS`: the render debug model maps a debug-information value to rows, and a selection produces the right `debug_selection`.
+- [x] `AVIS_VISUALIZER_UI_TESTS`: the render debug model maps a debug-information value to rows, and a selection produces the right `debug_selection`.
+
+  *As implemented:* `test_render_debug_model.cpp`, with the tester on both lists: the pass and resource rows (queue, GPU time, culled, format, size, aliased, which are selectable), the memory line, rows kept on an update and reset for another graph, each control's `debug_selection` (mode, channels, range, mip and slice clamped, picture-in-picture), hiding and clearing, unselectable names, the inspector's requests and formatted values. Also the Render menu's `render_options_model`. `test_screenshot_controller.cpp`: names, folders, unique paths, the viewport and custom requests, the saved settings, and the toasts for written, failed and refused screenshots. `test_renderer_shadows.cpp` has a case for the shadows switch.
 - [ ] Manual checklist: each screenshot kind writes its file with the expected name, and a custom 3840 × 2160 screenshot completes while the demo scene runs.
+
+  *Partly done:* with `--demo-scene`, F12 wrote `avis-demo-step101-….png` (the viewport, no UI) and Ctrl+F12 `avis-demo-step126-….png` (the 1910 × 1109 window, with the scenario, step, time, camera and render settings as text chunks), each with its toast; Shift+F12 opened the dialog. Enter didn't accept the dialog then and the toast's buttons were hard to read, both fixed after; the rebuilt `visualizer.exe` was then blocked by Windows' Smart App Control, so the custom 3840 × 2160 screenshot, the debug view and the Alt inspector are still to be checked in the app.
 
 ## 12.16 Error presentation and settings persistence
 12 §7, §8.

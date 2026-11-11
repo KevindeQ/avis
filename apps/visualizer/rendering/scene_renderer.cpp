@@ -1103,7 +1103,7 @@ namespace avis::visualizer::rendering
 
     shadow_cascades scene_renderer::compute_view_cascades(const view_description& view) const
     {
-        if (!extraction_.sun || *extraction_.sun >= extraction_.lights.size())
+        if (!shadows_enabled_ || !extraction_.sun || *extraction_.sun >= extraction_.lights.size())
         {
             return {};
         }

@@ -21,10 +21,12 @@ ApplicationWindow {
     readonly property QtObject camera: VisualizerDriver.camera
     readonly property QtObject selection: VisualizerDriver.selection
     readonly property QtObject view: VisualizerDriver.view
+    readonly property QtObject renderDebug: VisualizerDriver.renderDebug
+    readonly property QtObject renderOptions: VisualizerDriver.renderOptions
+    readonly property QtObject screenshots: VisualizerDriver.screenshots
 
     // What the menus' pending entries say (12.13: disabled, with a tooltip saying when they come)
     readonly property string partB: "Comes with Driver support (Part B)"
-    readonly property string later: "Not available yet"
 
     // The entity categories (scene::entity_category) the View menu toggles
     readonly property var categories: [
@@ -106,9 +108,32 @@ ApplicationWindow {
             MenuSeparator {}
             Menu {
                 title: "S&creenshot"
-                PendingMenuItem { text: "&Viewport (F12)"; reason: root.later }
-                PendingMenuItem { text: "&Custom Resolution… (Shift+F12)"; reason: root.later }
-                PendingMenuItem { text: "&Window with UI (Ctrl+F12)"; reason: root.later }
+                Action {
+                    id: viewport_screenshot_action
+                    text: "&Viewport"
+                    shortcut: "F12"
+                    onTriggered: root.screenshots.captureViewport()
+                }
+                Action {
+                    id: custom_screenshot_action
+                    text: "&Custom Resolution…"
+                    shortcut: "Shift+F12"
+                    onTriggered: screenshot_dialog.open()
+                }
+                Action {
+                    id: window_screenshot_action
+                    text: "&Window with UI"
+                    shortcut: "Ctrl+F12"
+                    onTriggered: root.screenshots.captureWindow()
+                }
+                MenuSeparator {}
+                Action {
+                    // The viewport's screenshots include the debug blit (12 §6.3); kept in visualizer.yaml
+                    text: "&Include Debug View"
+                    checkable: true
+                    checked: root.screenshots.includeDebugView
+                    onToggled: root.screenshots.includeDebugView = checked
+                }
             }
             MenuSeparator {}
             Action {
@@ -303,17 +328,65 @@ ApplicationWindow {
         Menu {
             title: "&Render"
 
-            PendingMenuItem { text: "&Debug View"; reason: root.later }
+            Action {
+                // The debug blit of the Render Debug panel's resource (11 §11); without one, opens the panel
+                text: "&Debug View"
+                checkable: true
+                checked: root.renderDebug.shown
+                onTriggered: {
+                    if (root.renderDebug.hasSelection) {
+                        root.renderDebug.shown = checked
+                    } else {
+                        checked = false
+                        layout_settings.bottomPanel = true
+                        bottom_tabs.currentIndex = 1
+                    }
+                }
+            }
             MenuSeparator {}
-            PendingMenuItem { text: "&Ambient Occlusion"; reason: root.later }
-            PendingMenuItem { text: "&TAA"; reason: root.later }
-            PendingMenuItem { text: "&Shadows"; reason: root.later }
+            // Render settings in the frame loop's latest-value block (12 §4.1): the next frame applies them
+            Action {
+                text: "&Ambient Occlusion"
+                checkable: true
+                checked: root.renderOptions.ambientOcclusion
+                onToggled: root.renderOptions.ambientOcclusion = checked
+            }
+            Action {
+                text: "&TAA"
+                checkable: true
+                checked: root.renderOptions.taa
+                onToggled: root.renderOptions.taa = checked
+            }
+            Action {
+                text: "&Shadows"
+                checkable: true
+                checked: root.renderOptions.shadows
+                onToggled: root.renderOptions.shadows = checked
+            }
             Menu {
                 title: "T&onemapper"
-                PendingMenuItem { text: "ACES"; reason: root.later }
-                PendingMenuItem { text: "AgX"; reason: root.later }
+                ActionGroup {
+                    id: tonemappers
+                }
+                Action {
+                    text: "ACES"
+                    checkable: true
+                    checked: root.renderOptions.tonemapper === 0
+                    ActionGroup.group: tonemappers
+                    onTriggered: root.renderOptions.tonemapper = 0
+                }
+                Action {
+                    text: "AgX"
+                    checkable: true
+                    checked: root.renderOptions.tonemapper === 1
+                    ActionGroup.group: tonemappers
+                    onTriggered: root.renderOptions.tonemapper = 1
+                }
             }
-            PendingMenuItem { text: "&Exposure…"; reason: root.later }
+            Action {
+                text: "&Exposure…"
+                onTriggered: exposure_dialog.open()
+            }
             MenuSeparator {}
             Action {
                 // 08 §8.5: the scene statistics, the geometry budget's reduction and the GPU timings
@@ -365,6 +438,8 @@ ApplicationWindow {
                 }
 
                 Item {
+                    id: viewport_area
+
                     SplitView.fillWidth: true
                     SplitView.minimumWidth: 200
 
@@ -373,11 +448,76 @@ ApplicationWindow {
                         anchors.fill: parent
                     }
 
+                    // The pixel inspector (11 §11): Alt + hover reads the debug view's texel under the cursor, in the
+                    // viewport's device pixels
+                    HoverHandler {
+                        id: inspector_hover
+
+                        acceptedModifiers: Qt.AltModifier
+                        enabled: root.renderDebug.shown
+                        onPointChanged: {
+                            if (inspector_hover.hovered && viewport.width > 0) {
+                                const ratio = viewport.effectiveColorBufferSize.width / viewport.width
+                                root.renderDebug.inspect(inspector_hover.point.position.x * ratio,
+                                                         inspector_hover.point.position.y * ratio)
+                            }
+                        }
+                    }
+
+                    Label {
+                        x: Math.min(inspector_hover.point.position.x + 16, viewport_area.width - width - 4)
+                        y: Math.min(inspector_hover.point.position.y + 16, viewport_area.height - height - 4)
+                        visible: inspector_hover.hovered && root.renderDebug.inspectedValue !== ""
+                        text: root.renderDebug.inspectedValue
+                        textFormat: Text.PlainText
+                        font.family: "Consolas"
+                        color: "white"
+                        padding: 4
+                        background: Rectangle {
+                            color: Qt.rgba(0, 0, 0, 0.75)
+                            radius: 3
+                        }
+                    }
+
                     StatisticsOverlay {
                         anchors.left: parent.left
                         anchors.top: parent.top
                         anchors.margins: 8
                         visible: layout_settings.statisticsOverlay
+                    }
+
+                    // Screenshots from over the viewport (12 §6.3)
+                    ToolButton {
+                        id: screenshot_button
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 6
+                        text: "Screenshot ▾"
+                        opacity: hovered || screenshot_menu.visible ? 1.0 : 0.7
+                        onClicked: screenshot_menu.popup(screenshot_button, 0, screenshot_button.height)
+
+                        Menu {
+                            id: screenshot_menu
+                            MenuItem { action: viewport_screenshot_action; text: "Viewport (F12)" }
+                            MenuItem { action: custom_screenshot_action; text: "Custom Resolution… (Shift+F12)" }
+                            MenuItem { action: window_screenshot_action; text: "Window with UI (Ctrl+F12)" }
+                        }
+                    }
+
+                    Toast {
+                        id: toast
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 16
+                        onOpenRequested: path => root.screenshots.openFile(path)
+                        onShowInFolderRequested: path => root.screenshots.showInFolder(path)
+                    }
+
+                    Connections {
+                        target: root.screenshots
+                        function onToast_requested(message, path, failed) {
+                            toast.show(message, path, failed)
+                        }
                     }
                 }
 
@@ -416,9 +556,7 @@ ApplicationWindow {
 
                 LogPanel {}
 
-                PanelPlaceholder {
-                    text: "The render graph's passes and resources, and the debug view, come with a later task (12.15)."
-                }
+                RenderDebugPanel {}
 
                 PanelPlaceholder {
                     text: "No Driver: the Visualizer shows a local scene. The Driver's connection, plug-ins and timings come with Part B."
@@ -428,6 +566,14 @@ ApplicationWindow {
     }
 
     // ---- dialogs ----
+
+    ScreenshotDialog {
+        id: screenshot_dialog
+    }
+
+    ExposureDialog {
+        id: exposure_dialog
+    }
 
     MessageDialog {
         id: about_dialog

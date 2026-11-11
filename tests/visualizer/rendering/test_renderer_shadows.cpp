@@ -274,3 +274,49 @@ TEST_CASE("a caster outside the camera's frustum but inside a cascade still cast
     }
     CHECK(checked > 50);
 }
+
+TEST_CASE("turning shadows off renders like a sun that casts none", "[renderer]")
+{
+    // The Render menu's switch (docs/tasks/12-visualizer.md §12.15): no cascades, so no shadow passes
+    renderer_fixture fixture{ shadow_options() };
+    fixture.add_lit_quad({ 0.0f, 0.0f, -wall_depth }, 100.0f, 100.0f, white_lambertian());
+    fixture.add_unit_cube({ 0.0f, 0.0f, -wall_depth + 0.5f }, white_lambertian());
+    const scene::entity sun = fixture.add_sun(sun_direction);
+    fixture.publish();
+    fixture.renderer->set_environment_override(Eigen::Vector3f::Zero());
+
+    const view_description main = steady_view(fixture);
+    static_cast<void>(render(fixture, main));
+    REQUIRE(fixture.renderer->view_cascades()[0].count == fixture.settings.shadows.cascades);
+
+    fixture.renderer->set_shadows_enabled(false);
+    CHECK_FALSE(fixture.renderer->shadows_enabled());
+    const frame_images switched_off = render(fixture, main);
+    CHECK(fixture.renderer->view_cascades()[0].count == 0);
+    CHECK(fixture.renderer->debug_information().draw_lists[0].cascade_items[0] == 0);
+
+    fixture.renderer->set_shadows_enabled(true);
+    set_sun_shadows(fixture, sun, false);
+    const frame_images no_caster = render(fixture, main);
+    std::size_t different = 0;
+    std::size_t in_cascade = 0;
+    for (std::size_t index = 0; index < switched_off.radiance.size(); ++index)
+    {
+        if (std::abs(switched_off.radiance[index] - no_caster.radiance[index]) >
+            1e-4f * std::max(1.0f, no_caster.radiance[index]))
+        {
+            ++different;
+        }
+        if (static_cast<std::uint32_t>(switched_off.cascade[index]) != gpu::no_cascade)
+        {
+            ++in_cascade;
+        }
+    }
+    CHECK(different == 0);
+    CHECK(in_cascade == 0);
+
+    // On again: the cascades come back
+    set_sun_shadows(fixture, sun, true);
+    static_cast<void>(render(fixture, main));
+    CHECK(fixture.renderer->view_cascades()[0].count == fixture.settings.shadows.cascades);
+}

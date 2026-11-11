@@ -26,6 +26,12 @@ namespace avis::visualizer_ui_tests
 
     // 12.14: ui::inspector_model
     std::unique_ptr<QObject> make_inspector_model_test();
+
+    // 12.15: ui::render_debug_model and ui::render_options_model
+    std::unique_ptr<QObject> make_render_debug_model_test();
+
+    // 12.15: ui::screenshot_controller
+    std::unique_ptr<QObject> make_screenshot_controller_test();
 } // namespace avis::visualizer_ui_tests
 
 #endif

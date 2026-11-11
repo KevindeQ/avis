@@ -97,6 +97,10 @@ namespace avis::visualizer::rendering
         std::uint64_t last_frame_index = 0;
     };
 
+    // How screenshot_metadata::camera_pose records a camera when the caller leaves it empty: its position, rotation,
+    // vertical field of view and near plane. For the Visualizer's window screenshots, which the renderer doesn't take.
+    std::string screenshot_camera_text(const camera& pose);
+
     // ---- PNG ----
 
     struct png_text
