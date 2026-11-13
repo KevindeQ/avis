@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cstdlib>
 #include <cwctype>
 #include <format>
 #include <fstream>
@@ -564,17 +563,9 @@ namespace avis::visualizer
         return loaded;
     }
 
-    std::filesystem::path default_configuration_path()
+    std::filesystem::path default_configuration_path(const std::filesystem::path& executable_directory)
     {
-        std::filesystem::path directory;
-        wchar_t* app_data = nullptr;
-        std::size_t length = 0;
-        if (_wdupenv_s(&app_data, &length, L"APPDATA") == 0 && app_data != nullptr)
-        {
-            directory = std::filesystem::path{ app_data } / "Avis";
-        }
-        std::free(app_data);
-        return directory / "visualizer.yaml";
+        return executable_directory / default_configuration_file_name;
     }
 
     std::filesystem::path resolve_log_file(

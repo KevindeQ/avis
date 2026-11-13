@@ -232,6 +232,11 @@ target_compile_definitions(AVIS_TESTS
 	PRIVATE
 		AVIS_TEST_FONT_DIRECTORY="${CMAKE_SOURCE_DIR}/data/assets/fonts")
 
+# The checked-in default visualizer.yaml must parse to the configuration's defaults
+target_compile_definitions(AVIS_TESTS
+	PRIVATE
+		AVIS_TEST_DATA_DIRECTORY="${CMAKE_SOURCE_DIR}/data")
+
 # test_scene_gltf.cpp loads its fixtures (Khronos sample models, hand-written invalid files) from the source tree
 target_compile_definitions(AVIS_TESTS
 	PRIVATE

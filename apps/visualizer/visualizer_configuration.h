@@ -119,8 +119,12 @@ namespace avis::visualizer
     // error_domain::parse with the path as the source name.
     result<loaded_configuration> load_visualizer_configuration(const std::filesystem::path& path);
 
-    // %APPDATA%/Avis/visualizer.yaml, or visualizer.yaml in the working directory without APPDATA
-    std::filesystem::path default_configuration_path();
+    // The configuration file's name, in the executable's directory without --configuration. The build deploys the
+    // checked-in default (data/visualizer.yaml) there.
+    inline constexpr std::string_view default_configuration_file_name = "visualizer.yaml";
+
+    // visualizer.yaml in the executable's directory: the only place the Visualizer looks without --configuration
+    std::filesystem::path default_configuration_path(const std::filesystem::path& executable_directory);
 
     // The log file: logging.file, relative to the executable's directory, or visualizer.log next to the executable
     // when the configuration doesn't name one

@@ -227,7 +227,7 @@ Configuration is separate from scenarios. Scenarios are portable and shared betw
 
 | File | Location | Contents |
 |---|---|---|
-| `visualizer.yaml` | `%APPDATA%/Avis/` (overridable with `--configuration`) | Zenoh configuration (including the scouting timeout), lockstep settings (`lockstep: { communication_timeout: 5s, long_step_notice: 2s }`, [02 §6.2](02-communication.md#62-rules)), render settings (frames in flight, debug layer, GBV), runtime settings (IO threads, parallel workers, pool capacity), UI preferences, recent scenarios |
+| `visualizer.yaml` | Next to the executable, deployed by the build from `data/visualizer.yaml` (overridable with `--configuration`) | Zenoh configuration (including the scouting timeout), lockstep settings (`lockstep: { communication_timeout: 5s, long_step_notice: 2s }`, [02 §6.2](02-communication.md#62-rules)), render settings (frames in flight, debug layer, GBV), runtime settings (IO threads, parallel workers, pool capacity), UI preferences, recent scenarios |
 | `driver.yaml` | Next to the executable or `--configuration` | Dataset roots, Zenoh configuration, `driver_id`, plug-in search paths, runtime settings (IO threads, parallel workers), log level |
 
 Example `driver.yaml`:

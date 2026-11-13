@@ -100,7 +100,7 @@ int main(int argc, char* argv[])
         return 1;
     }
     const std::filesystem::path configuration_path =
-        options->configuration.value_or(visualizer::default_configuration_path());
+        options->configuration.value_or(visualizer::default_configuration_path(executable_directory()));
 
     avis::result<visualizer::loaded_configuration> loaded =
         visualizer::load_visualizer_configuration(configuration_path);

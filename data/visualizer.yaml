@@ -1,0 +1,56 @@
+# Avis Visualizer configuration. The Visualizer rewrites this file: comments aren't kept.
+
+runtime:
+  io_threads: 1
+  io_shutdown_timeout_ms: 1000
+  parallel_workers: 0
+  thread_pool_capacity: 0
+logging:
+  level: info
+  console: false
+  debugger_output: true
+render:
+  frames_in_flight: 2
+  async_compute: true
+  graph_aliasing: true
+  debug_layer: false
+  gpu_validation: false
+  maximum_fps: 0.0
+  shader_directory: ""
+  shadows: {enabled: true, cascades: 4, resolution: 2048, distance: 200.0}
+  ao: {enabled: true, half_resolution: true, radius: 1.5, falloff: 0.4, slices: 2, steps: 4, intensity: 1.0}
+  taa: {enabled: true}
+  exposure: {mode: auto, ev100: 12.0}
+  tonemapper: aces
+  progressive: {vertex_budget: 20000000, shadow_lod_scale: 0.25}
+  geometry: {arena_mib: 768}
+  draw_sorting: {opaque_depth_bands: 16}
+representation:
+  boxes: {edge_width: 2.0}
+  lidar: {maximum_points_per_sweep: 200000}
+  geometry: {budget_mib: 512}
+  labels:
+    enabled: true
+    maximum_count: 200
+    font: data/assets/fonts/labels
+    style: {pixel_height: 14.0, maximum_view_distance: 80.0}
+    templates:
+      group: ""
+      vehicle: "{name}"
+      sensor: ""
+      object: "{name} · {property:perception.speed:.1f}"
+      geometry: ""
+  trails:
+    group: {duration_seconds: 0.0, minimum_spacing: 0.25}
+    vehicle: {duration_seconds: 30.0, minimum_spacing: 0.25}
+    sensor: {duration_seconds: 0.0, minimum_spacing: 0.25}
+    object: {duration_seconds: 0.0, minimum_spacing: 0.25}
+    geometry: {duration_seconds: 0.0, minimum_spacing: 0.25}
+  stale: {enabled: false, after_seconds: 2.0, categories: [object]}
+screenshots:
+  folder: ""
+  custom: {width: 3840, height: 2160}
+  include_debug_view: false
+ui:
+  last_driver: ""
+  recent_files: []

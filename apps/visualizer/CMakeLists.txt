@@ -109,6 +109,22 @@ endforeach()
 add_custom_target(AVIS_VISUALIZER_FONTS DEPENDS ${AVIS_VISUALIZER_FONT_OUTPUTS})
 add_dependencies(AVIS_VISUALIZER AVIS_VISUALIZER_FONTS)
 
+# The default configuration (12 §8): checked in as data/visualizer.yaml and deployed next to the executable, the only
+# place the Visualizer looks without --configuration. The Visualizer rewrites the deployed copy with the UI's changes;
+# it's replaced only when data/visualizer.yaml changes.
+set(AVIS_VISUALIZER_CONFIGURATION_SOURCE "${AVIS_SRC_DIR}/data/visualizer.yaml")
+set(AVIS_VISUALIZER_CONFIGURATION_OUTPUT "${CMAKE_BINARY_DIR}/bin/visualizer.yaml")
+add_custom_command(
+	OUTPUT "${AVIS_VISUALIZER_CONFIGURATION_OUTPUT}"
+	COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+		"${AVIS_VISUALIZER_CONFIGURATION_SOURCE}"
+		"${AVIS_VISUALIZER_CONFIGURATION_OUTPUT}"
+	DEPENDS "${AVIS_VISUALIZER_CONFIGURATION_SOURCE}"
+	COMMENT "Deploying the default visualizer.yaml"
+	VERBATIM)
+add_custom_target(AVIS_VISUALIZER_CONFIGURATION DEPENDS "${AVIS_VISUALIZER_CONFIGURATION_OUTPUT}")
+add_dependencies(AVIS_VISUALIZER AVIS_VISUALIZER_CONFIGURATION)
+
 target_compile_features(AVIS_VISUALIZER
 	PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
 

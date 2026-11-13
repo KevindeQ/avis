@@ -580,9 +580,18 @@ TEST_CASE("the command line names the configuration file", "[visualizer][unit]")
     }
 }
 
-TEST_CASE("the default configuration path is under APPDATA", "[visualizer][unit]")
+TEST_CASE("the default configuration path is next to the executable", "[visualizer][unit]")
 {
-    const std::filesystem::path path = default_configuration_path();
-    CHECK(path.filename() == "visualizer.yaml");
-    CHECK(path.parent_path().filename() == "Avis");
+    const std::filesystem::path executable_directory{ "C:/Avis/bin" };
+    CHECK(default_configuration_path(executable_directory) == executable_directory / "visualizer.yaml");
+}
+
+TEST_CASE("the checked-in default configuration is the defaults", "[visualizer][unit]")
+{
+    // data/visualizer.yaml, which the build deploys next to the executable
+    const std::filesystem::path path = std::filesystem::path{ AVIS_TEST_DATA_DIRECTORY } / "visualizer.yaml";
+    const auto loaded = load_visualizer_configuration(path);
+    REQUIRE(loaded.has_value());
+    CHECK_FALSE(loaded->created);
+    CHECK(loaded->configuration == visualizer_configuration{});
 }
