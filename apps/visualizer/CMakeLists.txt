@@ -125,20 +125,14 @@ set_target_properties(AVIS_VISUALIZER
 		CXX_EXTENSIONS OFF)
 
 target_compile_definitions(AVIS_VISUALIZER
-	PUBLIC
-		AVIS_LIB
 	PRIVATE
 		$<$<CONFIG:debug>:QT_QML_DEBUG>
 )
 
 target_include_directories(AVIS_VISUALIZER
 	PRIVATE
-		AVIS_LIB
-
 		# The QML type registration includes each QML_ELEMENT header by its bare name (<viewport_item.h>)
 		"${CMAKE_CURRENT_SOURCE_DIR}/ui"
-
-		EnTT::EnTT
 )
 
 target_link_libraries(AVIS_VISUALIZER
