@@ -16,6 +16,12 @@ class ShaderManifestError(RuntimeError):
     """
 
 
+class TimestampError(RuntimeError):
+    """
+    Raised when a timestamp or a timestamps file can't be parsed, or doesn't match the data it belongs to
+    """
+
+
 class UnknownFormat(RuntimeError):
     """
     Raised when an unknown input or output format is encountered

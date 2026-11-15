@@ -175,25 +175,37 @@ Classes are used inside the Driver and in the plug-in ABI. The Visualizer receiv
       ground_<index_x>_<index_y>.avg   # per-tile height grid (§4.6a)
 ```
 
-### 4.2 Stream file (`.avs`)
-A generic, memory-mappable, timestamp-indexed record container.
+### 4.2 Pack file (`.avs`)
+A paged container of one or more **streams** of fixed-size, timestamped records, made to be read sequentially and streamed into memory. Each `.avs` file in §4.1 is a pack file; one file may hold several streams. It's written by the `pack` command of `tools/data-trace` (`data_trace/formats/format_pack.py`, which documents the same layout). The current format version is **3**. All values are little-endian, and nothing is aligned.
 
 | Section | Contents |
 |---|---|
-| Header (64 B) | `magic 'AVS1'`, `version u16`, `stream_kind u16` (pose, oxts, image_png, lidar_xyzi, …), `record_count u32`, `index_offset u64`, `schema_hash u64`, `time_base_ns i64` (absolute ns of the first record), reserved |
-| Records | Concatenated, each 16-byte aligned |
-| Index | `record_count ×` { `timestamp_ns i64` (relative to `time_base_ns`), `frame_index u32`, `size u32`, `offset u64`, `crc32 u32` (CRC-32/IEEE of the record bytes, [13 §4](13-build-and-quality.md#4-dependency-management)), `padding u32` } sorted by timestamp |
+| File header (14 B) | `signature` 4 ASCII bytes `"AVIS"`, `version u8` (3), `page_size u32` (bytes per page, page header included; default 8192), `page_count u32` (pages in the file), `stream_count u8` |
+| Stream descriptors | `stream_count ×` { `first_page u32` (`0xFFFFFFFF` for an empty stream), `field_count u8`, `field_count ×` { `offset u8` (bytes from the start of the record), `size u8` (bytes), `data_type u8` } }, in the order of the pack configuration |
+| Pages | `page_count ×` pages of exactly `page_size` bytes, directly after the last descriptor. Page `n` starts at `data_offset + n · page_size`, where `data_offset` is the end of the descriptors. A stream's pages are contiguous, and streams follow one another in descriptor order. |
 
-All streams of a pack share one `time_base_ns`: the reference timestamp of frame 0 (§4.2a).
+**Page:** `previous_page u32` and `next_page u32` (page indices within the same stream; `0xFFFFFFFF` before the first and after the last page), `record_count u32`, then `record_count` records packed back to back, then zero padding up to `page_size`. A page holds at most `⌊(page_size − 12) / record_size⌋` records; every page of a stream but its last is full.
 
-Record schemas:
-- **frame**: `u8 has_pose`, padding. The record's index timestamp is the reference timestamp of that frame index (§4.2a).
-- **pose**: `f64[12]` row-major 3×4 transform, vehicle (IMU) → world, timestamped with the reference timestamp of its frame index (`poses.txt` itself has no timestamps).
-- **oxts**: the 30 OXTS fields in KITTI order: `lat, lon, alt, roll, pitch, yaw, vn, ve, vf, vl, vu, ax, ay, az, af, al, au, wx, wy, wz, wf, wl, wu, pos_accuracy, vel_accuracy` as `f64`, then `navstat, numsats, posmode, velmode, orimode` as `i32`. The same layout is `avis_oxts_record` in the plug-in ABI ([05 §5.3](05-driver.md#53-c-interface-avis_pluginh-abridged)).
-- **image_png**: the original PNG bytes. The Driver decodes them with WIC, so packing has no lossy step.
-- **lidar_xyzi**: `u32 point_count`, then `f32[4]` per point in the sensor frame. The SICK stream uses the same schema: the packer converts each 2D line scan to 3D points in the SICK sensor frame, with intensity 0 where the source has none. The exact SICK source record format is to be checked against the dataset when the packer is written.
+**Record:** field 0 is always the **timestamp**, `i64` nanoseconds since the Unix epoch, described in the descriptor as offset 0, size 8, `INT_64`. The stream's own fields follow in declaration order. Timestamps are **strictly increasing** within a stream; the packer rejects a stream that isn't. Field offsets and sizes are single bytes, so a record is at most 255 bytes up to the start of its last field, and a stream has at most 255 fields including the timestamp.
 
-Every stream keeps its **own** timestamps from its `timestamps.txt`. Lookup by time is a binary search over the index. The Driver's replay asks for every record with a timestamp in `(t_{k-1}, t_k]`.
+**Data types** (`data_type`): 1 `BOOL`, 2–5 `INT8`/`INT16`/`INT32`/`INT64`, 6–9 `UINT8`/`UINT16`/`UINT32`/`UINT64`, 10 `FLOAT` (`f32`), 11 `DOUBLE` (`f64`).
+
+The file stores neither stream names nor type names: a reader identifies a stream by its position, and checks its field layout against what it expects. The manifest (§4.7) names the file and carries its xxh3 hash; the pack file itself has no checksums.
+
+**Timestamps.** Each stream's timestamps come from its sensor's `timestamps.txt` (one line per data file, `YYYY-MM-DD HH:MM:SS.fffffffff`). Line `i` belongs to the data file whose name is `i` (for example `0000000042.txt`), so a missing data file doesn't shift the others. KITTI-360 writes local time without a zone; the packer converts it as if it were UTC, and parses the fraction as an integer so no nanoseconds are lost. Only differences between timestamps matter. Timestamps are stored **absolute**: a reader measures them from the pack's `time_base_ns` in the manifest (§4.7), the reference timestamp of frame 0 (§4.2a).
+
+**Stream types.** A stream's record layout is a *type declaration* in the packer (`data_trace/types/`); its fields are filled from the source records through the pack configuration's field mapping. Declared:
+- **gps**: `x, y, z` as `f64` (latitude, longitude in degrees and altitude in metres from OXTS). `f64` because `f32` resolves only about 4×10⁻⁶° (about 0.4 m) at KITTI-360's latitude.
+- **orientation**: `rotation_x, rotation_y, rotation_z` as `f32` (OXTS roll, pitch, yaw in radians).
+
+To be declared as the packer grows (same container, fixed-size records):
+- **frame**: `u8 has_pose`; the record's timestamp is the reference timestamp of that frame index (§4.2a).
+- **pose**: `f64[12]` row-major 3×4 transform, vehicle (IMU) → world, with the reference timestamp of its frame index (`poses.txt` itself has no timestamps). At 104 bytes with its timestamp, it fits the 8-bit field offsets.
+- **oxts**: the 30 OXTS fields in KITTI order: `lat, lon, alt, roll, pitch, yaw, vn, ve, vf, vl, vu, ax, ay, az, af, al, au, wx, wy, wz, wf, wl, wu, pos_accuracy, vel_accuracy` as `f64`, then `navstat, numsats, posmode, velmode, orimode` as `i32`. The same layout is `avis_oxts_record` in the plug-in ABI ([05 §5.3](05-driver.md#53-c-interface-avis_pluginh-abridged)). This record is 228 bytes with its timestamp; its last field starts at offset 224, so it fits the 8-bit field offsets (barely).
+
+**Open:** camera images (the original PNG bytes, decoded by the Driver with WIC so packing has no lossy step) and lidar sweeps (`u32 point_count`, then `f32[4]` per point in the sensor frame; the SICK stream would use the same schema, its line scans converted to 3D points with intensity 0 where the source has none) are **variable-size** records, which this container doesn't hold. They need either a variable-size record extension or a separate file kind.
+
+**Lookup by time.** The Driver's replay asks for every record with a timestamp in `(t_{k-1}, t_k]`. Because pages are fixed-size and a stream's pages are contiguous, a reader binary-searches the stream's pages by the timestamp of each page's first record, then the records within the page. Sequential replay follows `next_page`.
 
 ### 4.2a Reference timeline (`frames.avs`)
 KITTI-360's synchronised data shares a **frame index** across sensors, but each sensor's timestamps differ by a few milliseconds (the cameras are triggered by the rotating lidar), and `poses.txt` has only frame indices. A single reference clock is needed to define simulation time:

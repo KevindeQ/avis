@@ -15,6 +15,7 @@ class DataStreamDefinition:
         self._input_format = ""
         self._input_type = ""
         self._mapping: dict[str, str] = {}
+        self._timestamps: Path | None = None
 
         self._fields: list[Field] = []
 
@@ -47,8 +48,19 @@ class DataStreamDefinition:
         return self._mapping
 
     @field_name_mappings.setter
-    def field_name_mappings(self, value: dict[str, str]):
-        self._mapping = value
+    def field_name_mappings(self, value: dict[str, str] | None):
+        self._mapping = value or {}
+
+    @property
+    def timestamps(self) -> Path | None:
+        """
+        The timestamps file for the stream's records: line i holds the timestamp of the data file whose name is i
+        """
+        return self._timestamps
+
+    @timestamps.setter
+    def timestamps(self, value: Path | None):
+        self._timestamps = value
 
     def add_files_from_search_pattern(self, base_path: Path, search_pattern: str):
         if not isinstance(search_pattern, str):

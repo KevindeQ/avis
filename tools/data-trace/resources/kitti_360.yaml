@@ -15,6 +15,7 @@ pack:
       data_streams:
         - name: Position
           files: [ data_poses_oxts/2013_05_28_drive_0000_extract/oxts/data/*.txt ]
+          timestamps: data_poses_oxts/2013_05_28_drive_0000_extract/oxts/timestamps.txt
 
           input_format: oxts
           type_declaration: gps
@@ -25,6 +26,7 @@ pack:
 
         - name: Orientation
           files: [ data_poses_oxts/2013_05_28_drive_0000_extract/oxts/data/*.txt ]
+          timestamps: data_poses_oxts/2013_05_28_drive_0000_extract/oxts/timestamps.txt
 
           input_format: oxts
           type_declaration: orientation

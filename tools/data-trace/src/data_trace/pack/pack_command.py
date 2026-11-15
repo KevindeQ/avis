@@ -8,11 +8,13 @@ from typing import Any, Type
 import yaml
 
 from data_trace.command import Command
-from data_trace.exceptions import ConfigurationError, UnknownFormat
+from data_trace.exceptions import ConfigurationError, TimestampError, UnknownFormat
 from data_trace.formats.format import FileReader, FileWriter, Format
+from data_trace.formats.property_bag import PropertyBag
 from data_trace.pack.data_collector import DataCollector
 from data_trace.pack.pack_definition import PackDefinition
 from data_trace.pack.data_stream_definition import DataStreamDefinition
+from data_trace.pack.timestamps import TIMESTAMP_PROPERTY, read_timestamps
 from data_trace.types.type_declaration import TypeDeclaration
 
 logger = logging.getLogger()
@@ -181,12 +183,24 @@ class PackCommand(Command):
                 property_type=list,
                 definition_id=pack_definition.name,
                 data_stream_id=data_stream_definition.name)
+            data_stream_root = self._resolve_root_directory(
+                property=f"pack.definitions[{definition_index}].data_streams[{data_stream_index}]",
+                settings=settings)
             data_stream_definition.add_files_from_search_patterns(
-                base_path=self._resolve_root_directory(
-                    property=f"pack.definitions[{definition_index}].data_streams[{data_stream_index}]",
-                    settings=settings),
+                base_path=data_stream_root,
                 search_patterns=file_search_patterns
             )
+
+            # Every packed record starts with its timestamp, so every data stream needs a timestamps file
+            timestamps_path = Path(self._parse_required_data_stream_property(
+                data_stream=data_stream,
+                property_name="timestamps",
+                property_type=str,
+                definition_id=pack_definition.name,
+                data_stream_id=data_stream_definition.name))
+            if not timestamps_path.is_absolute():
+                timestamps_path = data_stream_root / timestamps_path
+            data_stream_definition.timestamps = timestamps_path
 
             data_stream_definition.input_format = self._parse_required_data_stream_property(
                 data_stream=data_stream,
@@ -296,18 +310,30 @@ class PackCommand(Command):
         for data_stream in pack_definition.data_streams:
             try:
                 input_reader = self._build_reader(data_stream.input_format)
-
-                for file in data_stream.files:
-                    try:
-                        property_bag = input_reader.read(file)
-                        data_collector.add_property_bag(collection_id=data_stream.name, property_bag=property_bag)
-                    except RuntimeError as ex:
-                        logger.error(f"Unable to read file \"{file.name}\". Error message:")
-                        logger.exception(ex)
-
-                        encountered_error = True
             except UnknownFormat as ex:
+                logger.exception(ex)
                 encountered_error = True
+                continue
+
+            try:
+                timestamps = read_timestamps(data_stream.timestamps)
+            except (OSError, TimestampError) as ex:
+                logger.error(f"Unable to read the timestamps of data stream \"{data_stream.name}\". Error message:")
+                logger.exception(ex)
+
+                encountered_error = True
+                continue
+
+            for file in data_stream.files:
+                try:
+                    property_bag = input_reader.read(file)
+                    self._attach_timestamp(property_bag=property_bag, file=file, timestamps=timestamps)
+                    data_collector.add_property_bag(collection_id=data_stream.name, property_bag=property_bag)
+                except (OSError, RuntimeError) as ex:
+                    logger.error(f"Unable to read file \"{file.name}\". Error message:")
+                    logger.exception(ex)
+
+                    encountered_error = True
 
         # Stop execution when an error occurred during reading
         if encountered_error:
@@ -323,6 +349,19 @@ class PackCommand(Command):
         output_writer.write(pack_definition=pack_definition, data_collector=data_collector)
 
         logger.info(f"Finished writing data pack \"{pack_definition.name}\"")
+
+    def _attach_timestamp(self, property_bag: PropertyBag, file: Path, timestamps: list[int]):
+        # Match by the number in the file name, not by position in the file list, so a missing data file can't
+        # shift the timestamps of every later file
+        try:
+            index = int(file.stem)
+        except ValueError as ex:
+            raise TimestampError(f"File \"{file.name}\" has no frame number as its name to look up its timestamp") from ex
+
+        if index < 0 or index >= len(timestamps):
+            raise TimestampError(f"File \"{file.name}\" has no timestamp: the timestamps file has {len(timestamps)} lines")
+
+        setattr(property_bag, TIMESTAMP_PROPERTY, timestamps[index])
 
     def _build_reader(self, input_format: str) -> FileReader:
         for format in Format.__subclasses__():
