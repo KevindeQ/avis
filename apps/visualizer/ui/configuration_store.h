@@ -10,7 +10,7 @@
 // Writes are synchronous (save_visualizer_configuration, a small file renamed over the old one). A failed write is
 // logged once until a write succeeds again, and the change stays pending for the next one. GUI thread only.
 
-#include "visualizer_configuration.h"
+#include "configuration/visualizer_configuration.h"
 
 #include "avis/error.h"
 
@@ -32,8 +32,8 @@ namespace avis::visualizer::ui
         Q_PROPERTY(QStringList recentFiles READ recent_files NOTIFY recent_files_changed)
 
     public:
-        using writer =
-            std::function<result<void>(const visualizer_configuration& configuration, const std::filesystem::path&)>;
+        using writer = std::function<result<void>(
+            const configuration::visualizer_configuration& configuration, const std::filesystem::path&)>;
 
         // How long a change waits for the next one before it's written
         static constexpr std::chrono::milliseconds default_delay{ 500 };
@@ -41,7 +41,7 @@ namespace avis::visualizer::ui
         // An empty `path` writes nothing (the changes are only kept in memory). `write` is
         // save_visualizer_configuration unless a test gives another.
         configuration_store(
-            visualizer_configuration configuration,
+            configuration::visualizer_configuration configuration,
             std::filesystem::path path,
             std::chrono::milliseconds delay = default_delay,
             writer write = {},
@@ -53,7 +53,7 @@ namespace avis::visualizer::ui
         configuration_store(const configuration_store&) = delete;
         configuration_store& operator=(const configuration_store&) = delete;
 
-        const visualizer_configuration& configuration() const noexcept
+        const configuration::visualizer_configuration& configuration() const noexcept
         {
             return configuration_;
         }
@@ -64,7 +64,7 @@ namespace avis::visualizer::ui
         }
 
         // Applies `change` to the configuration; when that changed it, schedules a write
-        void update(const std::function<void(visualizer_configuration&)>& change);
+        void update(const std::function<void(configuration::visualizer_configuration&)>& change);
 
         // Writes now when a change is pending; true when nothing is left to write
         bool flush();
@@ -90,7 +90,7 @@ namespace avis::visualizer::ui
         void recent_files_changed();
 
     private:
-        visualizer_configuration configuration_;
+        configuration::visualizer_configuration configuration_;
         std::filesystem::path path_;
         writer write_;
         QTimer timer_;

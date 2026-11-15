@@ -1,9 +1,10 @@
-#ifndef AVIS_VISUALIZER_VISUALIZER_CONFIGURATION_H
-#define AVIS_VISUALIZER_VISUALIZER_CONFIGURATION_H
+#ifndef AVIS_VISUALIZER_CONFIGURATION_VISUALIZER_CONFIGURATION_H
+#define AVIS_VISUALIZER_CONFIGURATION_VISUALIZER_CONFIGURATION_H
 
 // The Visualizer's configuration file, visualizer.yaml (docs/design/01-system-architecture.md §7, 12 §8): per machine,
 // separate from scenarios. Loaded by main() before the runtime starts, so nothing here uses the runtime's services
-// (IO context, logging); files are read and written synchronously. No Qt.
+// (IO context, logging); files are read and written synchronously. No Qt. The command line (command_line.h) only says
+// which file to load.
 
 #include "rendering/render_settings.h"
 #include "representation/presentation_state.h"
@@ -17,12 +18,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
-namespace avis::visualizer
+namespace avis::visualizer::configuration
 {
     // `screenshots` (12 §6.3)
     struct screenshot_settings
@@ -130,17 +130,6 @@ namespace avis::visualizer
     // when the configuration doesn't name one
     std::filesystem::path resolve_log_file(
         const visualizer_configuration& configuration, const std::filesystem::path& executable_directory);
-
-    struct command_line_options
-    {
-        std::optional<std::filesystem::path> configuration; // --configuration <path>
-        bool demo_scene = false; // --demo-scene: the demo scene stands in for the Driver (12.6)
-    };
-
-    // Reads the Visualizer's options from the command line's arguments, without the program name. Other arguments are
-    // left to Qt and ignored. "--configuration <path>" and "--configuration=<path>" are accepted; the last one wins.
-    // A missing path is generic_error_kind::invalid_configuration. "--demo-scene" turns the demo scene on.
-    result<command_line_options> parse_command_line(std::span<const std::wstring> arguments);
-} // namespace avis::visualizer
+} // namespace avis::visualizer::configuration
 
 #endif

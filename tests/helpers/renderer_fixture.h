@@ -64,6 +64,10 @@ namespace avis::tests
         return settings;
     }
 
+    // The renderer's shaders as the build deploys them (AVIS_TEST_RENDERER_SHADER_DIRECTORY), for
+    // render_system::create and the renderer fixture; a failure fails the test
+    graphics::shader_library load_test_renderer_shaders();
+
     struct renderer_fixture_options
     {
         render_graph_fixture_options graph{ .gpu_based_validation = true };

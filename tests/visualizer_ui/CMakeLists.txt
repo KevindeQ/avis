@@ -49,6 +49,11 @@ qt_add_executable(AVIS_VISUALIZER_UI_TESTS
 	${AVIS_SRC_DIR}/apps/visualizer/ui/selection_model.h
 )
 
+# The Visualizer's readers (the configuration the store writes, the shader loading step the error reporter names) are
+# sources of the application, compiled here too
+get_property(AVIS_VISUALIZER_READER_SOURCES GLOBAL PROPERTY AVIS_VISUALIZER_READER_SOURCES)
+target_sources(AVIS_VISUALIZER_UI_TESTS PRIVATE ${AVIS_VISUALIZER_READER_SOURCES})
+
 # The Visualizer's Qt-side blit shaders, under the same resource paths as in the application
 set(AVIS_VISUALIZER_QT_SHADER_DIRECTORY "${AVIS_SRC_DIR}/data/shaders/visualizer/qt")
 qt6_add_shaders(AVIS_VISUALIZER_UI_TESTS "ui_test_shaders"
@@ -90,6 +95,7 @@ target_link_libraries(AVIS_VISUALIZER_UI_TESTS
 		Qt6::GuiPrivate # rhi/qrhi.h
 		Qt6::Quick
 		Qt6::Test
+		yaml-cpp::yaml-cpp # the readers
 
 		d3d12)
 

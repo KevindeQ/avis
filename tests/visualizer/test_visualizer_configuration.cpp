@@ -1,8 +1,9 @@
 // visualizer_configuration (docs/tasks/12-visualizer.md §12.1): visualizer.yaml's defaults, the validation of each
 // section with its key path, the round trip through to_yaml_text, the missing-file case and the command line
 
+#include "command_line.h"
+#include "configuration/visualizer_configuration.h"
 #include "helpers/temporary_directory.h"
-#include "visualizer_configuration.h"
 
 #include "avis/io/error.h"
 
@@ -17,6 +18,7 @@
 #include <vector>
 
 using namespace avis::visualizer;
+using namespace avis::visualizer::configuration;
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::StartsWith;
 

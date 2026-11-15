@@ -96,7 +96,7 @@ namespace avis::visualizer::ui
     }
 
     screenshot_controller::screenshot_controller(
-        screenshot_settings settings, dependencies dependencies, QObject* const parent) :
+        configuration::screenshot_settings settings, dependencies dependencies, QObject* const parent) :
         QObject(parent),
         settings_{ std::move(settings) },
         dependencies_{ std::move(dependencies) }
@@ -207,8 +207,8 @@ namespace avis::visualizer::ui
                         "{} x {} is outside 1 x 1 to {} x {}", width, height, maximum_width(), maximum_height())));
             return;
         }
-        const screenshot_settings::size size{ .width = static_cast<std::uint32_t>(width),
-                                              .height = static_cast<std::uint32_t>(height) };
+        const configuration::screenshot_settings::size size{ .width = static_cast<std::uint32_t>(width),
+                                                             .height = static_cast<std::uint32_t>(height) };
         if (size != settings_.custom || include_debug_view != settings_.include_debug_view)
         {
             settings_.custom = size;

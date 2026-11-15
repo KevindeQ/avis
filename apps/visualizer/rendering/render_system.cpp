@@ -1,6 +1,5 @@
 #include "rendering/render_system.h"
 
-#include "rendering/renderer_shaders.h"
 #include "rendering/scene_renderer.h"
 
 #include "avis/log.h"
@@ -12,7 +11,6 @@
 #include "avis/rhi/queue.h"
 #include "avis/rhi/resources.h"
 #include "avis/rhi/transient.h"
-#include "avis/threading/parallel_helpers.h"
 
 #include <cstdint>
 #include <format>
@@ -43,7 +41,8 @@ namespace avis::visualizer::rendering
 
     render_system::render_system() noexcept = default;
 
-    result<std::unique_ptr<render_system>> render_system::create(const render_system_configuration& configuration)
+    result<std::unique_ptr<render_system>>
+        render_system::create(const render_system_configuration& configuration, graphics::shader_library shaders)
     {
         const render_settings& settings = configuration.settings;
         std::unique_ptr<render_system> system{ new render_system };
@@ -147,15 +146,7 @@ namespace avis::visualizer::rendering
         system->pipeline_cache_ =
             std::make_unique<graphics::pipeline_cache>(rhi::pipelines{ hardware }, *system->root_signatures_);
 
-        // On the calling thread, where waiting is allowed at startup (12 §10.3)
-        auto library = with_step(
-            threading::sync_wait_result(load_renderer_shaders(configuration.shader_directory)), shader_loading_step);
-        if (!library)
-        {
-            return std::unexpected(std::move(library.error()));
-        }
-        system->shaders_ = std::make_unique<graphics::shader_library>(std::move(*library));
-        log::get("render")->info("loaded the renderer's shaders from {}", configuration.shader_directory.string());
+        system->shaders_ = std::make_unique<graphics::shader_library>(std::move(shaders));
 
         rhi::render_hardware_interface* const budget_source = system->rhi_.get();
         auto renderer = with_step(

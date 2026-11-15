@@ -1,6 +1,7 @@
 // 12.16: error presentation and settings persistence: ui::error_reporter (the fatal path and the banner), the fatal
 // dialog's text, the classification of graphics startup failures, and ui::configuration_store
 
+#include "loading/renderer_shader_loading.h"
 #include "rendering/render_system.h"
 #include "ui/configuration_store.h"
 #include "ui/error_reporter.h"
@@ -23,7 +24,7 @@
 namespace
 {
     namespace ui = avis::visualizer::ui;
-    using avis::visualizer::visualizer_configuration;
+    using avis::visualizer::configuration::visualizer_configuration;
     using ui::configuration_store;
     using ui::error_reporter;
     using ui::fatal_error_kind;
@@ -73,7 +74,7 @@ namespace
             avis::error shaders = avis::io::make_error(
                 avis::io::error_kind::not_found,
                 std::format(
-                    "{}: manifest.yaml not found in D:/avis/data", avis::visualizer::rendering::shader_loading_step));
+                    "{}: manifest.yaml not found in D:/avis/data", avis::visualizer::loading::shader_loading_step));
             QCOMPARE(ui::classify_graphics_failure(shaders), fatal_error_kind::shaders);
 
             QCOMPARE(
@@ -282,7 +283,7 @@ namespace
 
                 // Nothing changes on a store without a path either way; this one writes when it goes
             }
-            auto loaded = avis::visualizer::load_visualizer_configuration(path);
+            auto loaded = avis::visualizer::configuration::load_visualizer_configuration(path);
             QVERIFY(loaded.has_value());
             QCOMPARE(loaded->configuration.ui.recent_files.size(), std::size_t{ 10 });
             QCOMPARE(loaded->configuration.ui.recent_files[0], std::filesystem::path{ "E:/Scenarios/S4.yaml" });
@@ -293,7 +294,9 @@ namespace
             QCOMPARE(changed.count(), 1);
             QVERIFY(reloaded.recent_files().isEmpty());
             QVERIFY(reloaded.flush());
-            QVERIFY(avis::visualizer::load_visualizer_configuration(path)->configuration.ui.recent_files.empty());
+            QVERIFY(
+                avis::visualizer::configuration::load_visualizer_configuration(path)
+                    ->configuration.ui.recent_files.empty());
         }
     };
 } // namespace

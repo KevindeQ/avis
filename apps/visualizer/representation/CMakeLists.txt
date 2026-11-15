@@ -44,12 +44,10 @@ target_include_directories(AVIS_VISUALIZER_REPRESENTATION
 	PRIVATE
 		"${AVIS_SRC_DIR}/lib")
 
-# Public because representation_settings.h takes a YAML::Node
 target_link_libraries(AVIS_VISUALIZER_REPRESENTATION
 	PUBLIC
 		AVIS_LIB
 		AVIS_VISUALIZER_RENDERING
-		yaml-cpp::yaml-cpp
 
 	# The belief geometry chunks' content hashes
 	PRIVATE
@@ -57,3 +55,4 @@ target_link_libraries(AVIS_VISUALIZER_REPRESENTATION
 
 # Defined by rendering/CMakeLists.txt: no Qt6:: target anywhere in the link dependencies
 cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _avis_check_no_qt_dependency AVIS_VISUALIZER_REPRESENTATION)
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _avis_check_no_yaml_dependency AVIS_VISUALIZER_REPRESENTATION)

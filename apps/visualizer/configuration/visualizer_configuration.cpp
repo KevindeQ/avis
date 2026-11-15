@@ -1,7 +1,9 @@
-#include "visualizer_configuration.h"
+#include "configuration/visualizer_configuration.h"
 
+#include "configuration/render_settings_yaml.h"
+#include "configuration/representation_settings_yaml.h"
 #include "rendering/screenshot_capture.h"
-#include "rendering/yaml_reading.h"
+#include "yaml_reading.h"
 
 #include "avis/io/error.h"
 
@@ -16,11 +18,10 @@
 #include <system_error>
 #include <utility>
 
-namespace avis::visualizer
+namespace avis::visualizer::configuration
 {
     namespace
     {
-        namespace yaml_reading = rendering::yaml_reading;
         using yaml_reading::is_given;
         using yaml_reading::scalar;
         using yaml_reading::section;
@@ -183,9 +184,9 @@ namespace avis::visualizer
                 std::vector<scene::entity_category> hidden;
                 std::vector<scene::entity_category> labels;
                 std::vector<scene::entity_category> trails;
-                representation::read_category_list(view, "hidden", hidden);
-                representation::read_category_list(view, "labels", labels);
-                representation::read_category_list(view, "trails", trails);
+                read_category_list(view, "hidden", hidden);
+                read_category_list(view, "labels", labels);
+                read_category_list(view, "trails", trails);
                 if (auto failure = view.take_failure())
                 {
                     return std::unexpected{ std::move(*failure) };
@@ -292,10 +293,9 @@ namespace avis::visualizer
                 YAML::Node view = yaml_reading::flow_map();
                 view["grid"] = scalar(toggles.grid);
                 view["axes_gizmo"] = scalar(toggles.axes_gizmo);
-                view["hidden"] =
-                    representation::category_list_to_yaml(categories_where(toggles.category_visible, false));
-                view["labels"] = representation::category_list_to_yaml(categories_where(toggles.labels, true));
-                view["trails"] = representation::category_list_to_yaml(categories_where(toggles.trails, true));
+                view["hidden"] = category_list_to_yaml(categories_where(toggles.category_visible, false));
+                view["labels"] = category_list_to_yaml(categories_where(toggles.labels, true));
+                view["trails"] = category_list_to_yaml(categories_where(toggles.trails, true));
                 view["stale_entities"] = scalar(toggles.stale);
                 ui["view"] = view;
             }
@@ -371,14 +371,14 @@ namespace avis::visualizer
                 return configuration;
             }
 
-            auto render = rendering::parse_render_settings(root["render"]);
+            auto render = parse_render_settings(root["render"]);
             if (!render)
             {
                 return std::unexpected{ with_source(std::move(render).error(), source_name) };
             }
             configuration.render = std::move(*render);
 
-            auto representation = representation::parse_representation_settings(root["representation"]);
+            auto representation = parse_representation_settings(root["representation"]);
             if (!representation)
             {
                 return std::unexpected{ with_source(std::move(representation).error(), source_name) };
@@ -444,8 +444,8 @@ namespace avis::visualizer
         YAML::Node root{ YAML::NodeType::Map };
         root["runtime"] = runtime_to_yaml(configuration.runtime);
         root["logging"] = logging_to_yaml(configuration.runtime.logging);
-        root["render"] = rendering::to_yaml(configuration.render);
-        root["representation"] = representation::to_yaml(configuration.representation);
+        root["render"] = to_yaml(configuration.render);
+        root["representation"] = to_yaml(configuration.representation);
         root["screenshots"] = screenshots_to_yaml(configuration.screenshots);
         if (is_given(configuration.lockstep.node))
         {
@@ -578,51 +578,4 @@ namespace avis::visualizer
         }
         return file->is_absolute() ? *file : executable_directory / *file;
     }
-
-    result<command_line_options> parse_command_line(const std::span<const std::wstring> arguments)
-    {
-        constexpr std::wstring_view configuration_option = L"--configuration";
-        constexpr std::wstring_view demo_scene_option = L"--demo-scene";
-
-        command_line_options options;
-        for (std::size_t index = 0; index < arguments.size(); ++index)
-        {
-            const std::wstring_view argument = arguments[index];
-            std::wstring_view value;
-            if (argument == demo_scene_option)
-            {
-                options.demo_scene = true;
-                continue;
-            }
-            if (argument == configuration_option)
-            {
-                if (index + 1 == arguments.size())
-                {
-                    return std::unexpected{
-                        make_error(generic_error_kind::invalid_configuration, "--configuration needs a path"),
-                    };
-                }
-                value = arguments[++index];
-            }
-            else if (
-                argument.starts_with(configuration_option) && argument.size() > configuration_option.size() &&
-                argument[configuration_option.size()] == L'=')
-            {
-                value = argument.substr(configuration_option.size() + 1);
-            }
-            else
-            {
-                continue; // Qt's, or not an option
-            }
-
-            if (value.empty())
-            {
-                return std::unexpected{
-                    make_error(generic_error_kind::invalid_configuration, "--configuration needs a path"),
-                };
-            }
-            options.configuration = std::filesystem::path{ value };
-        }
-        return options;
-    }
-} // namespace avis::visualizer
+} // namespace avis::visualizer::configuration

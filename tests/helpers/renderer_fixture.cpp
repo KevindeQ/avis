@@ -1,6 +1,7 @@
 #include "renderer_fixture.h"
 
 #include "graphics_fixture.h"
+#include "loading/renderer_shader_loading.h"
 #include "rendering/renderer_shaders.h"
 
 #include "avis/graphics/readback_data.h"
@@ -148,6 +149,17 @@ namespace avis::tests
         };
     } // namespace
 
+    graphics::shader_library load_test_renderer_shaders()
+    {
+        auto library = visualizer::loading::load_renderer_shaders_now(
+            std::filesystem::path{ AVIS_TEST_RENDERER_SHADER_DIRECTORY });
+        if (!library)
+        {
+            FAIL(std::format("{}", library.error()));
+        }
+        return std::move(*library);
+    }
+
     rgba8 rgba8_image::at(const std::uint32_t x, const std::uint32_t y) const
     {
         return pixels.at(static_cast<std::size_t>(y) * width + x);
@@ -169,10 +181,7 @@ namespace avis::tests
                       make_test_upload_queue(graphics.hardware_interface);
         readbacks = make_test_readback_queue(graphics.hardware_interface);
 
-        auto library = threading::sync_wait_result(
-            rendering::load_renderer_shaders(std::filesystem::path{ AVIS_TEST_RENDERER_SHADER_DIRECTORY }));
-        REQUIRE(library.has_value());
-        shaders.emplace(std::move(*library));
+        shaders.emplace(load_test_renderer_shaders());
 
         create_renderer();
         output = make_output(output_size);

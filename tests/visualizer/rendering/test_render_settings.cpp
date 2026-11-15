@@ -1,6 +1,7 @@
 // render_settings (docs/tasks/11-renderer.md §11.1): the defaults of docs/design/11-renderer.md §14 and the validation
-// rules, each failing with its key path
+// rules of the `render` section's reader (configuration/render_settings_yaml.h), each failing with its key path
 
+#include "configuration/render_settings_yaml.h"
 #include "rendering/render_settings.h"
 
 #include <yaml-cpp/yaml.h>
@@ -11,6 +12,7 @@
 #include <filesystem>
 #include <string>
 
+using namespace avis::visualizer::configuration;
 using namespace avis::visualizer::rendering;
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::StartsWith;

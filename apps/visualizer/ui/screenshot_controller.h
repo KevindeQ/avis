@@ -14,8 +14,8 @@
 // metadata the controller is given (the simulation status, the camera, the render settings). Each result is a toast
 // (toast_requested, with Open and Show in folder for a written file) and a log record. GUI thread only.
 
+#include "configuration/visualizer_configuration.h"
 #include "rendering/screenshot_capture.h"
-#include "visualizer_configuration.h"
 
 #include <exec/async_scope.hpp>
 #include <QDateTime>
@@ -71,10 +71,11 @@ namespace avis::visualizer::ui
             // for a window screenshot (the renderer fills it for its own)
             std::function<rendering::screenshot_metadata(bool window)> metadata;
             // Writes the changed settings back (visualizer.yaml)
-            std::function<void(const screenshot_settings&)> save;
+            std::function<void(const configuration::screenshot_settings&)> save;
         };
 
-        screenshot_controller(screenshot_settings settings, dependencies dependencies, QObject* parent = nullptr);
+        screenshot_controller(
+            configuration::screenshot_settings settings, dependencies dependencies, QObject* parent = nullptr);
 
         // Waits for the window screenshots being written
         ~screenshot_controller() override;
@@ -88,7 +89,7 @@ namespace avis::visualizer::ui
         // The renderer's results (renderer_bridge::take_screenshots)
         void add_results(const std::vector<rendering::screenshot_result>& results);
 
-        const screenshot_settings& settings() const noexcept
+        const configuration::screenshot_settings& settings() const noexcept
         {
             return settings_;
         }
@@ -151,7 +152,7 @@ namespace avis::visualizer::ui
         void request(rendering::screenshot_request request, kind what);
         void report(kind what, const std::filesystem::path& path, const std::optional<error>& failure);
 
-        screenshot_settings settings_;
+        configuration::screenshot_settings settings_;
         dependencies dependencies_;
         QPointer<QQuickWindow> window_;
         std::uint64_t next_id_ = 1;

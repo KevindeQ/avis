@@ -4,7 +4,7 @@
 #include <filesystem>
 
 // The Visualizer's log file: visualizer.yaml's logging.file, or visualizer.log next to the executable
-// (visualizer::resolve_log_file). main() sets the path before it creates the runtime; the startup error dialog names
+// (configuration::resolve_log_file). main() sets the path before it creates the runtime; the startup error dialog names
 // it (12 §7).
 namespace visualizer_log
 {

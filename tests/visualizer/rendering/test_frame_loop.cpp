@@ -72,7 +72,6 @@ namespace
             .adapter = *warp,
             .allow_software_adapter = true,
             .settings = avis::tests::test_render_settings(),
-            .shader_directory = std::filesystem::path{ AVIS_TEST_RENDERER_SHADER_DIRECTORY },
         };
         configuration.settings.debug_layer = true;
         configuration.settings.frames_in_flight = 2;
@@ -348,7 +347,7 @@ namespace
         {
             rendering::render_system_configuration configuration = warp_configuration();
             configuration.upload_memory_per_frame = options.upload_memory_per_frame;
-            auto created = rendering::render_system::create(configuration);
+            auto created = rendering::render_system::create(configuration, avis::tests::load_test_renderer_shaders());
             REQUIRE(created.has_value());
             system = std::move(*created);
 

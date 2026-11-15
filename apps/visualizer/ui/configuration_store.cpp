@@ -8,7 +8,7 @@
 namespace avis::visualizer::ui
 {
     configuration_store::configuration_store(
-        visualizer_configuration configuration,
+        configuration::visualizer_configuration configuration,
         std::filesystem::path path,
         const std::chrono::milliseconds delay,
         writer write,
@@ -16,7 +16,7 @@ namespace avis::visualizer::ui
         QObject(parent),
         configuration_{ std::move(configuration) },
         path_{ std::move(path) },
-        write_{ write ? std::move(write) : writer{ &save_visualizer_configuration } }
+        write_{ write ? std::move(write) : writer{ &configuration::save_visualizer_configuration } }
     {
         timer_.setSingleShot(true);
         timer_.setInterval(delay);
@@ -28,9 +28,9 @@ namespace avis::visualizer::ui
         flush();
     }
 
-    void configuration_store::update(const std::function<void(visualizer_configuration&)>& change)
+    void configuration_store::update(const std::function<void(configuration::visualizer_configuration&)>& change)
     {
-        visualizer_configuration changed = configuration_;
+        configuration::visualizer_configuration changed = configuration_;
         change(changed);
         if (changed == configuration_)
         {
@@ -79,12 +79,14 @@ namespace avis::visualizer::ui
 
     void configuration_store::add_recent_file(const std::filesystem::path& file)
     {
-        update([&](visualizer_configuration& configuration) { visualizer::add_recent_file(configuration.ui, file); });
+        update([&](configuration::visualizer_configuration& configuration)
+               { configuration::add_recent_file(configuration.ui, file); });
     }
 
     void configuration_store::set_last_driver(const std::string& driver_id)
     {
-        update([&](visualizer_configuration& configuration) { configuration.ui.last_driver = driver_id; });
+        update([&](configuration::visualizer_configuration& configuration)
+               { configuration.ui.last_driver = driver_id; });
     }
 
     QStringList configuration_store::recent_files() const
@@ -99,6 +101,6 @@ namespace avis::visualizer::ui
 
     void configuration_store::clearRecentFiles()
     {
-        update([](visualizer_configuration& configuration) { configuration.ui.recent_files.clear(); });
+        update([](configuration::visualizer_configuration& configuration) { configuration.ui.recent_files.clear(); });
     }
 } // namespace avis::visualizer::ui

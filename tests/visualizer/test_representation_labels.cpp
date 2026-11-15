@@ -4,6 +4,7 @@
 // constant pixel size and culled beyond its maximum view distance.
 
 #include "helpers/renderer_fixture.h"
+#include "loading/font_atlas_loading.h"
 #include "rendering/view.h"
 #include "representation/font_atlas.h"
 #include "representation/label_representation.h"
@@ -114,7 +115,7 @@ namespace
 
         static std::shared_ptr<const representation::font_atlas> load_font()
         {
-            result<representation::font_atlas> atlas = representation::load_font_atlas(font_base, 1.0f);
+            result<representation::font_atlas> atlas = avis::visualizer::loading::load_font_atlas(font_base, 1.0f);
             REQUIRE(atlas);
             return std::make_shared<const representation::font_atlas>(std::move(*atlas));
         }
@@ -178,9 +179,10 @@ TEST_CASE("the checked-in font atlas parses, covers its glyph set and loads at b
     for (const float device_pixel_ratio : { 1.0f, 1.5f, 2.0f })
     {
         INFO("device pixel ratio " << device_pixel_ratio);
-        result<representation::font_atlas> atlas = representation::load_font_atlas(font_base, device_pixel_ratio);
+        result<representation::font_atlas> atlas =
+            avis::visualizer::loading::load_font_atlas(font_base, device_pixel_ratio);
         REQUIRE(atlas);
-        const float scale = device_pixel_ratio > representation::high_dpi_threshold ? 2.0f : 1.0f;
+        const float scale = device_pixel_ratio > avis::visualizer::loading::high_dpi_threshold ? 2.0f : 1.0f;
         CHECK(atlas->scale == scale);
         CHECK(atlas->texture.width == static_cast<std::uint32_t>(atlas->metrics.width * scale));
         CHECK(atlas->texture.height == static_cast<std::uint32_t>(atlas->metrics.height * scale));
@@ -217,14 +219,16 @@ TEST_CASE("font metrics: errors name the key path and position", "[visualizer][u
  ],
  "kerning": []
 })";
-    const result<representation::font_metrics> parsed = representation::parse_font_metrics(valid, "labels.json");
+    const result<representation::font_metrics> parsed =
+        avis::visualizer::loading::parse_font_metrics(valid, "labels.json");
     REQUIRE(parsed);
     REQUIRE(parsed->find(U'A') != nullptr);
     CHECK(parsed->find(U'A')->advance == 6.0f);
 
     const auto fails_with = [](const std::string& text, const std::string& expected)
     {
-        const result<representation::font_metrics> failed = representation::parse_font_metrics(text, "labels.json");
+        const result<representation::font_metrics> failed =
+            avis::visualizer::loading::parse_font_metrics(text, "labels.json");
         REQUIRE_FALSE(failed);
         CHECK(failed.error().domain == avis::error_domain::parse);
         CHECK_THAT(failed.error().message, Catch::Matchers::ContainsSubstring(expected));
@@ -252,7 +256,7 @@ TEST_CASE("font metrics: errors name the key path and position", "[visualizer][u
     fails_with("{ \"avis_font_atlas\": 1 }", "missing");
 
     const result<representation::font_atlas> missing =
-        representation::load_font_atlas(std::filesystem::path{ AVIS_TEST_FONT_DIRECTORY } / "missing", 1.0f);
+        avis::visualizer::loading::load_font_atlas(std::filesystem::path{ AVIS_TEST_FONT_DIRECTORY } / "missing", 1.0f);
     REQUIRE_FALSE(missing);
     CHECK(missing.error().domain == avis::error_domain::io);
     CHECK_THAT(missing.error().message, Catch::Matchers::ContainsSubstring("missing.json"));

@@ -1,4 +1,4 @@
-#include "rendering/yaml_reading.h"
+#include "yaml_reading.h"
 
 #include <algorithm>
 #include <charconv>
@@ -7,7 +7,7 @@
 #include <limits>
 #include <system_error>
 
-namespace avis::visualizer::rendering::yaml_reading
+namespace avis::visualizer::yaml_reading
 {
     namespace
     {
@@ -370,4 +370,4 @@ namespace avis::visualizer::rendering::yaml_reading
         node.SetStyle(YAML::EmitterStyle::Flow);
         return node;
     }
-} // namespace avis::visualizer::rendering::yaml_reading
+} // namespace avis::visualizer::yaml_reading

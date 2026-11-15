@@ -1,10 +1,8 @@
 # The Visualizer's simulation side (docs/design/12-visualizer.md §2, §4, docs/tasks/12-visualizer.md §12.1): the
-# simulation thread and what it drives, as a Qt-free static library that AVIS_VISUALIZER and AVIS_TESTS link. It also
-# holds the application's configuration (visualizer_configuration.h, in apps/visualizer/), which reads the settings of
-# every other part and must be testable without Qt.
+# simulation thread and what it drives, as a Qt-free static library that AVIS_VISUALIZER and AVIS_TESTS link. The
+# configuration it starts from is read by the Visualizer target (configuration/).
 
 add_library(AVIS_VISUALIZER_SIMULATION STATIC
-	../visualizer_configuration.cpp
 	demo_scene.cpp
 	simulation_thread.cpp)
 
@@ -24,7 +22,7 @@ set_target_properties(AVIS_VISUALIZER_SIMULATION
 		AUTOUIC OFF
 		AUTORCC OFF)
 
-# Sources include "simulation/<file>.h" and "visualizer_configuration.h" from apps/visualizer/
+# Sources include "simulation/<file>.h" from apps/visualizer/
 target_include_directories(AVIS_VISUALIZER_SIMULATION
 	PUBLIC
 		"${CMAKE_CURRENT_SOURCE_DIR}/.."
@@ -37,8 +35,8 @@ target_link_libraries(AVIS_VISUALIZER_SIMULATION
 	PUBLIC
 		AVIS_LIB
 		AVIS_VISUALIZER_RENDERING
-		AVIS_VISUALIZER_REPRESENTATION
-		yaml-cpp::yaml-cpp)
+		AVIS_VISUALIZER_REPRESENTATION)
 
 # Defined by rendering/CMakeLists.txt: no Qt6:: target anywhere in the link dependencies
 cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _avis_check_no_qt_dependency AVIS_VISUALIZER_SIMULATION)
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _avis_check_no_yaml_dependency AVIS_VISUALIZER_SIMULATION)

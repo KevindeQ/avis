@@ -1,8 +1,9 @@
-#ifndef AVIS_VISUALIZER_RENDERING_YAML_READING_H
-#define AVIS_VISUALIZER_RENDERING_YAML_READING_H
+#ifndef AVIS_VISUALIZER_YAML_READING_H
+#define AVIS_VISUALIZER_YAML_READING_H
 
-// Typed reads from yaml-cpp nodes with errors that carry the position and the key path, shared by the renderer's
-// parsers (render settings, shader manifest) and the Visualizer's (representation settings, visualizer.yaml). Errors
+// Typed reads from yaml-cpp nodes with errors that carry the position and the key path, shared by the Visualizer's
+// YAML readers: the configuration (configuration/), the shader manifest and the font atlas (loading/). Rendering and
+// representation don't use it: they take what was read. Errors
 // are error_domain::parse and read
 //   "<source>:<line>:<column>: <key path>: <message>"
 // with the source left out when it's empty, and 0:0 when yaml-cpp has no position (as runtime_configuration::parse).
@@ -22,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-namespace avis::visualizer::rendering::yaml_reading
+namespace avis::visualizer::yaml_reading
 {
     class reader
     {
@@ -181,6 +182,6 @@ namespace avis::visualizer::rendering::yaml_reading
 
     // An empty mapping that's written in flow style ({ a: 1, b: 2 }), for short nested settings
     YAML::Node flow_map();
-} // namespace avis::visualizer::rendering::yaml_reading
+} // namespace avis::visualizer::yaml_reading
 
 #endif

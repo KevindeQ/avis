@@ -16,7 +16,7 @@
 namespace
 {
     namespace rendering = avis::visualizer::rendering;
-    using avis::visualizer::screenshot_settings;
+    using avis::visualizer::configuration::screenshot_settings;
     using avis::visualizer::ui::screenshot_controller;
     using avis::visualizer::ui::screenshot_file_name;
     using avis::visualizer::ui::screenshot_folder;

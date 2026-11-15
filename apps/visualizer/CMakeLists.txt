@@ -5,9 +5,23 @@ add_subdirectory(rendering)
 add_subdirectory(representation)
 add_subdirectory(simulation)
 
+# The Visualizer's readers (12 §2): the command line, the configuration (visualizer.yaml) and the files loaded at
+# startup (the shader manifest, the font atlas), the only YAML readers. Qt-free, so the tests compile them too.
+set(AVIS_VISUALIZER_READER_SOURCES
+	"${CMAKE_CURRENT_SOURCE_DIR}/command_line.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/yaml_reading.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/configuration/render_settings_yaml.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/configuration/representation_settings_yaml.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/configuration/visualizer_configuration.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/loading/font_atlas_loading.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/loading/renderer_shader_loading.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/loading/shader_manifest_parser.cpp")
+set_property(GLOBAL PROPERTY AVIS_VISUALIZER_READER_SOURCES "${AVIS_VISUALIZER_READER_SOURCES}")
+
 qt_add_executable(AVIS_VISUALIZER
 	main.cpp
 	visualizer_driver.cpp
+	${AVIS_VISUALIZER_READER_SOURCES}
 	ui/camera_controller.cpp
 	ui/camera_controller.h
 	ui/configuration_store.cpp
@@ -162,6 +176,9 @@ target_link_libraries(AVIS_VISUALIZER
 		Qt6::Gui
 		Qt6::GuiPrivate
 		Qt6::Quick
+
+		# The readers (configuration/, loading/)
+		yaml-cpp::yaml-cpp
 
 		# ui/viewport_renderer.cpp: the debug layer before Qt's device, and the shared frame ring's handles
 		d3d12

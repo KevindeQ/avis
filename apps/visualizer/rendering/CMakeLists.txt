@@ -41,13 +41,11 @@ add_library(AVIS_VISUALIZER_RENDERING STATIC
 	screenshot_capture.cpp
 	shared_frame_ring.cpp
 	texture_residency.cpp
-	shader_manifest_parser.cpp
 	sky_model.cpp
 	sort_key.cpp
 	view.cpp
 	view_constants.cpp
-	view_history.cpp
-	yaml_reading.cpp)
+	view_history.cpp)
 
 target_compile_features(AVIS_VISUALIZER_RENDERING
 	PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
@@ -80,9 +78,6 @@ target_include_directories(AVIS_VISUALIZER_RENDERING
 target_link_libraries(AVIS_VISUALIZER_RENDERING
 	PUBLIC
 		AVIS_LIB
-
-		# Public because render_settings.h takes a YAML::Node
-		yaml-cpp::yaml-cpp
 
 	# WIC encodes the screenshots' PNGs (screenshot_capture.cpp)
 	PRIVATE
@@ -142,3 +137,15 @@ function(_avis_check_no_qt_dependency target)
 	endwhile()
 endfunction()
 cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _avis_check_no_qt_dependency AVIS_VISUALIZER_RENDERING)
+
+# Nor on yaml-cpp: the renderer takes loaded settings and shaders, and reading YAML (visualizer.yaml, the shader
+# manifest, the font atlas) is the Visualizer target's job (configuration/, loading/). Only the library's own links
+# are checked, since AVIS_LIB links yaml-cpp privately.
+function(_avis_check_no_yaml_dependency target)
+	get_target_property(dependencies "${target}" LINK_LIBRARIES)
+	if(dependencies AND "yaml-cpp::yaml-cpp" IN_LIST dependencies)
+		message(FATAL_ERROR
+			"${target} must not depend on yaml-cpp: the Visualizer target reads YAML (configuration/, loading/)")
+	endif()
+endfunction()
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _avis_check_no_yaml_dependency AVIS_VISUALIZER_RENDERING)

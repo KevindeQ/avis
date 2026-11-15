@@ -1,5 +1,8 @@
 #include "visualizer_driver.h"
 
+#include "configuration/render_settings_yaml.h"
+#include "loading/font_atlas_loading.h"
+#include "loading/renderer_shader_loading.h"
 #include "log_location.h"
 #include "rendering/frame_loop.h"
 #include "rendering/render_system.h"
@@ -74,7 +77,7 @@ namespace
     // What the View menu and the simulation thread start with: the toggles the last run left (ui.view), otherwise the
     // ones the representation settings give
     avis::visualizer::representation::presentation_state
-        initial_presentation(const avis::visualizer::visualizer_configuration& configuration)
+        initial_presentation(const avis::visualizer::configuration::visualizer_configuration& configuration)
     {
         auto state = avis::visualizer::representation::presentation_state::from_settings(configuration.representation);
         if (configuration.ui.view)
@@ -91,7 +94,7 @@ namespace
 } // namespace
 
 visualizer_driver::visualizer_driver(
-    avis::visualizer::visualizer_configuration configuration,
+    avis::visualizer::configuration::visualizer_configuration configuration,
     std::filesystem::path configuration_path,
     const bool demo_scene) :
     errors_{ visualizer_log::file_path(),
@@ -143,9 +146,9 @@ visualizer_driver::visualizer_driver(
                     },
                     .metadata = [this](const bool window) { return screenshot_metadata(window); },
                     .save =
-                        [this](const avis::visualizer::screenshot_settings& settings)
+                        [this](const avis::visualizer::configuration::screenshot_settings& settings)
                     {
-                        settings_.update([&](avis::visualizer::visualizer_configuration& configuration)
+                        settings_.update([&](avis::visualizer::configuration::visualizer_configuration& configuration)
                                          { configuration.screenshots = settings; });
                     } } },
     demo_scene_{ demo_scene }
@@ -237,7 +240,7 @@ visualizer_driver::visualizer_driver(
         &settings_,
         [this]()
         {
-            settings_.update([this](avis::visualizer::visualizer_configuration& configuration)
+            settings_.update([this](avis::visualizer::configuration::visualizer_configuration& configuration)
                              { render_options_.apply_to(configuration.render); });
         });
     QObject::connect(
@@ -246,7 +249,7 @@ visualizer_driver::visualizer_driver(
         &settings_,
         [this]()
         {
-            settings_.update([this](avis::visualizer::visualizer_configuration& configuration)
+            settings_.update([this](avis::visualizer::configuration::visualizer_configuration& configuration)
                              { configuration.ui.view = view_.toggles(); });
         });
     QObject::connect(
@@ -372,12 +375,23 @@ void visualizer_driver::start_graphics(const std::optional<avis::visualizer::ui:
     }
     log->info("Qt Quick renders on {} (LUID {})", adapter->name.toStdString(), luid_text(adapter->luid));
 
-    rendering::render_system_configuration configuration{
+    // On the GUI thread, where waiting is allowed at startup (12 §10.3)
+    const std::filesystem::path shader_directory =
+        rendering::resolve_shader_directory(this->configuration().render, executable_directory());
+    auto shaders = avis::visualizer::loading::load_renderer_shaders_now(shader_directory);
+    if (!shaders)
+    {
+        log->error("the Visualizer could not start: {}", std::format("{}", shaders.error()));
+        errors_.report_fatal(avis::visualizer::ui::classify_graphics_failure(shaders.error()), shaders.error().message);
+        return;
+    }
+    log->info("loaded the renderer's shaders from {}", shader_directory.string());
+
+    const rendering::render_system_configuration configuration{
         .adapter = adapter->luid,
         .settings = this->configuration().render,
-        .shader_directory = rendering::resolve_shader_directory(this->configuration().render, executable_directory()),
     };
-    auto created = rendering::render_system::create(configuration);
+    auto created = rendering::render_system::create(configuration, std::move(*shaders));
     if (!created)
     {
         log->error("the Visualizer could not start: {}", std::format("{}", created.error()));
@@ -438,7 +452,7 @@ avis::visualizer::rendering::screenshot_metadata visualizer_driver::screenshot_m
     // The render settings in use: the configured ones with the Render menu's changes
     rendering::render_settings settings = configuration().render;
     render_options_.apply_to(settings);
-    const YAML::Node node = rendering::to_yaml(settings);
+    const YAML::Node node = avis::visualizer::configuration::to_yaml(settings);
     YAML::Emitter emitter;
     emitter << YAML::Flow << node;
 
@@ -568,16 +582,18 @@ std::shared_ptr<const avis::visualizer::representation::font_atlas> visualizer_d
 
     // The metrics file decides where the atlas is: under the working directory, then next to the executable
     const std::filesystem::path& base = configuration().representation.labels.font;
-    const std::filesystem::path metrics = find_data_file(representation::font_metrics_path(base));
+    const std::filesystem::path metrics = find_data_file(avis::visualizer::loading::font_metrics_path(base));
     if (metrics.empty())
     {
         avis::log::get("visualizer")
-            ->warn("no label font ({}): labels aren't drawn", representation::font_metrics_path(base).string());
+            ->warn(
+                "no label font ({}): labels aren't drawn", avis::visualizer::loading::font_metrics_path(base).string());
         return nullptr;
     }
     std::filesystem::path found = metrics;
     found.replace_extension();
-    avis::result<representation::font_atlas> atlas = representation::load_font_atlas(found, device_pixel_ratio);
+    avis::result<representation::font_atlas> atlas =
+        avis::visualizer::loading::load_font_atlas(found, device_pixel_ratio);
     if (!atlas)
     {
         avis::log::get("visualizer")

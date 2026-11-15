@@ -31,10 +31,6 @@ namespace avis::visualizer::rendering
 {
     class scene_renderer;
 
-    // The prefix render_system::create gives a failure to load the renderer's shaders (12 §10.3), which the startup
-    // error's dialog names as such (12 §7)
-    inline constexpr std::string_view shader_loading_step = "the renderer's shaders could not be loaded";
-
     struct render_system_configuration
     {
         // Qt's adapter (12 §3.2 step 3), so that both devices are on the GPU that shared handles need. Empty: the
@@ -45,9 +41,6 @@ namespace avis::visualizer::rendering
         // The `render` section: debug layer, GPU-based validation, frames in flight, the graph's options, and the
         // scene renderer's own settings
         render_settings settings;
-
-        // Where the renderer's shaders are (resolve_shader_directory)
-        std::filesystem::path shader_directory;
 
         // Each frame context's upload memory (graphics::frame_scheduler_configuration); the frame loop's tests make
         // it small to exhaust it (D-98)
@@ -61,11 +54,12 @@ namespace avis::visualizer::rendering
     public:
         // Creates, in this order: the RHI (with its capability gate, 09 §4.4), the frame scheduler with
         // `frames_in_flight`, the GPU profiler, the transient pool and the render graph, the upload and readback
-        // queues, the root signature registry and the pipeline cache, the renderer's shaders (load_renderer_shaders,
-        // waited for on the calling thread), then the scene renderer. The first failure is returned with the step
-        // that failed in front of its message ("the graphics device could not be created: …"), and what was already
-        // created is destroyed.
-        static result<std::unique_ptr<render_system>> create(const render_system_configuration& configuration);
+        // queues, the root signature registry and the pipeline cache, then the scene renderer, which takes `shaders`:
+        // the renderer's shaders, loaded by the caller (loading::load_renderer_shaders_now). The first failure is
+        // returned with the step that failed in front of its message ("the graphics device could not be created: …"),
+        // and what was already created is destroyed.
+        static result<std::unique_ptr<render_system>>
+            create(const render_system_configuration& configuration, graphics::shader_library shaders);
 
         // The shutdown of 12 §3.4, after the frame loop has drained and the completion notifier is gone: waits for
         // the GPU (which also completes the senders still waiting on it), destroys the graphics objects in the

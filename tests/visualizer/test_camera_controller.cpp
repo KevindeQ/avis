@@ -3,6 +3,7 @@
 // drawn pose, and a pick on a label helper selecting its owner. CPU only: rendering::camera_rig is Qt-free, and the
 // pick runs through the simulation loop as the camera controller's select command does.
 
+#include "loading/font_atlas_loading.h"
 #include "rendering/camera_rig.h"
 #include "rendering/view.h"
 #include "representation/font_atlas.h"
@@ -372,7 +373,7 @@ TEST_CASE(
     scene::snapshot_buffer snapshots;
     quiet_sink sink;
     result<representation::font_atlas> atlas =
-        representation::load_font_atlas(std::filesystem::path{ AVIS_TEST_FONT_DIRECTORY } / "labels", 1.0f);
+        avis::visualizer::loading::load_font_atlas(std::filesystem::path{ AVIS_TEST_FONT_DIRECTORY } / "labels", 1.0f);
     REQUIRE(atlas);
     result<std::unique_ptr<representation::representation_system>> created =
         representation::representation_system::create(

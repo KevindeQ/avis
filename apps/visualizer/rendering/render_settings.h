@@ -1,12 +1,8 @@
 #ifndef AVIS_VISUALIZER_RENDERING_RENDER_SETTINGS_H
 #define AVIS_VISUALIZER_RENDERING_RENDER_SETTINGS_H
 
-// The renderer's settings: the `render` section of visualizer.yaml (docs/design/11-renderer.md §14). Reading the file
-// itself is the Visualizer's job (12); this parses the section's node.
-
-#include "avis/error.h"
-
-#include <yaml-cpp/yaml.h>
+// The renderer's settings: the `render` section of visualizer.yaml (docs/design/11-renderer.md §14). Plain values:
+// reading and writing them is the configuration's job (configuration/render_settings_yaml.h).
 
 #include <cstdint>
 #include <filesystem>
@@ -106,14 +102,6 @@ namespace avis::visualizer::rendering
 
         friend bool operator==(const render_settings&, const render_settings&) = default;
     };
-
-    // Parses the `render` section. A missing or null section, and every missing key, keeps the default of 11 §14;
-    // unknown keys are ignored, as runtime_configuration::parse does. Errors are error_domain::parse and name the
-    // position and the key path ("12:16: render.shadows.cascades: expected 1 to 4, got 6"). Pure: safe on any thread.
-    result<render_settings> parse_render_settings(const YAML::Node& section);
-
-    // The `render` section with every key, for writing visualizer.yaml; parse_render_settings reads it back unchanged
-    YAML::Node to_yaml(const render_settings& settings);
 
     std::string_view to_string(exposure_mode mode) noexcept;
     std::string_view to_string(tonemap_operator value) noexcept;

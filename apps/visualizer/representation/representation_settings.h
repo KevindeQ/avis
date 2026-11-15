@@ -3,12 +3,10 @@
 
 // The scene representation's settings: the `representation` section of visualizer.yaml (docs/design/12-visualizer.md
 // §9). Every visual choice the Driver doesn't make lives here, so changing how something looks never touches the
-// renderer. Reading the file is visualizer_configuration's job; this parses and writes the section's node.
+// renderer. Plain values: reading and writing them is the configuration's job
+// (configuration/representation_settings_yaml.h).
 
-#include "avis/error.h"
 #include "avis/scene/types.h"
-
-#include <yaml-cpp/yaml.h>
 
 #include <array>
 #include <cstdint>
@@ -16,11 +14,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-namespace avis::visualizer::rendering::yaml_reading
-{
-    class section;
-} // namespace avis::visualizer::rendering::yaml_reading
 
 namespace avis::visualizer::representation
 {
@@ -104,25 +97,6 @@ namespace avis::visualizer::representation
     private:
         static per_category<trail_category_settings> make_default_trails();
     };
-
-    // Parses the `representation` section. A missing or null section, and every missing key, keeps the default of
-    // 12 §9; `labels.templates` and `trails` merge per category, and `stale.categories` replaces the list. Unknown keys
-    // are ignored, but unknown category names are errors. Errors are error_domain::parse and name the position and the
-    // key path ("4:22: representation.labels.maximum_count: expected an unsigned integer, got '-1'"). Pure: safe on
-    // any thread.
-    result<representation_settings> parse_representation_settings(const YAML::Node& section);
-
-    // The `representation` section with every key, for writing visualizer.yaml; parse_representation_settings reads it
-    // back unchanged
-    YAML::Node to_yaml(const representation_settings& settings);
-
-    // A sequence of distinct entity category names, every category but helper, replacing `target`: "[vehicle,
-    // object]". A failure (an unknown or repeated name) goes to `parent`, naming the element's key path.
-    void read_category_list(
-        rendering::yaml_reading::section& parent, std::string_view key, std::vector<scene::entity_category>& target);
-
-    // The same list as a flow sequence, for writing
-    YAML::Node category_list_to_yaml(const std::vector<scene::entity_category>& categories);
 } // namespace avis::visualizer::representation
 
 #endif

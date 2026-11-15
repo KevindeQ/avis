@@ -54,6 +54,11 @@ target_include_directories(AVIS_TESTS
 		${CMAKE_SOURCE_DIR}/lib
 		${CMAKE_CURRENT_SOURCE_DIR})
 
+# The Visualizer's readers (command line, configuration, shader manifest, font atlas) are sources of the application
+# (docs/design/12-visualizer.md §2), compiled here too
+get_property(AVIS_VISUALIZER_READER_SOURCES GLOBAL PROPERTY AVIS_VISUALIZER_READER_SOURCES)
+target_sources(AVIS_TESTS PRIVATE ${AVIS_VISUALIZER_READER_SOURCES})
+
 target_sources(AVIS_TESTS
 	PRIVATE
 		helpers/allocation_failure.cpp

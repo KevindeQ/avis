@@ -56,7 +56,6 @@ namespace
             .adapter = *warp,
             .allow_software_adapter = true,
             .settings = avis::tests::test_render_settings(),
-            .shader_directory = std::filesystem::path{ AVIS_TEST_RENDERER_SHADER_DIRECTORY },
         };
         configuration.settings.debug_layer = true;
         configuration.settings.frames_in_flight = 2;
@@ -181,7 +180,7 @@ TEST_CASE_METHOD(
     const log_capture rhi_errors{ "rhi", 1024, spdlog::level::err };
     const rendering::render_system_configuration configuration = warp_configuration();
 
-    auto created = rendering::render_system::create(configuration);
+    auto created = rendering::render_system::create(configuration, avis::tests::load_test_renderer_shaders());
     REQUIRE(created.has_value());
     std::unique_ptr<rendering::render_system> system = std::move(*created);
 
@@ -262,19 +261,8 @@ TEST_CASE_METHOD(avis::tests::runtime_fixture, "the render system names the star
         rendering::render_system_configuration configuration = warp_configuration();
         configuration.adapter = avis::rhi::adapter_luid{ .low = 0xdeadbeef, .high = 0x7eadbeef };
 
-        const auto created = rendering::render_system::create(configuration);
+        const auto created = rendering::render_system::create(configuration, avis::tests::load_test_renderer_shaders());
         REQUIRE_FALSE(created.has_value());
         CHECK(created.error().message.starts_with("the graphics device could not be created: "));
-    }
-
-    SECTION("a shader directory without the renderer's shaders")
-    {
-        rendering::render_system_configuration configuration = warp_configuration();
-        configuration.shader_directory = std::filesystem::path{ AVIS_TEST_RENDERER_SHADER_DIRECTORY } / "missing";
-
-        const auto created = rendering::render_system::create(configuration);
-        REQUIRE_FALSE(created.has_value());
-        CHECK(created.error().message.starts_with("the renderer's shaders could not be loaded: "));
-        CHECK(created.error().message.find("manifest.yaml") != std::string::npos);
     }
 }

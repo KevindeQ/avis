@@ -1,7 +1,8 @@
-﻿#include "log_location.h"
+﻿#include "command_line.h"
+#include "configuration/visualizer_configuration.h"
+#include "log_location.h"
 #include "ui/fatal_error_dialog.h"
 #include "ui/viewport_renderer.h"
-#include "visualizer_configuration.h"
 #include "visualizer_driver.h"
 
 #include "avis/log.h"
@@ -100,10 +101,10 @@ int main(int argc, char* argv[])
         return 1;
     }
     const std::filesystem::path configuration_path =
-        options->configuration.value_or(visualizer::default_configuration_path(executable_directory()));
+        options->configuration.value_or(visualizer::configuration::default_configuration_path(executable_directory()));
 
-    avis::result<visualizer::loaded_configuration> loaded =
-        visualizer::load_visualizer_configuration(configuration_path);
+    avis::result<visualizer::configuration::loaded_configuration> loaded =
+        visualizer::configuration::load_visualizer_configuration(configuration_path);
     if (!loaded)
     {
         report_startup_error(visualizer::ui::fatal_error_kind::configuration, loaded.error().message);
@@ -113,7 +114,8 @@ int main(int argc, char* argv[])
     // Logging, thread pool, IO and the parallel pool, for the whole of main
     avis::runtime_configuration runtime_configuration = loaded->configuration.runtime;
     runtime_configuration.application_threads = 1; // simulation; the renderer is a sender chain
-    visualizer_log::file_path() = visualizer::resolve_log_file(loaded->configuration, executable_directory());
+    visualizer_log::file_path() =
+        visualizer::configuration::resolve_log_file(loaded->configuration, executable_directory());
     runtime_configuration.logging.file = visualizer_log::file_path();
 
     std::optional<avis::runtime> runtime;

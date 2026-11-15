@@ -8,7 +8,10 @@
 | Scene representation (semantics → meshes + materials, §9) | `avis::visualizer::representation` | `AVIS_VISUALIZER` | `apps/visualizer/representation/` |
 | Scene renderer (scene-agnostic, [11](11-renderer.md)) | `avis::visualizer::rendering` | `AVIS_VISUALIZER_RENDERING`, a static library without Qt, linked by `AVIS_VISUALIZER` and `AVIS_TESTS` | `apps/visualizer/rendering/` |
 | Scene renderer shaders (HLSL data) | — | `AVIS_VISUALIZER_RENDERING` (`avis_add_shaders`) | `data/shaders/visualizer/scene/`, `include/` → `<bin>/data/shaders/visualizer/` |
-| Shader manifest parser (`manifest.yaml` → `graphics::shader_manifest`, §10) | `avis::visualizer::rendering` | `AVIS_VISUALIZER_RENDERING` | `apps/visualizer/rendering/shader_manifest_parser.{h,cpp}` |
+| Command line (`--configuration`, `--demo-scene`, §8) | `avis::visualizer` | `AVIS_VISUALIZER` | `apps/visualizer/command_line.{h,cpp}` |
+| Configuration (`visualizer.yaml`: loading, saving, the section readers, §8) | `avis::visualizer::configuration` | `AVIS_VISUALIZER` | `apps/visualizer/configuration/` |
+| Startup loading (the shader manifest and startup load, §10; the label font atlas, §9) | `avis::visualizer::loading` | `AVIS_VISUALIZER` | `apps/visualizer/loading/` |
+| YAML reading helpers (typed reads with positions and key paths) | `avis::visualizer::yaml_reading` | `AVIS_VISUALIZER` | `apps/visualizer/yaml_reading.{h,cpp}` |
 | QML UI | QML module `Avis.Visualizer` | `AVIS_VISUALIZER` (`qt_add_qml_module`) | `apps/visualizer/qml/` |
 | Qt-side blit shaders | — (GLSL → `.qsb`) | `AVIS_VISUALIZER` (`qt_add_shaders`) | `data/shaders/visualizer/qt/` |
 
@@ -31,6 +34,16 @@ UI technology: **Qt 6.11.1, Qt Quick / QML**. The 3D viewport uses **`QQuickRhiI
 apps/visualizer/
   main.cpp                         # arguments, configuration, avis::runtime, QGuiApplication, D3D12 backend selection
   visualizer_driver.{h,cpp}        # application controller: owns simulation thread, frame chain, network session
+  command_line.{h,cpp}             # --configuration, --demo-scene (§8)
+  yaml_reading.{h,cpp}             # typed YAML reads with positions and key paths, for configuration/ and loading/
+  configuration/                   # visualizer.yaml (§8): the only YAML readers of settings
+    visualizer_configuration.{h,cpp}  # the file: load, parse, save; screenshots, ui, raw sections
+    render_settings_yaml.{h,cpp}   # the `render` section ↔ rendering::render_settings (11 §14)
+    representation_settings_yaml.{h,cpp}  # the `representation` section ↔ representation_settings (§9)
+  loading/                         # files read at startup
+    shader_manifest_parser.{h,cpp} # manifest.yaml → graphics::shader_manifest (§10)
+    renderer_shader_loading.{h,cpp}  # read, parse and load the renderer's shader library (§10.3)
+    font_atlas_loading.{h,cpp}     # the label font atlas's metrics and texture at 1x or 2x (08 §8.1)
   simulation/
     simulation_thread.{h,cpp}      # tick loop (03), apply_result, snapshot publish
     simulation_command.h, command_queue.h, gui_sink.h   # GUI ↔ simulation (§4)
@@ -51,7 +64,7 @@ apps/visualizer/
     dynamic_mesh.{h,cpp}           # a budgeted mesh and its helper; the progressive shuffle
     geometry_representation.{h,cpp}  # belief geometry chunks
     lidar_representation.{h,cpp}   # lidar sweeps → point meshes
-    font_atlas.{h,cpp}             # the label font atlas: metrics, loading at 1x or 2x (08 §8.1)
+    font_atlas.{h,cpp}             # the label font atlas: metrics and texture, as loading/ reads them (08 §8.1)
     label_representation.{h,cpp}   # labels → glyph-quad meshes on the font atlas (08 §8.1)
     trail_representation.{h,cpp}   # trails → chunked world-space line meshes (08 §8.2)
     stale_representation.{h,cpp}   # dimmed material variants for stale entities (08 §8.4)
@@ -63,7 +76,6 @@ apps/visualizer/
     scene_renderer.{h,cpp}         # pass setup
     draw_lists.{h,cpp}             # culling, (key, value) items, 64-bit sort keys, sorting, run building (11 §4)
     pipeline_variant_registry.{h,cpp}
-    shader_manifest_parser.{h,cpp}   # manifest.yaml → graphics::shader_manifest (§10)
     render_system.{h,cpp}          # the RHI and every graphics object, created and destroyed in order (§3.2, §3.4)
     shared_frame_ring.{h,cpp}      # interop ring (§3.3): textures, fences, the slot gate, resize
     ring_protocol.{h,cpp}          # the ring's CPU protocol, testable without a GPU (§3.3)
@@ -489,10 +501,11 @@ The Visualizer owns where its shaders come from. The graphics layer loads a `gra
 
 | Feature | Namespace | CMake target | Location |
 |---|---|---|---|
-| Manifest parser | `avis::visualizer::rendering` | `AVIS_VISUALIZER_RENDERING` (linked by `AVIS_VISUALIZER` and `AVIS_TESTS`) | `apps/visualizer/rendering/shader_manifest_parser.{h,cpp}` |
-| Shader ids, directory and startup load | `avis::visualizer::rendering` | `AVIS_VISUALIZER_RENDERING` | `apps/visualizer/rendering/renderer_shaders.{h,cpp}` |
+| Manifest parser | `avis::visualizer::loading` | `AVIS_VISUALIZER` (its sources are compiled by `AVIS_TESTS` too) | `apps/visualizer/loading/shader_manifest_parser.{h,cpp}` |
+| Startup load | `avis::visualizer::loading` | `AVIS_VISUALIZER` | `apps/visualizer/loading/renderer_shader_loading.{h,cpp}` |
+| Shader ids and directory | `avis::visualizer::rendering` | `AVIS_VISUALIZER_RENDERING` | `apps/visualizer/rendering/renderer_shaders.{h,cpp}` |
 
-The parser depends only on `AVIS_LIB` (`avis::error`, `graphics::shader_manifest`, [18](18-graphics-shaders-and-pipelines.md)) and yaml-cpp. It stays in the Visualizer, the only application with shaders. If a second application (a tool, an offline renderer) loads the build's shaders, the parser moves to a small shared application library. The library stays free of the format either way.
+The parser depends only on `AVIS_LIB` (`avis::error`, `graphics::shader_manifest`, [18](18-graphics-shaders-and-pipelines.md)) and yaml-cpp. The renderer doesn't read YAML: `render_system::create` takes the loaded `graphics::shader_library`. The parser stays in the Visualizer, the only application with shaders. If a second application (a tool, an offline renderer) loads the build's shaders, the parser moves to a small shared application library. The library stays free of the format either way.
 
 ### 10.1 The manifest format
 `avis_add_shaders` writes `manifest.yaml` next to the blobs, through `dt shader-manifest` from `tools/data-trace` ([13 §3](13-build-and-quality.md#3-shader-build-pipeline)). The build writes **format 2**, which adds `bindings` per entry ([18 §6](18-graphics-shaders-and-pipelines.md#6-reflection-data-sources)). The parser also reads format 1.
@@ -549,7 +562,7 @@ namespace avis::visualizer::rendering
 - yaml-cpp's exceptions become the error with their mark. Every value is read by small typed readers that return `result` and carry the key path. The hash is parsed with `std::from_chars` after a length check. Paths are UTF-8 (`std::filesystem::path(std::u8string_view)`), so non-ASCII file names survive on Windows.
 
 ### 10.3 Startup
-The renderer starts after the RHI exists (§3.2 step 3) and before the first frame. Startup is the sender `rendering::load_renderer_shaders(directory)` (`renderer_shaders.h`), then `scene_renderer::create` ([11 §2.4](11-renderer.md#24-renderer-interface)):
+The renderer starts after the RHI exists (§3.2 step 3) and before the first frame. The controller loads the shaders with the sender `loading::load_renderer_shaders(directory)` (`loading/renderer_shader_loading.h`), waited for on the GUI thread by `load_renderer_shaders_now`, which puts `loading::shader_loading_step` in front of a failure. It passes the library to `render_system::create`, which ends with `scene_renderer::create` ([11 §2.4](11-renderer.md#24-renderer-interface)):
 
 1. **Resolve the directory** with `resolve_shader_directory(settings, executable_directory)`: `render.shader_directory` when set (relative to the executable's directory), otherwise `<executable directory>/data/shaders/visualizer` ([11 §13](11-renderer.md#13-shaders-location-and-build)).
 2. **Read** `manifest.yaml` with `io::read_file`.

@@ -1,6 +1,7 @@
 #ifndef VISUALIZER_VISUALIZER_DRIVER_H
 #define VISUALIZER_VISUALIZER_DRIVER_H
 
+#include "configuration/visualizer_configuration.h"
 #include "simulation/simulation_thread.h"
 #include "ui/camera_controller.h"
 #include "ui/configuration_store.h"
@@ -17,7 +18,6 @@
 #include "ui/simulation_status_model.h"
 #include "ui/statistics_model.h"
 #include "ui/view_options.h"
-#include "visualizer_configuration.h"
 
 #include "avis/error.h"
 #include "avis/scene/assets/asset_cache.h"
@@ -100,7 +100,7 @@ public:
     // `configuration_path` is where the configuration is written back, on change and on exit (12 §8). With
     // `demo_scene` (--demo-scene), the demo scene stands in for the Driver (12.6).
     visualizer_driver(
-        avis::visualizer::visualizer_configuration configuration,
+        avis::visualizer::configuration::visualizer_configuration configuration,
         std::filesystem::path configuration_path,
         bool demo_scene);
     ~visualizer_driver() override; // the shutdown order of 12 §3.4
@@ -254,7 +254,7 @@ private:
     void autosave_scenario();
 
     // visualizer.yaml as loaded, with the UI's changes
-    const avis::visualizer::visualizer_configuration& configuration() const noexcept
+    const avis::visualizer::configuration::visualizer_configuration& configuration() const noexcept
     {
         return settings_.configuration();
     }

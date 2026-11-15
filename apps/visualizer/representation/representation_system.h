@@ -56,7 +56,7 @@ namespace avis::visualizer::representation
 {
     struct representation_options
     {
-        // The label font, loaded at startup (load_font_atlas); null: no labels
+        // The label font, loaded at startup (loading::load_font_atlas); null: no labels
         std::shared_ptr<const font_atlas> font;
 
         // The time for label throttling; the steady clock when empty. Tests make it up.
