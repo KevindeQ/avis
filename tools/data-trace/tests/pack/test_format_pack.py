@@ -12,6 +12,7 @@ from data_trace.pack.data_type import DataType
 from data_trace.pack.pack_definition import PackDefinition
 
 NO_PAGE = 0xFFFFFFFF
+STRUCT_CODES = {DataType.FLOAT.value: "f", DataType.DOUBLE.value: "d"}
 
 
 def make_stream(name: str, type_declaration: str, mapping: dict[str, str]) -> DataStreamDefinition:
@@ -54,9 +55,11 @@ def read_pack(path: Path) -> dict:
         prev_page, next_page, record_count = struct.unpack_from("<III", data, page_start)
         pages.append({"prev": prev_page, "next": next_page, "count": record_count, "start": page_start + 12})
 
-    # Follow each stream's page chain and decode its float records
+    # Follow each stream's page chain and decode its floating-point records
     for stream in streams:
         record_size = sum(size for _, size, _ in stream["fields"])
+        record_format = "<" + "".join(STRUCT_CODES[data_type] for _, _, data_type in stream["fields"])
+        assert struct.calcsize(record_format) == record_size
         values = []
         page_index = stream["first_page"]
         previous = NO_PAGE
@@ -64,7 +67,7 @@ def read_pack(path: Path) -> dict:
             page = pages[page_index]
             assert page["prev"] == previous
             for record in range(page["count"]):
-                values.append(struct.unpack_from(f"<{len(stream['fields'])}f", data, page["start"] + record * record_size))
+                values.append(struct.unpack_from(record_format, data, page["start"] + record * record_size))
             previous = page_index
             page_index = page["next"]
         stream["records"] = values
@@ -85,24 +88,24 @@ def write_pack(tmp_path: Path, page_size: int, streams: list[tuple[DataStreamDef
 
 
 def test_round_trips_header_descriptors_and_records(tmp_path):
-    # 12-byte page header + 3 records of 12 bytes fit in 48 bytes, with 4 bytes padding
+    # 12-byte page header + 3 GPS records of 24 bytes = 84 bytes; 6 orientation records of 12 bytes fit too
     positions = [make_bag(lat=float(i), lon=float(i) + 0.5, alt=float(-i)) for i in range(7)]
     orientations = [make_bag(roll=float(i), pitch=2.0, yaw=3.0) for i in range(2)]
 
-    pack = write_pack(tmp_path, page_size=52, streams=[
+    pack = write_pack(tmp_path, page_size=84, streams=[
         (make_stream("Position", "gps", {"x": "lat", "y": "lon", "z": "alt"}), positions),
         (make_stream("Orientation", "orientation", {"rotation_x": "roll", "rotation_y": "pitch", "rotation_z": "yaw"}), orientations),
     ])
 
     assert pack["version"] == 2
-    assert pack["page_size"] == 52
+    assert pack["page_size"] == 84
     assert pack["page_count"] == 4
 
-    float_type = DataType.FLOAT.value
-    for stream in pack["streams"]:
-        assert stream["fields"] == [(0, 4, float_type), (4, 4, float_type), (8, 4, float_type)]
-
     position, orientation = pack["streams"]
+    double_type, float_type = DataType.DOUBLE.value, DataType.FLOAT.value
+    assert position["fields"] == [(0, 8, double_type), (8, 8, double_type), (16, 8, double_type)]
+    assert orientation["fields"] == [(0, 4, float_type), (4, 4, float_type), (8, 4, float_type)]
+
     assert position["first_page"] == 0
     assert orientation["first_page"] == 3
     assert position["records"] == [(float(i), float(i) + 0.5, float(-i)) for i in range(7)]
@@ -111,7 +114,7 @@ def test_round_trips_header_descriptors_and_records(tmp_path):
 
 def test_page_links_stop_at_stream_boundaries(tmp_path):
     bags = [make_bag(x=1.0, y=2.0, z=3.0) for _ in range(4)]
-    pack = write_pack(tmp_path, page_size=36, streams=[
+    pack = write_pack(tmp_path, page_size=60, streams=[
         (make_stream("A", "gps", {}), bags),
         (make_stream("B", "gps", {}), bags),
     ])
@@ -144,3 +147,13 @@ def test_collector_keeps_each_record_once():
 def test_rejects_page_too_small_for_a_record(tmp_path):
     with pytest.raises(ConfigurationError):
         write_pack(tmp_path, page_size=20, streams=[(make_stream("A", "gps", {}), [])])
+
+
+def test_gps_keeps_full_double_precision(tmp_path):
+    # A KITTI-360 OXTS position; float32 would round latitude to ~4e-6 degrees (~0.4 m)
+    lat, lon, alt = 49.017797948454, 8.4411710361848, 115.01499938965
+    pack = write_pack(tmp_path, page_size=64, streams=[
+        (make_stream("Position", "gps", {"x": "lat", "y": "lon", "z": "alt"}), [make_bag(lat=lat, lon=lon, alt=alt)]),
+    ])
+
+    assert pack["streams"][0]["records"] == [(lat, lon, alt)]
