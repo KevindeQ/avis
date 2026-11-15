@@ -13,7 +13,7 @@
 // One material for every label: unlit, blended, the atlas times the vertex colours, which carry the text and
 // background colours. Without a font nothing is drawn. Owned by the simulation thread.
 
-#include "representation/font_atlas.h"
+#include "fonts/font_atlas.h"
 #include "representation/helper_parts.h"
 
 #include "avis/error.h"
@@ -51,7 +51,7 @@ namespace avis::visualizer::representation
     // codepoint the atlas lacks draws '?'. Triangles with uv0 and color0 (the colours in sRGB). Fails only for an
     // empty layout (no background and nothing drawn).
     result<scene::mesh_data> layout_label(
-        const font_metrics& metrics,
+        const fonts::font_metrics& metrics,
         std::string_view text,
         const scene::components::label_style& style,
         const Eigen::Vector2f& pixel_offset = Eigen::Vector2f::Zero());
@@ -71,7 +71,7 @@ namespace avis::visualizer::representation
         // Creates the atlas texture and the label material when `font` isn't null. The cache must outlive this
         // object.
         static result<std::unique_ptr<label_representation>>
-            create(scene::asset_cache& assets, std::shared_ptr<const font_atlas> font);
+            create(scene::asset_cache& assets, std::shared_ptr<const fonts::font_atlas> font);
 
         ~label_representation(); // releases this object's references: meshes, material, texture
 
@@ -128,7 +128,7 @@ namespace avis::visualizer::representation
             bool shown = true; // among the maximum_count nearest
         };
 
-        label_representation(scene::asset_cache& assets, std::shared_ptr<const font_atlas> font);
+        label_representation(scene::asset_cache& assets, std::shared_ptr<const fonts::font_atlas> font);
 
         // Adds and removes the label components of Driver entities by category
         static void assign_labels(scene::scene& scene, const presentation_state& state);
@@ -142,7 +142,7 @@ namespace avis::visualizer::representation
         void release(scene::scene* scene, label_state& label) noexcept;
 
         scene::asset_cache& assets_;
-        std::shared_ptr<const font_atlas> font_;
+        std::shared_ptr<const fonts::font_atlas> font_;
         scene::texture_handle texture_;
         scene::material_handle material_;
         std::unordered_map<scene::entity, label_state> labels_;

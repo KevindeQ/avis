@@ -1,8 +1,8 @@
 // 12.16: error presentation and settings persistence: ui::error_reporter (the fatal path and the banner), the fatal
 // dialog's text, the classification of graphics startup failures, and ui::configuration_store
 
-#include "loading/renderer_shader_loading.h"
 #include "rendering/render_system.h"
+#include "shaders/renderer_shader_loading.h"
 #include "ui/configuration_store.h"
 #include "ui/error_reporter.h"
 #include "ui_tests.h"
@@ -74,7 +74,7 @@ namespace
             avis::error shaders = avis::io::make_error(
                 avis::io::error_kind::not_found,
                 std::format(
-                    "{}: manifest.yaml not found in D:/avis/data", avis::visualizer::loading::shader_loading_step));
+                    "{}: manifest.yaml not found in D:/avis/data", avis::visualizer::shaders::shader_loading_step));
             QCOMPARE(ui::classify_graphics_failure(shaders), fatal_error_kind::shaders);
 
             QCOMPARE(

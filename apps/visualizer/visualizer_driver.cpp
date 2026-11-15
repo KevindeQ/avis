@@ -1,14 +1,14 @@
 #include "visualizer_driver.h"
 
 #include "configuration/render_settings_yaml.h"
-#include "loading/font_atlas_loading.h"
-#include "loading/renderer_shader_loading.h"
+#include "fonts/font_atlas.h"
+#include "fonts/font_atlas_loading.h"
 #include "log_location.h"
 #include "rendering/frame_loop.h"
 #include "rendering/render_system.h"
 #include "rendering/renderer_shaders.h"
 #include "rendering/shared_frame_ring.h"
-#include "representation/font_atlas.h"
+#include "shaders/renderer_shader_loading.h"
 #include "ui/viewport_item.h"
 #include "ui/viewport_renderer.h"
 
@@ -378,7 +378,7 @@ void visualizer_driver::start_graphics(const std::optional<avis::visualizer::ui:
     // On the GUI thread, where waiting is allowed at startup (12 §10.3)
     const std::filesystem::path shader_directory =
         rendering::resolve_shader_directory(this->configuration().render, executable_directory());
-    auto shaders = avis::visualizer::loading::load_renderer_shaders_now(shader_directory);
+    auto shaders = avis::visualizer::shaders::load_renderer_shaders_now(shader_directory);
     if (!shaders)
     {
         log->error("the Visualizer could not start: {}", std::format("{}", shaders.error()));
@@ -571,7 +571,7 @@ void visualizer_driver::post(avis::visualizer::simulation::simulation_command co
     }
 }
 
-std::shared_ptr<const avis::visualizer::representation::font_atlas> visualizer_driver::load_label_font() const
+std::shared_ptr<const avis::visualizer::fonts::font_atlas> visualizer_driver::load_label_font() const
 {
     namespace representation = avis::visualizer::representation;
 
@@ -582,18 +582,18 @@ std::shared_ptr<const avis::visualizer::representation::font_atlas> visualizer_d
 
     // The metrics file decides where the atlas is: under the working directory, then next to the executable
     const std::filesystem::path& base = configuration().representation.labels.font;
-    const std::filesystem::path metrics = find_data_file(avis::visualizer::loading::font_metrics_path(base));
+    const std::filesystem::path metrics = find_data_file(avis::visualizer::fonts::font_metrics_path(base));
     if (metrics.empty())
     {
         avis::log::get("visualizer")
             ->warn(
-                "no label font ({}): labels aren't drawn", avis::visualizer::loading::font_metrics_path(base).string());
+                "no label font ({}): labels aren't drawn", avis::visualizer::fonts::font_metrics_path(base).string());
         return nullptr;
     }
     std::filesystem::path found = metrics;
     found.replace_extension();
-    avis::result<representation::font_atlas> atlas =
-        avis::visualizer::loading::load_font_atlas(found, device_pixel_ratio);
+    avis::result<avis::visualizer::fonts::font_atlas> atlas =
+        avis::visualizer::fonts::load_font_atlas(found, device_pixel_ratio);
     if (!atlas)
     {
         avis::log::get("visualizer")
@@ -606,7 +606,7 @@ std::shared_ptr<const avis::visualizer::representation::font_atlas> visualizer_d
             found.string(),
             atlas->scale,
             device_pixel_ratio);
-    return std::make_shared<const representation::font_atlas>(std::move(*atlas));
+    return std::make_shared<const avis::visualizer::fonts::font_atlas>(std::move(*atlas));
 }
 
 void visualizer_driver::start_simulation(const bool demo_scene)

@@ -3,10 +3,10 @@
 // maximum_count labels kept, labels per category from the templates, and, on the renderer fixture, a label drawn at a
 // constant pixel size and culled beyond its maximum view distance.
 
+#include "fonts/font_atlas.h"
+#include "fonts/font_atlas_loading.h"
 #include "helpers/renderer_fixture.h"
-#include "loading/font_atlas_loading.h"
 #include "rendering/view.h"
-#include "representation/font_atlas.h"
 #include "representation/label_representation.h"
 #include "representation/presentation_state.h"
 #include "representation/representation_system.h"
@@ -35,6 +35,7 @@
 #include <vector>
 
 using avis::result;
+namespace fonts = avis::visualizer::fonts;
 namespace representation = avis::visualizer::representation;
 namespace rendering = avis::visualizer::rendering;
 namespace scene = avis::scene;
@@ -53,9 +54,9 @@ namespace
 
     // Glyphs with round numbers: every glyph 6 px wide at a pixel height of 10, ink 4 × 7 above the baseline after a
     // 1 px bearing, 'c' kerned by −1 before 'a'
-    representation::font_metrics test_metrics()
+    fonts::font_metrics test_metrics()
     {
-        representation::font_metrics metrics;
+        fonts::font_metrics metrics;
         metrics.pixel_height = 10.0f;
         metrics.ascender = 9.0f;
         metrics.descender = -3.0f;
@@ -102,7 +103,7 @@ namespace
 
     struct label_fixture
     {
-        explicit label_fixture(std::shared_ptr<const representation::font_atlas> font = load_font())
+        explicit label_fixture(std::shared_ptr<const fonts::font_atlas> font = load_font())
         {
             result<std::unique_ptr<representation::representation_system>> created =
                 representation::representation_system::create(
@@ -113,11 +114,11 @@ namespace
             state.axes_gizmo = false;
         }
 
-        static std::shared_ptr<const representation::font_atlas> load_font()
+        static std::shared_ptr<const fonts::font_atlas> load_font()
         {
-            result<representation::font_atlas> atlas = avis::visualizer::loading::load_font_atlas(font_base, 1.0f);
+            result<fonts::font_atlas> atlas = fonts::load_font_atlas(font_base, 1.0f);
             REQUIRE(atlas);
-            return std::make_shared<const representation::font_atlas>(std::move(*atlas));
+            return std::make_shared<const fonts::font_atlas>(std::move(*atlas));
         }
 
         void update()
@@ -179,10 +180,9 @@ TEST_CASE("the checked-in font atlas parses, covers its glyph set and loads at b
     for (const float device_pixel_ratio : { 1.0f, 1.5f, 2.0f })
     {
         INFO("device pixel ratio " << device_pixel_ratio);
-        result<representation::font_atlas> atlas =
-            avis::visualizer::loading::load_font_atlas(font_base, device_pixel_ratio);
+        result<fonts::font_atlas> atlas = fonts::load_font_atlas(font_base, device_pixel_ratio);
         REQUIRE(atlas);
-        const float scale = device_pixel_ratio > avis::visualizer::loading::high_dpi_threshold ? 2.0f : 1.0f;
+        const float scale = device_pixel_ratio > fonts::high_dpi_threshold ? 2.0f : 1.0f;
         CHECK(atlas->scale == scale);
         CHECK(atlas->texture.width == static_cast<std::uint32_t>(atlas->metrics.width * scale));
         CHECK(atlas->texture.height == static_cast<std::uint32_t>(atlas->metrics.height * scale));
@@ -190,7 +190,7 @@ TEST_CASE("the checked-in font atlas parses, covers its glyph set and loads at b
         CHECK_FALSE(atlas->texture.generate_mips);
         CHECK(atlas->texture.format == scene::texture_format::rgba8_srgb);
 
-        const representation::font_metrics& metrics = atlas->metrics;
+        const fonts::font_metrics& metrics = atlas->metrics;
         CHECK(metrics.pixel_height == 14.0f);
         CHECK(metrics.ascender > 0.0f);
         CHECK(metrics.descender < 0.0f);
@@ -219,16 +219,14 @@ TEST_CASE("font metrics: errors name the key path and position", "[visualizer][u
  ],
  "kerning": []
 })";
-    const result<representation::font_metrics> parsed =
-        avis::visualizer::loading::parse_font_metrics(valid, "labels.json");
+    const result<fonts::font_metrics> parsed = fonts::parse_font_metrics(valid, "labels.json");
     REQUIRE(parsed);
     REQUIRE(parsed->find(U'A') != nullptr);
     CHECK(parsed->find(U'A')->advance == 6.0f);
 
     const auto fails_with = [](const std::string& text, const std::string& expected)
     {
-        const result<representation::font_metrics> failed =
-            avis::visualizer::loading::parse_font_metrics(text, "labels.json");
+        const result<fonts::font_metrics> failed = fonts::parse_font_metrics(text, "labels.json");
         REQUIRE_FALSE(failed);
         CHECK(failed.error().domain == avis::error_domain::parse);
         CHECK_THAT(failed.error().message, Catch::Matchers::ContainsSubstring(expected));
@@ -255,8 +253,8 @@ TEST_CASE("font metrics: errors name the key path and position", "[visualizer][u
 
     fails_with("{ \"avis_font_atlas\": 1 }", "missing");
 
-    const result<representation::font_atlas> missing =
-        avis::visualizer::loading::load_font_atlas(std::filesystem::path{ AVIS_TEST_FONT_DIRECTORY } / "missing", 1.0f);
+    const result<fonts::font_atlas> missing =
+        fonts::load_font_atlas(std::filesystem::path{ AVIS_TEST_FONT_DIRECTORY } / "missing", 1.0f);
     REQUIRE_FALSE(missing);
     CHECK(missing.error().domain == avis::error_domain::io);
     CHECK_THAT(missing.error().message, Catch::Matchers::ContainsSubstring("missing.json"));
@@ -276,7 +274,7 @@ TEST_CASE("UTF-8 decoding replaces invalid sequences", "[visualizer][unit]")
 
 TEST_CASE("a label is laid out into glyph quads with the metrics and kerning, on a background", "[visualizer][unit]")
 {
-    const representation::font_metrics metrics = test_metrics();
+    const fonts::font_metrics metrics = test_metrics();
     label_style style;
     style.pixel_height = 20.0f; // twice the metrics' size
 
@@ -328,8 +326,8 @@ TEST_CASE("a label is laid out into glyph quads with the metrics and kerning, on
 
 TEST_CASE("the checked-in atlas lays out 'car 1042' by its advances", "[visualizer][unit]")
 {
-    const std::shared_ptr<const representation::font_atlas> font = label_fixture::load_font();
-    const representation::font_metrics& metrics = font->metrics;
+    const std::shared_ptr<const fonts::font_atlas> font = label_fixture::load_font();
+    const fonts::font_metrics& metrics = font->metrics;
     const label_style style; // 14 px, the atlas's own size
     result<scene::mesh_data> laid_out = representation::layout_label(metrics, "car 1042", style);
     REQUIRE(laid_out);
@@ -351,7 +349,7 @@ TEST_CASE("the checked-in atlas lays out 'car 1042' by its advances", "[visualiz
     const std::u32string inked = U"car1042";
     for (std::size_t index = 0; index < inked.size(); ++index)
     {
-        const representation::glyph_metrics* glyph = metrics.find(inked[index]);
+        const fonts::glyph_metrics* glyph = metrics.find(inked[index]);
         CHECK(found[index + 1][2] - found[index + 1][0] == Approx(glyph->size.x()));
         CHECK(found[index + 1][3] - found[index + 1][1] == Approx(glyph->size.y()));
     }

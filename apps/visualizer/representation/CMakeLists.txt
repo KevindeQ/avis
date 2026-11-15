@@ -3,7 +3,6 @@
 
 add_library(AVIS_VISUALIZER_REPRESENTATION STATIC
 	dynamic_mesh.cpp
-	font_atlas.cpp
 	geometry_budget.cpp
 	geometry_representation.cpp
 	helper_geometry.cpp

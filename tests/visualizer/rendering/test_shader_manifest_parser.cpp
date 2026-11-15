@@ -2,10 +2,10 @@
 // hand-written cases for formats 1 and 2, every rule with its position and key path, and the manifest the build wrote
 // for the renderer's shaders
 
-#include "loading/renderer_shader_loading.h"
-#include "loading/shader_manifest_parser.h"
 #include "rendering/pipeline_variant_registry.h"
 #include "rendering/renderer_shaders.h"
+#include "shaders/renderer_shader_loading.h"
+#include "shaders/shader_manifest_parser.h"
 
 #include "avis/graphics/shader_manifest.h"
 
@@ -24,7 +24,7 @@
 #endif
 
 using namespace avis;
-using namespace avis::visualizer::loading;
+using namespace avis::visualizer::shaders;
 using namespace avis::visualizer::rendering;
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::Equals;

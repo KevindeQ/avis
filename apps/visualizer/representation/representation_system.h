@@ -25,7 +25,7 @@
 //
 // Owned by the simulation thread: the one that first calls update(), checked in debug builds.
 
-#include "representation/font_atlas.h"
+#include "fonts/font_atlas.h"
 #include "representation/geometry_budget.h"
 #include "representation/geometry_representation.h"
 #include "representation/helper_geometry.h"
@@ -56,8 +56,8 @@ namespace avis::visualizer::representation
 {
     struct representation_options
     {
-        // The label font, loaded at startup (loading::load_font_atlas); null: no labels
-        std::shared_ptr<const font_atlas> font;
+        // The label font, loaded at startup (fonts::load_font_atlas); null: no labels
+        std::shared_ptr<const fonts::font_atlas> font;
 
         // The time for label throttling; the steady clock when empty. Tests make it up.
         std::function<std::chrono::steady_clock::time_point()> clock;

@@ -1,13 +1,13 @@
-#include "loading/renderer_shader_loading.h"
+#include "shaders/renderer_shader_loading.h"
 
-#include "loading/shader_manifest_parser.h"
+#include "shaders/shader_manifest_parser.h"
 
 #include "avis/io/error.h"
 
 #include <format>
 #include <string>
 
-namespace avis::visualizer::loading
+namespace avis::visualizer::shaders
 {
     namespace detail
     {
@@ -58,4 +58,4 @@ namespace avis::visualizer::loading
         }
         return library;
     }
-} // namespace avis::visualizer::loading
+} // namespace avis::visualizer::shaders

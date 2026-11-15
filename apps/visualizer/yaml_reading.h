@@ -2,9 +2,8 @@
 #define AVIS_VISUALIZER_YAML_READING_H
 
 // Typed reads from yaml-cpp nodes with errors that carry the position and the key path, shared by the Visualizer's
-// YAML readers: the configuration (configuration/), the shader manifest and the font atlas (loading/). Rendering and
-// representation don't use it: they take what was read. Errors
-// are error_domain::parse and read
+// YAML readers: the configuration (configuration/), the shader manifest (shaders/) and the font atlas (fonts/).
+// Rendering and representation don't use it: they take what was read. Errors are error_domain::parse and read
 //   "<source>:<line>:<column>: <key path>: <message>"
 // with the source left out when it's empty, and 0:0 when yaml-cpp has no position (as runtime_configuration::parse).
 

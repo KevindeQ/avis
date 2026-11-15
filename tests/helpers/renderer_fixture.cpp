@@ -1,8 +1,8 @@
 #include "renderer_fixture.h"
 
 #include "graphics_fixture.h"
-#include "loading/renderer_shader_loading.h"
 #include "rendering/renderer_shaders.h"
+#include "shaders/renderer_shader_loading.h"
 
 #include "avis/graphics/readback_data.h"
 #include "avis/rhi/formats.h"
@@ -151,7 +151,7 @@ namespace avis::tests
 
     graphics::shader_library load_test_renderer_shaders()
     {
-        auto library = visualizer::loading::load_renderer_shaders_now(
+        auto library = visualizer::shaders::load_renderer_shaders_now(
             std::filesystem::path{ AVIS_TEST_RENDERER_SHADER_DIRECTORY });
         if (!library)
         {

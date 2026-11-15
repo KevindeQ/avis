@@ -1,4 +1,4 @@
-#include "loading/shader_manifest_parser.h"
+#include "shaders/shader_manifest_parser.h"
 
 #include "yaml_reading.h"
 
@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace avis::visualizer::loading
+namespace avis::visualizer::shaders
 {
     namespace
     {
@@ -499,4 +499,4 @@ namespace avis::visualizer::loading
     {
         return manifest_parser{ source_name }.parse(yaml_text);
     }
-} // namespace avis::visualizer::loading
+} // namespace avis::visualizer::shaders

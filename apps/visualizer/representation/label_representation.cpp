@@ -137,7 +137,7 @@ namespace avis::visualizer::representation
     }
 
     result<scene::mesh_data> layout_label(
-        const font_metrics& metrics,
+        const fonts::font_metrics& metrics,
         const std::string_view text,
         const label_style& style,
         const Eigen::Vector2f& pixel_offset)
@@ -147,7 +147,7 @@ namespace avis::visualizer::representation
         // Pen positions first: the text is centred on the anchor, so its width is needed before any quad
         struct placed_glyph
         {
-            const glyph_metrics* glyph = nullptr;
+            const fonts::glyph_metrics* glyph = nullptr;
             float pen = 0.0f;
         };
         std::vector<placed_glyph> placed;
@@ -155,7 +155,7 @@ namespace avis::visualizer::representation
         std::optional<char32_t> previous;
         for (char32_t codepoint : decode_utf8(text))
         {
-            const glyph_metrics* glyph = metrics.find(codepoint);
+            const fonts::glyph_metrics* glyph = metrics.find(codepoint);
             if (glyph == nullptr)
             {
                 codepoint = fallback_glyph;
@@ -176,7 +176,7 @@ namespace avis::visualizer::representation
 
         // The background spans the descender to the cap height (the ascender leaves room for accents and would look
         // top-heavy), plus the padding
-        const glyph_metrics* capital = metrics.find(U'H');
+        const fonts::glyph_metrics* capital = metrics.find(U'H');
         const float cap_height = capital != nullptr ? capital->bearing.y() : metrics.ascender;
         const float padding_x = label_padding_x * scale;
         const float padding_y = label_padding_y * scale;
@@ -250,7 +250,7 @@ namespace avis::visualizer::representation
     // ---- label_representation ----
 
     result<std::unique_ptr<label_representation>>
-        label_representation::create(scene::asset_cache& assets, std::shared_ptr<const font_atlas> font)
+        label_representation::create(scene::asset_cache& assets, std::shared_ptr<const fonts::font_atlas> font)
     {
         std::unique_ptr<label_representation> made{ new label_representation{ assets, std::move(font) } };
         if (made->font_ == nullptr)
@@ -283,7 +283,8 @@ namespace avis::visualizer::representation
         return made;
     }
 
-    label_representation::label_representation(scene::asset_cache& assets, std::shared_ptr<const font_atlas> font) :
+    label_representation::label_representation(
+        scene::asset_cache& assets, std::shared_ptr<const fonts::font_atlas> font) :
         assets_{ assets },
         font_{ std::move(font) }
     {}

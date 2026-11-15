@@ -1,7 +1,7 @@
 #include "ui/error_reporter.h"
 
-#include "loading/renderer_shader_loading.h"
 #include "rendering/render_system.h"
+#include "shaders/renderer_shader_loading.h"
 
 #include "avis/log.h"
 #include "avis/rhi/error.h"
@@ -26,7 +26,7 @@ namespace avis::visualizer::ui
                 return fatal_error_kind::capability;
             }
         }
-        if (error.message.starts_with(loading::shader_loading_step))
+        if (error.message.starts_with(shaders::shader_loading_step))
         {
             return fatal_error_kind::shaders;
         }

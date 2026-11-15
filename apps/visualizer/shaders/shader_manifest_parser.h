@@ -1,5 +1,5 @@
-#ifndef AVIS_VISUALIZER_LOADING_SHADER_MANIFEST_PARSER_H
-#define AVIS_VISUALIZER_LOADING_SHADER_MANIFEST_PARSER_H
+#ifndef AVIS_VISUALIZER_SHADERS_SHADER_MANIFEST_PARSER_H
+#define AVIS_VISUALIZER_SHADERS_SHADER_MANIFEST_PARSER_H
 
 // The Visualizer's parser for the manifest.yaml that avis_add_shaders writes (docs/design/12a-visualizer-shader-
 // manifest.md, 18 §6, 13 §3). The library has no parser for the build's format (D-73).
@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace avis::visualizer::loading
+namespace avis::visualizer::shaders
 {
     // The manifest versions this parser reads: 1 (no bindings) and 2 (a `bindings` key per entry, required)
     inline constexpr std::uint32_t oldest_shader_manifest_format = 1;
@@ -25,6 +25,6 @@ namespace avis::visualizer::loading
     // logging, no global state; safe on any thread.
     result<graphics::shader_manifest>
         parse_shader_manifest(std::string_view yaml_text, std::string_view source_name = {});
-} // namespace avis::visualizer::loading
+} // namespace avis::visualizer::shaders
 
 #endif

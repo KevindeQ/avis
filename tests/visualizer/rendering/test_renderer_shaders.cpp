@@ -1,14 +1,14 @@
 // The renderer's shaders (docs/tasks/11-renderer.md §11.1): the shader directory, the startup load
-// (loading/renderer_shader_loading.h) of every id in renderer_shaders.h, the binding probe against
+// (shaders/renderer_shader_loading.h) of every id in renderer_shaders.h, the binding probe against
 // graphics::binding_layout (11 §13), and the shared C++/HLSL types
 
 #include "helpers/rhi_fixture.h"
 #include "helpers/runtime_fixture.h"
 #include "helpers/temporary_directory.h"
-#include "loading/renderer_shader_loading.h"
-#include "loading/shader_manifest_parser.h"
 #include "rendering/render_settings.h"
 #include "rendering/renderer_shaders.h"
+#include "shaders/renderer_shader_loading.h"
+#include "shaders/shader_manifest_parser.h"
 
 #include "avis/graphics/binding_layout.h"
 #include "avis/graphics/root_signature_registry.h"
@@ -35,7 +35,7 @@
 #endif
 
 using namespace avis;
-using namespace avis::visualizer::loading;
+using namespace avis::visualizer::shaders;
 using namespace avis::visualizer::rendering;
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::StartsWith;

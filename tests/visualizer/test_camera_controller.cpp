@@ -3,10 +3,10 @@
 // drawn pose, and a pick on a label helper selecting its owner. CPU only: rendering::camera_rig is Qt-free, and the
 // pick runs through the simulation loop as the camera controller's select command does.
 
-#include "loading/font_atlas_loading.h"
+#include "fonts/font_atlas.h"
+#include "fonts/font_atlas_loading.h"
 #include "rendering/camera_rig.h"
 #include "rendering/view.h"
-#include "representation/font_atlas.h"
 #include "representation/representation_system.h"
 #include "simulation/demo_scene.h"
 #include "simulation/gui_sink.h"
@@ -34,6 +34,7 @@
 using avis::result;
 using Catch::Approx;
 namespace rendering = avis::visualizer::rendering;
+namespace fonts = avis::visualizer::fonts;
 namespace representation = avis::visualizer::representation;
 namespace scene = avis::scene;
 namespace simulation = avis::visualizer::simulation;
@@ -372,12 +373,12 @@ TEST_CASE(
     scene::asset_cache assets;
     scene::snapshot_buffer snapshots;
     quiet_sink sink;
-    result<representation::font_atlas> atlas =
-        avis::visualizer::loading::load_font_atlas(std::filesystem::path{ AVIS_TEST_FONT_DIRECTORY } / "labels", 1.0f);
+    result<fonts::font_atlas> atlas =
+        fonts::load_font_atlas(std::filesystem::path{ AVIS_TEST_FONT_DIRECTORY } / "labels", 1.0f);
     REQUIRE(atlas);
     result<std::unique_ptr<representation::representation_system>> created =
         representation::representation_system::create(
-            assets, { .font = std::make_shared<const representation::font_atlas>(std::move(*atlas)) });
+            assets, { .font = std::make_shared<const fonts::font_atlas>(std::move(*atlas)) });
     REQUIRE(created);
     std::unique_ptr<representation::representation_system> system = std::move(*created);
 

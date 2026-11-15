@@ -2,7 +2,7 @@
 #define AVIS_VISUALIZER_RENDERING_RENDERER_SHADERS_H
 
 // The scene renderer's shaders (docs/design/11-renderer.md §13, 12a §5): their ids and where they're deployed. The
-// startup load, which reads manifest.yaml, is the Visualizer's (loading/renderer_shader_loading.h); the renderer takes
+// startup load, which reads manifest.yaml, is the Visualizer's (shaders/renderer_shader_loading.h); the renderer takes
 // the loaded graphics::shader_library.
 
 #include "rendering/render_settings.h"

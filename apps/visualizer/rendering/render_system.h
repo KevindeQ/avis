@@ -55,7 +55,7 @@ namespace avis::visualizer::rendering
         // Creates, in this order: the RHI (with its capability gate, 09 §4.4), the frame scheduler with
         // `frames_in_flight`, the GPU profiler, the transient pool and the render graph, the upload and readback
         // queues, the root signature registry and the pipeline cache, then the scene renderer, which takes `shaders`:
-        // the renderer's shaders, loaded by the caller (loading::load_renderer_shaders_now). The first failure is
+        // the renderer's shaders, loaded by the caller (shaders::load_renderer_shaders_now). The first failure is
         // returned with the step that failed in front of its message ("the graphics device could not be created: …"),
         // and what was already created is destroyed.
         static result<std::unique_ptr<render_system>>

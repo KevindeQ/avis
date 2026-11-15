@@ -1,4 +1,4 @@
-#include "loading/font_atlas_loading.h"
+#include "fonts/font_atlas_loading.h"
 
 #include "yaml_reading.h"
 
@@ -16,14 +16,10 @@
 #include <utility>
 #include <vector>
 
-namespace avis::visualizer::loading
+namespace avis::visualizer::fonts
 {
     namespace
     {
-        using representation::font_atlas;
-        using representation::font_metrics;
-        using representation::glyph_metrics;
-
         constexpr std::uint64_t format_version = 1;
 
         // Reads the keys of one document: the first failure sticks, and later reads do nothing
@@ -265,7 +261,7 @@ namespace avis::visualizer::loading
                 read.fail(kerning[index], path, "expected a pair of the atlas's glyphs");
                 break;
             }
-            metrics.kerning_pairs[representation::kerning_pair_key(left, right)] = pair[2];
+            metrics.kerning_pairs[kerning_pair_key(left, right)] = pair[2];
         }
 
         if (read.failed())
@@ -334,4 +330,4 @@ namespace avis::visualizer::loading
         texture->generate_mips = false; // drawn near 1:1; mips would bleed between glyphs
         return font_atlas{ .metrics = std::move(*metrics), .texture = std::move(*texture), .scale = scale };
     }
-} // namespace avis::visualizer::loading
+} // namespace avis::visualizer::fonts

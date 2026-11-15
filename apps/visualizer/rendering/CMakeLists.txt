@@ -139,13 +139,13 @@ endfunction()
 cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _avis_check_no_qt_dependency AVIS_VISUALIZER_RENDERING)
 
 # Nor on yaml-cpp: the renderer takes loaded settings and shaders, and reading YAML (visualizer.yaml, the shader
-# manifest, the font atlas) is the Visualizer target's job (configuration/, loading/). Only the library's own links
-# are checked, since AVIS_LIB links yaml-cpp privately.
+# manifest, the font atlas) is the Visualizer target's job (configuration/, shaders/, fonts/). Only the library's own
+# links are checked, since AVIS_LIB links yaml-cpp privately.
 function(_avis_check_no_yaml_dependency target)
 	get_target_property(dependencies "${target}" LINK_LIBRARIES)
 	if(dependencies AND "yaml-cpp::yaml-cpp" IN_LIST dependencies)
 		message(FATAL_ERROR
-			"${target} must not depend on yaml-cpp: the Visualizer target reads YAML (configuration/, loading/)")
+			"${target} must not depend on yaml-cpp: the Visualizer target reads YAML (configuration/, shaders/, fonts/)")
 	endif()
 endfunction()
 cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _avis_check_no_yaml_dependency AVIS_VISUALIZER_RENDERING)

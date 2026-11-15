@@ -1,13 +1,15 @@
-#ifndef AVIS_VISUALIZER_REPRESENTATION_FONT_ATLAS_H
-#define AVIS_VISUALIZER_REPRESENTATION_FONT_ATLAS_H
+#ifndef AVIS_VISUALIZER_FONTS_FONT_ATLAS_H
+#define AVIS_VISUALIZER_FONTS_FONT_ATLAS_H
 
 // The label font atlas (docs/design/08-scene-management.md §8.1, 13 §5): white glyphs whose alpha is their coverage,
 // baked by `dt font-atlas` into <base>.png and <base>@2x.png, and their metrics in <base>.json, which both scales
 // share. Metrics are in pixels at 1x and at the atlas's pixel_height (the em size), with y pointing up from the
 // baseline; uv rectangles are normalised, so they hold at either scale.
 //
-// The controller loads the atlas once at startup, at the scale that suits the screen (loading/font_atlas_loading.h),
+// The controller loads the atlas once at startup, at the scale that suits the screen (fonts/font_atlas_loading.h),
 // and hands it to the representation, which makes the texture and the label material (label_representation.h).
+// Header-only, so the Qt-free libraries (representation, simulation) can use it while the loader stays in the
+// Visualizer target.
 
 #include "avis/scene/assets/texture_data.h"
 
@@ -16,7 +18,7 @@
 #include <cstdint>
 #include <unordered_map>
 
-namespace avis::visualizer::representation
+namespace avis::visualizer::fonts
 {
     struct glyph_metrics
     {
@@ -45,10 +47,18 @@ namespace avis::visualizer::representation
         std::unordered_map<std::uint64_t, float> kerning_pairs; // kerning_pair_key → added to left's advance
 
         // null when the font has no glyph for it
-        const glyph_metrics* find(char32_t codepoint) const noexcept;
+        const glyph_metrics* find(const char32_t codepoint) const noexcept
+        {
+            const auto found = glyphs.find(codepoint);
+            return found != glyphs.end() ? &found->second : nullptr;
+        }
 
         // 0 for a pair without kerning
-        float kerning(char32_t left, char32_t right) const noexcept;
+        float kerning(const char32_t left, const char32_t right) const noexcept
+        {
+            const auto found = kerning_pairs.find(kerning_pair_key(left, right));
+            return found != kerning_pairs.end() ? found->second : 0.0f;
+        }
     };
 
     // A loaded atlas: the metrics and the texture at one scale
@@ -58,6 +68,6 @@ namespace avis::visualizer::representation
         scene::texture_data texture; // RGBA8 sRGB, one mip
         float scale = 1.0f; // texels per atlas pixel: 1 or 2
     };
-} // namespace avis::visualizer::representation
+} // namespace avis::visualizer::fonts
 
 #endif

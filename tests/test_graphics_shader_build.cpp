@@ -5,7 +5,7 @@
 #include "helpers/graphics_test_shaders.h"
 #include "helpers/rhi_fixture.h"
 #include "helpers/runtime_fixture.h"
-#include "loading/shader_manifest_parser.h"
+#include "shaders/shader_manifest_parser.h"
 
 #include "avis/graphics/binding_layout.h"
 #include "avis/graphics/pipeline_cache.h"
@@ -50,7 +50,7 @@ namespace
         std::ifstream file{ path, std::ios::binary };
         REQUIRE(file.is_open());
         const std::string text{ std::istreambuf_iterator<char>{ file }, std::istreambuf_iterator<char>{} };
-        auto manifest = visualizer::loading::parse_shader_manifest(text, path.generic_string());
+        auto manifest = visualizer::shaders::parse_shader_manifest(text, path.generic_string());
         REQUIRE(manifest.has_value());
         for (const graphics::shader_manifest_entry& entry : manifest->entries)
         {

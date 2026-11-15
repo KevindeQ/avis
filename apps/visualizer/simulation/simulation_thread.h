@@ -10,7 +10,7 @@
 //   drive it on the test thread with a made-up clock.
 // - simulation_thread runs a simulation_loop on a thread from a thread pool, fed by a command_queue.
 
-#include "representation/font_atlas.h"
+#include "fonts/font_atlas.h"
 #include "representation/presentation_state.h"
 #include "representation/scene_representation.h"
 #include "simulation/command_queue.h"
@@ -54,7 +54,7 @@ namespace avis::visualizer::simulation
         // The View menu's toggles as the last run left them (visualizer.yaml's ui.view); without them, the ones
         // presentation_state::from_settings derives
         std::optional<representation::view_toggles> view;
-        std::shared_ptr<const representation::font_atlas> label_font; // loaded at startup; null: no labels
+        std::shared_ptr<const fonts::font_atlas> label_font; // loaded at startup; null: no labels
         bool demo_scene = false; // --demo-scene: the demo scene ticks at 10 Hz
     };
 

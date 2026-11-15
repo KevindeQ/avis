@@ -1,5 +1,5 @@
-#ifndef AVIS_VISUALIZER_LOADING_RENDERER_SHADER_LOADING_H
-#define AVIS_VISUALIZER_LOADING_RENDERER_SHADER_LOADING_H
+#ifndef AVIS_VISUALIZER_SHADERS_RENDERER_SHADER_LOADING_H
+#define AVIS_VISUALIZER_SHADERS_RENDERER_SHADER_LOADING_H
 
 // The startup load of the renderer's shaders (docs/design/12a-visualizer-shader-manifest.md §5, 12 §10.3): reads the
 // build's manifest.yaml, parses it on a parallel worker (shader_manifest_parser.h) and loads the library. The
@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-namespace avis::visualizer::loading
+namespace avis::visualizer::shaders
 {
     // The manifest's file name inside the shader directory
     inline constexpr std::string_view shader_manifest_file_name = "manifest.yaml";
@@ -78,6 +78,6 @@ namespace avis::visualizer::loading
     // load_renderer_shaders, waited for on the calling thread (allowed at startup, 12 §10.3), with shader_loading_step
     // in front of a failure's message
     result<graphics::shader_library> load_renderer_shaders_now(const std::filesystem::path& directory);
-} // namespace avis::visualizer::loading
+} // namespace avis::visualizer::shaders
 
 #endif
