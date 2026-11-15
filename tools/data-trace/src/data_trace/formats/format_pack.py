@@ -3,7 +3,7 @@ from os import SEEK_SET
 import struct
 from typing import Any, Generator, TypeVar
 
-from data_trace.exceptions import UnknownFormat
+from data_trace.exceptions import ConfigurationError, UnknownFormat
 from data_trace.formats.format import FileWriter, Format
 from data_trace.pack.data_collector import DataCollector
 from data_trace.pack.data_type import DataType
@@ -16,15 +16,61 @@ Element = TypeVar("Element")
 
 
 class PackFormat(Format, FileWriter):
+    """
+    Writes data streams into the AVIS pack format (version 2). All values are little-endian.
+
+    File header:
+        4 bytes   Signature "AVIS"
+        u8        Format version
+        u32       Page size in bytes (every page is exactly this size, including its page header)
+        u32       Total number of pages in the file
+        u8        Number of data streams
+
+    Stream descriptor (one per data stream, in configuration order):
+        u32       Index of the stream's first page (NO_PAGE when the stream is empty)
+        u8        Number of fields
+        per field:
+            u8    Field offset in bytes from the start of the record
+            u8    Field size in bytes
+            u8    Field data type (DataType value)
+
+    Pages follow directly after the last stream descriptor. Page n starts at
+    data_offset + n * page_size. All pages of a stream are contiguous.
+
+    Page:
+        u32       Index of the previous page of the same stream (NO_PAGE for the first page)
+        u32       Index of the next page of the same stream (NO_PAGE for the last page)
+        u32       Number of records on this page
+        records   Packed fields, no alignment
+        padding   Zero bytes up to page_size
+    """
+
+    VERSION = 2
+    NO_PAGE = 0xFFFFFFFF
+    FILE_HEADER_SIZE = 14
+    PAGE_COUNT_OFFSET = 9
+    PAGE_HEADER_SIZE = 12
+
     def __init__(self, page_size: int = 8192):
+        if page_size <= self.PAGE_HEADER_SIZE or page_size > 0xFFFFFFFF:
+            raise ConfigurationError(f"Page size must be larger than {self.PAGE_HEADER_SIZE} bytes and fit in 32 bits")
+
         self._page_size = page_size
-        self._page_count = 0
 
     @staticmethod
     def name() -> str:
         return "pack"
 
     def write(self, pack_definition: PackDefinition, data_collector: DataCollector):
+        # Validate the layout before touching the output file
+        if pack_definition.data_stream_count > 0xFF:
+            raise ConfigurationError(f"Pack definition \"{pack_definition.name}\" has more than 255 data streams")
+
+        type_decls = [self._build_type_declaration(type_decl=data_stream.type_declaration)
+                      for data_stream in pack_definition.data_streams]
+        for data_stream, type_decl in zip(pack_definition.data_streams, type_decls):
+            self._validate_type_declaration(data_stream_name=data_stream.name, type_decl=type_decl)
+
         # Ensure the output folder exists
         output_path = pack_definition.output_path
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -32,100 +78,93 @@ class PackFormat(Format, FileWriter):
         logger.info(f"Writing definition \"{pack_definition.name}\" to file \"{output_path.name}\" in directory \"{output_path.parent}\"")
 
         with open(file=output_path, mode="wb+") as file:
-            # Write file header
+            # Write file header. The page count is patched in after all pages are written.
             file.write(self._signature())
-            file.write(self._version())
+            file.write(self._u8(self.VERSION))
+            file.write(self._u32(self._page_size))
+            file.write(self._u32(0))
+            file.write(self._u8(pack_definition.data_stream_count))
 
-            # Write page configuration
-            self._page_size.to_bytes(length=4, byteorder="little", signed=False)
-            self._page_count.to_bytes(length=4, byteorder="little", signed=False)
+            # Write stream descriptors. The first page index is patched in after the pages are written.
+            first_page_offsets: list[int] = []
+            for type_decl in type_decls:
+                first_page_offsets.append(file.tell())
+                file.write(self._u32(self.NO_PAGE))
 
-            # Write stream descriptors
-            file.write(pack_definition.data_stream_count.to_bytes(length=1, byteorder="little", signed=False))
-
-            # Keep track of the file offsets for the data stream's initial page number. This is to fix the
-            # page number after the actual initial page is known.
-            page_number_offsets: list[int] = []
-            for data_stream in pack_definition.data_streams:
-                page_number_offsets.append(file.tell())
-
-                # Initially set all page numbers to 0 because the actual page numbers are not
-                # known before writing all data.
-                page_number = 0
-                file.write(page_number.to_bytes(length=4, byteorder="little", signed=False))
-
-                type_decl = self._build_type_declaration(type_decl=data_stream.type_declaration)
-                file.write(type_decl.field_count.to_bytes(length=1, byteorder="little", signed=False))
+                file.write(self._u8(type_decl.field_count))
 
                 offset = 0
                 for field in type_decl.fields:
-                    # Field offset in number of bytes from the begiing of the data block
-                    file.write(offset.to_bytes(length=1, byteorder="little", signed=False))
+                    file.write(self._u8(offset))
+                    file.write(self._u8(field.size))
+                    file.write(self._u8(field.data_type.value))
 
-                    # Size of the field in number of bytes
-                    field_size = field.size
-                    file.write(field_size.to_bytes(length=1, byteorder="little", signed=False))
-
-                    field_type = field.data_type
-                    file.write(field_type.value.to_bytes(length=1, byteorder="little", signed=False))
-
-                    offset += field_size
-
-            # Keep track of the realized page numbers. This is to fix the page number after the actual
-            # initial page is known.
-            page_numbers: list[int] = []
+                    offset += field.size
 
             # Write stream data
+            first_pages: list[int] = []
             current_page = 0
-            for data_stream in pack_definition.data_streams:
-                page_numbers.append(current_page)
-
-                type_decl = self._build_type_declaration(type_decl=data_stream.type_declaration)
-
-                block_size = type_decl.block_size
-                blocks_per_page, block_padding = divmod(self._page_size, block_size)
+            for data_stream, type_decl in zip(pack_definition.data_streams, type_decls):
+                records_per_page = (self._page_size - self.PAGE_HEADER_SIZE) // type_decl.block_size
 
                 data_blocks = data_collector.find_by_id(collection_id=data_stream.name)
-                for chunk in self._chunks(lst=data_blocks, chunk_size=blocks_per_page):
-                    file.write(self._page_id(page_number=current_page - 1))
-                    file.write(self._page_id(page_number=current_page + 1))
+                chunks = list(self._chunks(lst=data_blocks, chunk_size=records_per_page))
+
+                first_pages.append(current_page if chunks else self.NO_PAGE)
+
+                for chunk_index, chunk in enumerate(chunks):
+                    is_first = chunk_index == 0
+                    is_last = chunk_index == len(chunks) - 1
+
+                    file.write(self._u32(self.NO_PAGE if is_first else current_page - 1))
+                    file.write(self._u32(self.NO_PAGE if is_last else current_page + 1))
+                    file.write(self._u32(len(chunk)))
 
                     for data_block in chunk:
                         for field in type_decl.fields:
                             value = getattr(data_block, data_stream.remap_name(field.name))
                             file.write(self._to_bytes(field=field, value=value))
 
-                    # Fill any remaining size on a page with filler bytes
-                    padding = bytes([0x00]) * block_padding
-                    file.write(padding)
+                    # Fill the remainder of the page so every page has the same size
+                    padding = self._page_size - self.PAGE_HEADER_SIZE - len(chunk) * type_decl.block_size
+                    file.write(bytes(padding))
 
                     current_page += 1
 
-            # Fill in the total number of pages
-            page_count_offset = 9
-            file.seek(page_count_offset, SEEK_SET)
-            file.write(current_page.to_bytes(length=4, byteorder="little", signed=False))
+            if current_page > 0xFFFFFFFF:
+                raise RuntimeError("Pack file contains more pages than can be addressed")
 
-            # Fill in the initial page numbers for each data stream
-            if len(page_number_offsets) != len(page_numbers):
-                raise RuntimeError("Difference in declared data streams and realized data streams")
-            for page_offset, page_number in zip(page_number_offsets, page_numbers):
-                file.seek(page_offset, SEEK_SET)
-                file.write(page_number.to_bytes(length=4, byteorder="little", signed=False))
+            # Fill in the total number of pages
+            file.seek(self.PAGE_COUNT_OFFSET, SEEK_SET)
+            file.write(self._u32(current_page))
+
+            # Fill in the first page index of each data stream
+            for first_page_offset, first_page in zip(first_page_offsets, first_pages):
+                file.seek(first_page_offset, SEEK_SET)
+                file.write(self._u32(first_page))
+
+    def _validate_type_declaration(self, data_stream_name: str, type_decl: TypeDeclaration):
+        if type_decl.field_count == 0:
+            raise ConfigurationError(f"Data stream \"{data_stream_name}\" has a type declaration without fields")
+        if type_decl.field_count > 0xFF:
+            raise ConfigurationError(f"Data stream \"{data_stream_name}\" has more than 255 fields")
+
+        # The last field's offset must fit in a byte; each field's size as well
+        last_offset = type_decl.block_size - type_decl.fields[-1].size
+        if last_offset > 0xFF or any(field.size > 0xFF for field in type_decl.fields):
+            raise ConfigurationError(f"Data stream \"{data_stream_name}\" has a record layout that does not fit in 8-bit field offsets and sizes")
+
+        if type_decl.block_size > self._page_size - self.PAGE_HEADER_SIZE:
+            raise ConfigurationError(f"Data stream \"{data_stream_name}\" has records of {type_decl.block_size} bytes that do not fit in a page of {self._page_size} bytes")
 
     def _signature(self) -> bytes:
         return "AVIS".encode()
 
-    def _version(self) -> bytes:
-        version = 1
-        return version.to_bytes(length=1, byteorder="little", signed=False)
+    def _u8(self, value: int) -> bytes:
+        return value.to_bytes(length=1, byteorder="little", signed=False)
 
-    def _page_id(self, page_number: int) -> bytes:
-        page_id = page_number
-        if page_number < 0:
-            page_id = 0xFFFFFFFF
-
-        return page_id.to_bytes(length=4, byteorder="little", signed=False)
+    def _u32(self, value: int) -> bytes:
+        return value.to_bytes(length=4, byteorder="little", signed=False)
 
     def _chunks(self, lst: list[Element], chunk_size: int) -> Generator[list[Element], None, None]:
         for index in range(0, len(lst), chunk_size):

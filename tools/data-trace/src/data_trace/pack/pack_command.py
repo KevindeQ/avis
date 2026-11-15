@@ -340,6 +340,6 @@ class PackCommand(Command):
                 continue
 
             if format.name() == output_format:
-                return format(**format_arguments)
+                return format(**(format_arguments or {}))
 
         raise UnknownFormat(f"Configuration contains reference to unknown writer format \"{output_format}\"")

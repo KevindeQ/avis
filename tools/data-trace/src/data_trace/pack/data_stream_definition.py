@@ -58,7 +58,8 @@ class DataStreamDefinition:
         if search_pattern_path.is_absolute():
             raise ConfigurationError(f"Search patterns must be given as a relative path")
 
-        for file in base_path.glob(search_pattern):
+        # Sort so the record order does not depend on the order the filesystem returns entries in
+        for file in sorted(base_path.glob(search_pattern)):
             if not file.is_file():
                 logger.warning(f"Search pattern \"{search_pattern}\" resulted in a path that is not a file")
                 continue
