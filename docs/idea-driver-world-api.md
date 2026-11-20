@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Proposal, decisions made** ([main doc §14](idea-driver-elaborated.md#14-decisions), rows 29 to 37, 42 and 45). It changes nothing in `docs/design/` or `docs/tasks/`. |
+| Status | **Proposal, decisions made** ([main doc §14](idea-driver-elaborated.md#14-decisions), rows 29 to 38 and 42 to 46). It changes nothing in `docs/design/` or `docs/tasks/`. |
 | Part of | [`idea-driver-elaborated.md`](idea-driver-elaborated.md) (read that first for the World / Driver Host split) |
 | Source | [`idea-driver.md`](idea-driver.md) |
 
@@ -54,10 +54,10 @@ A **sensor model** produces samples of one kind. The World advertises its models
 | `pose_binding[]` | Which poses it can serve (§3) |
 | `world_content[]` | What it needs from the world: `mesh`, `textures`, `semantics`, `reflectivity`, `actors` (so the catalogue can say a model is unavailable for a world without it, for example a camera on an untextured mesh) |
 | `parameters_schema` | YAML schema text, same subset and rules as driving-model schemas ([05 §5.8](design/05-driver.md#58-parameter-schema), D-49) |
-| `privileged` | `1` for models a real vehicle couldn't have (none of the iteration-1 models; perfect perception is a request, §4.3) |
+| `privileged` | `1` for models a real vehicle couldn't have (none of the next iteration's models; perfect perception is a request, §4.3) |
 | `capabilities_required` | Dataset capabilities it needs (`boxes`, `semantics`, D-51) |
 
-With no recorded vehicle in the simulation (main doc §7.2), every model is **synthetic**, computed against the mesh at the vehicle's pose. Iteration-1 models: `raycast_mesh` for `lidar` (rays traced on the GPU against the mesh triangles and actor boxes, intensity from per-face reflectivity, [world doc §6.2](idea-world.md#62-where-sensor-simulation-runs)), `ideal_gnss_imu` for `gnss_imu` (the vehicle's world pose converted to WGS84 through the world's geo-reference with `avis::geo`, heights ellipsoidal; velocity, angular rates and acceleration as the host reports them, checked against the pose sequence, with a warning marker when they disagree; the IMU part as a real IMU measures it, specific force and angular rates in the body frame, so a vehicle at rest reads +9.81 m/s² up; main doc §14 row 24). Later: `rasterized_camera` on the textured mesh ([world doc §6.2](idea-world.md#62-where-sensor-simulation-runs)). The one exception is the recorded frames served to the `recorded_trajectory` example model (main doc §7.2 C), which only exist at the recorded poses.
+With no recorded vehicle in the simulation (main doc §7.2), every model is **synthetic**, computed against the mesh at the vehicle's pose. Models in the next iteration ([main doc §13.1](idea-driver-elaborated.md#131-scope-of-the-next-iteration)): `raycast_mesh` for `lidar` (rays traced on the GPU against the mesh triangles and actor boxes, intensity from per-face reflectivity, [world doc §6.2](idea-world.md#62-where-sensor-simulation-runs)), `ideal_gnss_imu` for `gnss_imu` (the vehicle's world pose converted to WGS84 through the world's geo-reference with `avis::geo`, heights ellipsoidal; velocity, angular rates and acceleration as the host reports them, checked against the pose sequence, with a warning marker when they disagree; the IMU part as a real IMU measures it, specific force and angular rates in the body frame, so a vehicle at rest reads +9.81 m/s² up; main doc §14 row 24). From milestone 2: `rasterized_camera` on the textured mesh ([world doc §6.2](idea-world.md#62-where-sensor-simulation-runs)). The one exception is the recorded frames served to the `recorded_trajectory` example model (main doc §7.2 C), which only exist at the recorded poses.
 
 Sensor models are **built into** the World, as driving models are built into the Driver Host (main doc §11); the parameter schema and catalogue describe them the same way.
 
@@ -66,7 +66,7 @@ Sensor models are **built into** the World, as driving models are built into the
 The kind-level contract stays minimal; models declare the rest:
 
 - **Mount**: always a pose relative to the thing the sensor is bound to (§3), in the vehicle frame (x forward, y left, z up, [world doc §3.5](idea-world.md#35-one-convention-one-origin-fewer-transformations)) for vehicles. A camera's mount points its x axis along the viewing direction; the optical-axis convention stays inside the camera model. No kind-specific mount fields.
-- **Kind-level parameters** (understood by every model of the kind) are kept to the bare minimum: `camera` → optional `width`, `height`, `format`, `encoding`, and an optional requested calibration; `lidar` → optional `encoding` and channel mask. Nothing else.
+- **Kind-level parameters** (understood by every model of the kind) are kept to the bare minimum: `camera` → optional `width`, `height`, `format`, `encoding`, an optional requested calibration, and `max_distance` (how far it sees, default 500 m; it sizes the far ring of tiles, main doc §10.9); `lidar` → optional `encoding` and channel mask; both → `see_own_vehicle` (default `false`: rays and renders skip the sensor's own vehicle, main doc §8.1). Nothing else.
 - **Model parameters** (field of view, beam pattern, noise, range, …) are free-form YAML validated by the model's schema. The reply returns the **effective** parameters and calibration, as `load_scenario` returns `effective_parameters` today ([02 §5.4](design/02-communication.md#54-load_scenario)).
 - **Mismatch is reported, not guessed.** A model that can't honour a request (a resolution, a channel, a range beyond the mesh's extent) returns what it will actually deliver and a warning diagnostic. The client decides whether that's acceptable.
 
@@ -105,6 +105,8 @@ sequenceDiagram
     participant W as World
     participant O as Other observer (Workbench)
     Note over H,W: during load
+    H->>W: register_vehicle {contact_mesh, display_model?}
+    W-->>H: {entity_id, diagnostics}
     H->>W: subscribe {name, kind, model, pose_binding, mount, rate_hz, phase_ns, kind_parameters, parameters, delivery}
     W-->>H: {sensor_id, key, effective_parameters, calibration, diagnostics}
     loop every step k with a capture
@@ -118,7 +120,7 @@ sequenceDiagram
 - **Observing changes nothing.** Listening on a sensor key (the Workbench, a recorder) isn't a subscription and can start or stop at any time. A sample depends only on the world state, the sensor's own parameters and its own seed, derived from the host id and the sensor name, never from a counter or the order of subscriptions, so no observer and no other subscription can change what a host receives.
 - **Delivery**: `lockstep` (the sample's sequence is in the step's range and the host's phase 2 waits for it; the default) or `best_effort` (outside the range, for a sensor the model can do without in a step). It's the subscribing host's choice. Observers such as the Workbench don't choose a delivery: they listen to what the host subscribed, and whether a view waits for its samples is the observer's own matter (main doc §9.2).
 - **Rates**: `rate_hz` and a `phase_ns` offset. A model captures on the steps closest to its schedule.
-- **Commit**: samples carry a stream sequence like scene messages ([02 §6.3](design/02-communication.md#63-scene-stream-sequencing-and-commit)). The World's phase-2 message to a host lists the sequence range of that host's samples for the step, so the host knows when its inputs are complete. A retried step republishes cached samples (as [02 §6.2](design/02-communication.md#62-rules) rule 2).
+- **Commit**: samples carry a stream sequence like scene messages ([02 §6.3](design/02-communication.md#63-scene-stream-sequencing-and-commit)). The World's phase-2 message to a host lists the sequence range of that host's samples for the step, so the host knows when its inputs are complete, and the World's `step_result` lists the range of every lockstep sensor key for the step, so the Workbench can wait for the samples it shows in 3D (main doc §9.2, row 38). A retried step republishes cached samples (as [02 §6.2](design/02-communication.md#62-rules) rule 2).
 
 ### 4.3 World services and privileged queries
 
@@ -158,13 +160,13 @@ Sensors give a model what a real vehicle could perceive. Some models need more: 
 |---|---|---|---|
 | `world_info` | — | The world's description: name and provenance, frames ([world doc §3.4](idea-world.md#34-the-standard-in-one-table)): the run frame's anchor cell and WGS84 origin, the datum and epoch, the quadtree levels (anchor and leaf), the extent as a set of tile ids, the **semantic class table** (id → name, `ground` and `drivable` flags, the ground slope limit), the `ground` rule's `h_up` and `h_down` (main doc §14 row 22), the **surface material table** (class → default friction coefficient and rolling-resistance hint), absolute-accuracy figures per tile | No |
 | `ground` | A batch of points in world coordinates, typically all wheels in one request per step (main doc §14 row 26); or a corridor, for its ground mesh | Per point: height, normal, semantic class, surface material and `drivable` flag of the first ground face below (drivable or not), or `no_ground`. For a corridor: tile handles as for `world_geometry`, but filtered to **ground faces only**; fetching those ground-only tiles is part of the world service, not privileged (§4.3) | No |
-| `world_geometry` | A region (a circle around a point, or a corridor along a route or polyline, with a width), a class filter (`ground`, `drivable`, `obstacle`, `all`), an LOD, and the tiles the model already has (`{tile_id, hash}[]`) | A list of **tile handles**: `{tile_id, anchor_cell, hash, origin f64x3, bounds, key}` for tiles in the region that the model doesn't have yet, with the origin and bounds in the anchor cell's ENU frame, plus one `anchor_to_run` rigid transform (`f64`) per anchor cell involved. The mesh itself is fetched per handle (below). | No |
+| `world_geometry` | A region (a circle around a point, or a corridor along a route or polyline, with a width), a class filter (`ground`, `drivable`, `obstacle`, `all`), an LOD, and the tile payloads the model already has (their keys: tile id, hash, filter, LOD) | A list of **tile handles**: `{tile_id, anchor_cell, hash, origin f64x3, bounds, key}` for tiles in the region that the model doesn't have yet, with the origin and bounds in the anchor cell's ENU frame, plus one `anchor_to_run` rigid transform (`f64`) per anchor cell involved. The mesh itself is fetched per handle (below). | No |
 | `tile` (fetch by key) | A tile handle's key | A **tile payload** derived from the stored tile ([world doc §6.1](idea-world.md#61-packaging)): z up in the tile's anchor frame, content-addressed by the stored tile's hash plus filter and LOD, so the bytes are the same in every run: `positions f32x3[]` relative to the tile origin in its anchor frame, `indices u32[]`, per-face `class u8`, per-face `material u8`, per-face `filled` flag (hole fill, [world doc §4.2](idea-world.md#42-surface-reconstruction-what-solid-mesh-can-mean)), optional per-vertex normals; filtered by the class filter and LOD of the handle's request. **No textures**: colour is for rendered cameras (the World reads it from the asset pack) and the Workbench (asset references, [world doc §6.4](idea-world.md#64-the-workbench-and-the-world-mesh)); a texture flag could be appended later if a model ever needs one | No (content-addressed by hash) |
 | `ideal_objects` (§4.3) | `occlusion: none`, a range or none, a class filter, `frame: run` | Every actor in range at the latest composed step: id, class, box (centre, extent, yaw), velocity, acceleration, origin type, and the other hosted vehicles' reported states | **Yes**, per step |
 
 **How each part is delivered:**
-- **Static world** (`world_info`, `ground`, `world_geometry`, `tile`): the answers depend only on the world asset pack, never on the step, so they're **pure** and can be asked at any time, including during `advance` (phase 1, main doc §3.2), without affecting determinism. Tiles are content-addressed by their hash, so a host can cache them across runs and steps. Typical use: fetch the corridor along the route at load, then extend it as the vehicle moves.
-- **Dynamic world** (`ideal_objects`): the answer depends on the step, so it isn't a free query. It answers from the latest composed state, and every request and answer is logged, recorded and published inside the step's commit range (§4.3).
+- **Static world** (`world_info`, `ground`, `world_geometry`, `tile`): the answers depend only on the world asset pack and, for `world_info`'s run frame, on the loaded scenario; never on the step, so during a run they're **pure** and can be asked at any time, including during `advance` (phase 1, main doc §3.2), without affecting determinism. Tiles are content-addressed by their hash, so a host can cache them across runs and steps. Typical use: fetch the corridor along the route at load, then extend it as the vehicle moves.
+- **Dynamic world** (`ideal_objects`): the answer depends on the step, so it isn't a free query. It answers from the latest composed state, and every request and answer is published inside the step's commit range (§4.3).
 - **Order inside a step**: in phase 1 a model integrates its motion over `(t_{k−1}, t_k]` using the static world and the objects it got in phase 2 of step `k−1` (or asks for in phase 1, which answers from state `k−1`). It never sees actors at `t_k` before reporting its own pose at `t_k`, which keeps the two-phase step causal.
 - **Size**: a tile is typically 0.5 to 5 MB depending on LOD and filter, above the 1 MiB request/reply limit ([02 §4](design/02-communication.md#4-message-framing)). Tile fetches use a **bulk reply class** (up to the 32 MiB stream limit), or the tile is published once on its key and fetched with a Zenoh `get` on it; with shared memory (§6.3) co-located hosts map it without a copy.
 - **Coordinates**: poses and query answers are in the run frame. Tiles stay in their anchor frame so they can be cached across runs; the host applies the `anchor_to_run` transform (or uses `avis::geo` to derive it from the anchor cell id). `world_info` carries what's needed to convert to WGS84.
@@ -244,32 +246,34 @@ Names follow [02 §3](design/02-communication.md#3-key-expressions) style. Frami
 
 | Key expression | Pattern | Message |
 |---|---|---|
-| `avis/world/{world_id}/rpc/describe` | queryable | `world_describe_reply`: identity, data catalogue (as [02 §5.2](design/02-communication.md#52-describe) `data_sources[]`), `sensor_models[]` (§2.2), the world services and privileged requests offered (§4.3), API version |
+| `avis/world/{world_id}/rpc/describe` | queryable | `world_describe_reply`: identity, the worlds it can serve with their extents (the successor of the data catalogue of [02 §5.2](design/02-communication.md#52-describe)), the datum, `sensor_models[]` (§2.2), the world services and privileged requests offered (§4.3), API version. Nothing that depends on a run: the run frame comes with `load` (main doc §10.9) |
 | `avis/{session}/world/{world_id}/rpc/subscribe` | queryable, during `load` only | `subscribe_request {host_id, sensors[]}` → `{sensor_id, key, effective_parameters, calibration, diagnostics}[]`; refused once step 0 has run |
+| `avis/{session}/world/{world_id}/rpc/register_vehicle` | queryable, during `load` only | `{host_id, contact_mesh, display_model?}` → `{entity_id, diagnostics}`: the host's vehicle shape for contacts, lidar and occlusion, and optionally its look for cameras (main doc §8.1); sent before `subscribe`, refused once step 0 has run |
 | `avis/{session}/world/{world_id}/rpc/capture` | queryable, Workbench and tools only | One-shot, read-only against the committed step (§4.1 C); refused for hosts; large results returned as a key to fetch, not in the reply |
 | `avis/{session}/world/{world_id}/rpc/ground`, `…/rpc/route` | queryable | World services (§4.3) |
 | `avis/{session}/world/{world_id}/rpc/ideal_objects` | queryable | Privileged (§4.3) |
 | `avis/{session}/world/{world_id}/objects/{host_id}` | pub/sub, reliable | Each `ideal_objects` request and answer of that host, inside the step's commit range, for the Workbench and recorders (§4.3) |
 | `avis/{session}/world/{world_id}/rpc/world_info`, `…/rpc/world_geometry` | queryable | World information (§4.4): `world_info` is a world service, `world_geometry` is privileged and returns tile handles, not meshes |
-| `avis/world/{world_id}/tile/{tile_id}/{hash}/{filter}/{lod}` | queryable, bulk reply class | One tile payload (§4.4). Session-independent, since tiles don't change between runs. Privileged, except with the `ground` filter: ground-only payloads are part of the `ground` world service (§4.3) |
+| `avis/world/{world_id}/tile/{tile_id}/{lod}/{hash}/{filter}` | queryable, bulk reply class | One tile payload (§4.4). Session-independent, since tiles don't change between runs. Privileged, except with the `ground` filter: ground-only payloads are part of the `ground` world service (§4.3) |
+| `avis/world/{world_id}/asset/{tile_id}/{lod}/{hash}` | queryable, bulk reply class, Workbench only | A stored tile in its rendering form (glTF with its textures) for the Workbench's tile cache ([world doc §6.4](idea-world.md#64-the-workbench-and-the-world-mesh)). Session-independent; never served to hosts, which get tile payloads |
 | `avis/{session}/world/{world_id}/sensor/{host_id}/{sensor_id}` | pub/sub, reliable, block (lockstep) or best effort | `sensor_sample`: common header (§2.1) + kind payload |
 
-A subscription request entry:
+A subscription request entry. A host setup's sensor entry has the same fields; omitted fields take the defaults below:
 
 | Field | Type | Notes |
 |---|---|---|
-| `name` | string | The host's name for it, unique per host (e.g. `front_left`) |
-| `kind` | enum | `camera`, `lidar`, `gnss_imu` |
-| `model` | string | From the catalogue |
-| `pose_binding` | enum | `vehicle` or `world` (§3) |
-| `mount` | `pose` | Relative to the binding target |
-| `rate_hz`, `phase_ns` | f32, i64 | Capture schedule |
-| `kind_parameters` | per-kind struct | §2.3, all optional |
-| `parameters` | YAML text | Validated by the model's schema |
-| `delivery` | enum | `lockstep`, `best_effort` |
+| `name` | string | The host's name for it, unique per host (e.g. `front_left`); required |
+| `kind` | enum | `camera`, `lidar`, `gnss_imu`; required |
+| `model` | string | From the catalogue; required |
+| `pose_binding` | enum | `vehicle` or `world` (§3); default `vehicle` |
+| `mount` | `pose` | Relative to the binding target; default identity (the vehicle's rear-axle origin, or the world pose itself) |
+| `rate_hz`, `phase_ns` | f32, i64 | Capture schedule; default the sensor model's own rate, and `phase_ns: 0` |
+| `kind_parameters` | per-kind struct | §2.3, all optional, with the defaults given there |
+| `parameters` | YAML text | Validated by the model's schema; defaults from the schema |
+| `delivery` | enum | `lockstep`, `best_effort`; default `lockstep` (§4.2) |
 
 ---
 
 ## 8. Open points
 
-None left. The points discussed here are decided and recorded in [main doc §14](idea-driver-elaborated.md#14-decisions), rows 29 to 37; review added rows 42 (`capture`) and 45 (occlusion range).
+None left. The points discussed here are decided and recorded in [main doc §14](idea-driver-elaborated.md#14-decisions), rows 29 to 37; later reviews added rows 38 (sensor ranges in `step_result`), 42 (`capture`), 43 (`register_vehicle`, `see_own_vehicle`), 44 (`describe`), 45 (occlusion range) and 46 (`max_distance`).
