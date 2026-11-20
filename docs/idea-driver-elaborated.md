@@ -2,15 +2,15 @@
 
 | | |
 |---|---|
-| Status | **Proposal**, for discussion. It changes nothing in `docs/design/` or `docs/tasks/`. |
+| Status | **Proposal, decisions made**: every decision is recorded in §14 and [world doc §7.3](idea-world.md#73-decisions). It changes nothing in `docs/design/` or `docs/tasks/`; the design documents are written from it (§13). |
 | Source | [`idea-driver.md`](idea-driver.md) |
 | Companion | [`idea-driver-world-api.md`](idea-driver-world-api.md): the world query API and its transport options |
 | The world | [`idea-world.md`](idea-world.md): how a dataset (cameras, lidar, IMU, GNSS) becomes the **geo-referenced triangle-mesh world** that every run takes place in. This document is the run-time side of that idea. |
 | Read with | [00](design/00-overview.md), [01](design/01-system-architecture.md), [02](design/02-communication.md), [03](design/03-simulation-core.md), [04](design/04-scenario-and-dataset.md), [05](design/05-driver.md), [08](design/08-scene-management.md), [12](design/12-workbench.md), [99](design/99-decisions-and-open-questions.md) |
 
-This document expands the notes in `idea-driver.md`, checks them against the current design, lists what the notes leave open, and lays out the options for each decision. Where there's a recommendation it's marked **Recommended**; everything else is for you to choose. Section references like `02 §6.2` point into `docs/design/`.
+This document expands the notes in `idea-driver.md`, checks them against the current design, lists what the notes leave open, and lays out the options for each decision with the outcome (**Decision**) next to them. Section references like `02 §6.2` point into `docs/design/`.
 
-Working names in this document are **World** for the world application and **Driver Host** (or just *host*) for the driver-host application, until you pick names (§6).
+The applications are the **World**, the **Driver Host** (in the protocol simply a *host*) and the **Workbench**, the former Visualizer (§6).
 
 ---
 
@@ -24,10 +24,10 @@ The world the models drive through is **built from a real dataset**: camera imag
 
 Today a model drives a *shadow vehicle* next to the recorded *ego vehicle*, and sensor data comes from the recording (D-02, [00 §5](design/00-overview.md#5-glossary)). That setup exists to replay recorded sensors and to show how far the model drifts from what the human driver did ([08 §8.2](design/08-scene-management.md#82-trails), Q-08). Under this proposal:
 
-- A **vehicle** is simply a vehicle driven by a model in a host. Each host owns one (or later several); nothing in the World drives "the" vehicle.
+- A **vehicle** is simply a vehicle driven by a model in a host. Each host owns exactly one (§10.3); nothing in the World drives "the" vehicle.
 - A **recording becomes a world**: the triangle mesh of the street, the recorded moving objects as actors with their tracks, and the recorded drive as a **route** a model may follow. The recording vehicle itself doesn't appear in the simulation.
 - **Sensor data is produced at the vehicle's pose**, wherever the model drives it, by sensor models that work against the mesh (§7.2).
-- The Workbench's job grows from "show the scene" to **"help a human see what the model did and why"**: sensor views, belief overlays, model debug drawing, plots, and moving back in time (§9).
+- The Workbench's job grows from "show the scene" to **"help a human see what the model did and why"**: sensor views, belief overlays, model debug drawing, plots, a timeline and pausing on the moments that matter (§9).
 
 ### 1.2 Overview
 
@@ -159,7 +159,7 @@ With A, the host-side contract becomes a pair of calls per step, `advance(Δt) �
 ### 3.3 Silent slowdown and timeouts through two hops
 
 - A slow host slows the World's step, which slows the Workbench's commit. Silent slowdown works unchanged end to end ([03 §4.2](design/03-simulation-core.md#42-algorithm-simulation-thread)).
-- The inactivity rule ([02 §6.2](design/02-communication.md#62-rules) rule 5, D-59) must hold over two hops. The World's `world_status` heartbeat (the successor of `driver_status`, [02 §5.11](design/02-communication.md#511-driver_status-pubsub-best-effort)) reports its own phase **and** which hosts it is waiting for, with their last heartbeat age. The Workbench then shows *"Waiting for host-a: vehicle_model.step, 12 s"*. Failures are in §10.1.
+- The inactivity rule ([02 §6.2](design/02-communication.md#62-rules) rule 5, D-59) must hold over two hops. The World's `world_status` heartbeat (the successor of `driver_status`, [02 §5.11](design/02-communication.md#511-driver_status-pubsub-best-effort)) reports its own phase **and** which hosts it is waiting for, with their last heartbeat age. The Workbench then shows *"Waiting for host-a: advance, 12 s"*. Failures are in §10.1.
 
 ---
 
@@ -221,7 +221,7 @@ Today the scenario's `driver:` section mixes model choice with sensor choice and
 |---|---|---|---|
 | **Scenario** | `avis_scenario: 2` | The run itself: `simulation:` (step, seed, duration), the world setup it uses, the hosts it uses, and what ties them together: each host's spawn and route, by name. Plus `visualization:` | Read by the Workbench |
 | **World setup** (`worlds/*.yaml`) | `avis_world_setup: 1` | The mesh world (world asset pack, time window), actors, routes, spawn points | Its content to the World |
-| **Host setup** (`hosts/*.yaml`) | `avis_host_setup: 1` | The vehicle (its **contact mesh**, §8.1), its **sensors**, the driving model and its parameters, the `privileged` switches ([API §4.3](idea-driver-world-api.md#43-world-services-and-privileged-queries)) | Its content to its host |
+| **Host setup** (`hosts/*.yaml`) | `avis_host_setup: 1` | The vehicle (its **contact mesh** and optional **display model**, §8.1), its **sensors**, the driving model and its parameters, the `privileged` switches ([API §4.3](idea-driver-world-api.md#43-world-services-and-privileged-queries)) | Its content to its host |
 
 A host setup names no world, spawn or route, so the same model with the same sensors can drive in any world; the scenario puts it somewhere. The host declares its sensors, not the World: they're a property of the vehicle and the model that needs them, and the World only says which sensor *models* it can serve. A sketch:
 
@@ -247,7 +247,8 @@ spawns:  [ { name: start, on_route: recorded_drive, at: 0m } ]
 ```yaml
 # hosts/lane_follower.yaml
 avis_host_setup: 1
-vehicle: { contact_mesh: { file: ../vehicles/compact_car.glb, hash: 9b21…c4 } }   # in the vehicle frame (§8.1)
+vehicle: { contact_mesh:  { file: ../vehicles/compact_car_contact.glb, hash: 9b21…c4 },   # in the vehicle frame (§8.1)
+           display_model: { file: ../vehicles/compact_car.glb, hash: 51ae…07 } }          # optional, for cameras and the Workbench
 # no dynamics section: how the vehicle moves is part of the driving model (§7.4)
 sensors:
   - { name: roof_lidar, kind: lidar,    model: raycast_mesh,   mount: [0.8, 0, 1.73, 0, 0, 0] }
@@ -257,7 +258,7 @@ model: { name: example_lane_follower, parameters: { target_speed: 8.0, wheelbase
 
 **Rules that keep a run reproducible across several files:**
 - **Content travels, not paths.** The Workbench reads every file and sends the world setup's content to the World and each host setup's content to its host. World and hosts never need access to the Workbench's disk, as today.
-- **Paths** in a scenario are relative to the scenario file.
+- **Paths** in any of these files are relative to the file that contains them: a scenario's paths to the scenario, a host setup's (its contact mesh) to the host setup. Each referenced file is pinned by its own hash in the file that names it.
 - **Hashes pin the parts.** On save, the scenario records each referenced file's content hash. On open, the Workbench compares them: a file that changed since the scenario was saved (for example a host setup that another scenario also uses) is shown as changed, and the run proceeds only after the user accepts the new version, which updates the hash on the next save.
 - **Later, saved runs** (§10.2) store the hashes too and embed copies of all three files' contents, so they stay self-contained after the files have moved on.
 - **Editing and sharing.** The editor ([12 §6.1](design/12-workbench.md#61-editing-workflow)) shows the scenario, the world setup and each host setup as tabs; *Save* writes every changed file. **Export run** writes the scenario and every file it references into one folder, with paths rewritten, so a run can be handed to a colleague as one unit.
@@ -268,7 +269,7 @@ Consequences for the current design: [04 §2.2](design/04-scenario-and-dataset.m
 
 ## 6. Names
 
-"World" collides with the glossary: [00 §5](design/00-overview.md#5-glossary) defines **world state** as *the Driver's* model of what it knows, which in the new split is the host's **belief**, while the World application would hold the simulation's state. Whatever you pick, that glossary entry should split into *world state* (owned by the simulation application) and *belief* (owned by a host). "Driver" is also overloaded in the code already: `visualizer_driver` is the Workbench's composition root (`apps/visualizer/visualizer_driver.h`), `rhi::completion_driver` is an RHI view (D-93), and GPU drivers are everywhere in the RHI documents.
+"World" collides with the glossary: [00 §5](design/00-overview.md#5-glossary) defines **world state** as *the Driver's* model of what it knows, which in the new split is the host's **belief**, while the World application would hold the simulation's state. Whatever you pick, that glossary entry should split into *world state* (owned by the simulation application) and *belief* (owned by a host). "Driver" was also overloaded in the code: `visualizer_driver` was the Workbench's composition root (now `workbench_root`, §6.3), `rhi::completion_driver` is an RHI view (D-93), and GPU drivers are everywhere in the RHI documents.
 
 Avis is Latin for *bird*, which gives a theme if you want one.
 
@@ -300,9 +301,9 @@ Avis is Latin for *bird*, which gives a theme if you want one.
 
 ### 6.3 The Visualizer becomes the Workbench
 
-The pivot to a visual development tool (§1.1) changes what the Visualizer is for: it no longer only shows a scene, it's where a developer **works on a driving model**: edits the scenario, runs it, steps and looks back, reads sensor views, debug layers and plots, changes parameters and runs again (§9). This proposal renames it to **Workbench**, and this document and its companions already use the new name.
+The pivot to a visual development tool (§1.1) changes what the Visualizer is for: it no longer only shows a scene, it's where a developer **works on a driving model**: edits the scenario, runs it, pauses and steps, reads sensor views, debug layers and plots, changes parameters and runs again (§9). It's renamed to **Workbench**; the rename has been done in code, CMake and documents (commit `bc6b61da`).
 
-| | Today | After the rename |
+| | Before | After the rename (done) |
 |---|---|---|
 | Application | Visualizer | **Workbench** |
 | Executable, CMake target, QML module | `visualizer`, `AVIS_VISUALIZER`, `Avis.Visualizer` | `workbench`, `AVIS_WORKBENCH`, `Avis.Workbench` |
@@ -313,7 +314,7 @@ The pivot to a visual development tool (§1.1) changes what the Visualizer is fo
 
 Why **Workbench**: it says what the application is for (a place to build and examine models), it's neutral about the rendering inside it, and it doesn't collide with anything in the code or the glossary. It fits next to World (§6.1) and Driver Host (§6.2). The renderer, the render graph and the RHI keep their names: they're library components that the Workbench, and later a headless World ([world doc §6.2](idea-world.md#62-where-sensor-simulation-runs)), both use.
 
-The rename is cheap now: the Visualizer's Part B isn't built yet, and Part A's code is one application folder. It's a mechanical change best done in one commit, before the Part B tasks start (§13, M1).
+It was done as one mechanical commit before the Part B tasks start, while Part A's code was still one application folder (§13, M1).
 
 
 ---
@@ -328,7 +329,7 @@ The notes say the Driver Host, or its models, own the vehicle's pose. With the e
 - It **validates** the report: finite numbers, unit quaternion, and a jump only when `discontinuity = 1`. A violation is a host fault (`host_fault`), not a silent correction.
 - Collisions are **detected and reported, never resolved** (§8.1): the World can't push a vehicle back, because it doesn't own the pose. What a contact does to the vehicle, if anything, is the driving model's business.
 - **Spawning** is the one place the World speaks first: at load it gives each host an initial state from the scenario's spawn point (§7.3). That becomes the model's `reset(initial_state)` ([05 §5.3](design/05-driver.md#53-c-interface-avis_pluginh-abridged)).
-- **Ground height** moves out of reach: today the shadow vehicle samples the ground tiles in the Driver ([05 §3.3](design/05-driver.md#33-shadow-vehicle)). A driving model that computes its own motion needs the ground, which is now the mesh's drivable surface, from the World. Options in §8.2.
+- **Ground height** moves out of reach: today the shadow vehicle samples the ground tiles in the Driver ([05 §3.3](design/05-driver.md#33-shadow-vehicle)). A driving model that computes its own motion needs the ground, which is now the mesh's ground faces, from the World. Options in §8.2.
 
 ### 7.2 Using a recording without an ego vehicle
 
@@ -340,7 +341,7 @@ KITTI-360's sensor data only exists **at the recording vehicle's poses and times
 | Semantic labels, lidar intensities | Per-face classes (which faces are drivable), reflectivity |
 | Camera images | Textures on the mesh, for camera simulation and for the Workbench |
 | Dynamic 3D boxes with tracks (cars, cyclists, pedestrians) | **Recorded actors**, moved along their tracks on the mesh by the World. They don't react to the hosted vehicles; contacts with them are shown, not prevented (§8.1). |
-| Parked cars, bicycles and other objects of a movable class | **Stationary actors**, never part of the static mesh ([world doc §4.1](idea-world.md#41-removing-what-moves-and-what-could-move)). A scenario can keep them (the default), leave them out, or replace them, so the same street can be tried with and without parked cars. |
+| Parked cars, bicycles and other objects of a movable class | **Stationary actors**, never part of the static mesh ([world doc §4.1](idea-world.md#41-removing-what-moves-and-what-could-move)). A world setup can keep them (the default), leave them out, or replace them, so the same street can be tried with and without parked cars. |
 | The recording vehicle's poses | A **route** (§7.3), and the place to spawn. Not a vehicle. |
 | Recorded frames, kept as they are | A visual check of the sensor models (§9.6). Not model input. |
 
@@ -372,7 +373,7 @@ The notes allow the host or its models to own the pose. Today the Driver integra
 | B. The host offers a motion helper | The Driver Host ships a small, optional kinematic integrator (no physics engine) that a model may call, so simple models don't each re-implement a bicycle model. | Convenience for example and teaching models. It's library code the model chooses to use, not a host stage. |
 | C. A dynamics slot in the host | Dynamics as a separate plug-in kind that integrates a control command. | Only if many models want to share one motion model. Brings a vehicle-dynamics concept back into the suite. |
 
-**Decision: A**, with **B** as a small helper in the Driver Host's model library at most. The World doesn't care: it receives a pose either way. Examples (`example_lane_follower`, `recorded_trajectory`) carry their own simple motion code. Consequences: the scenario loses `dynamics:` (§5.2), the plug-in ABI loses `avis_control_command` as the vehicle model's required output (the model may still publish its commands as `control.*` properties for inspection, §9.4), and the `semantics` capability is no longer needed for dynamics (D-51, [04 §3.1](design/04-scenario-and-dataset.md#31-what-is-used)).
+**Decision: A**, with **B** as a small helper in the Driver Host's model library at most. The World doesn't care: it receives a pose either way. Examples (`example_lane_follower`, `recorded_trajectory`) carry their own simple motion code. Consequences: the scenario loses `dynamics:` (§5.2), the model interface has no control command as a required output (the model may still publish its commands as `control.*` properties for inspection, §9.4), and the `semantics` capability is no longer needed for dynamics (D-51, [04 §3.1](design/04-scenario-and-dataset.md#31-what-is-used)).
 
 ---
 
@@ -382,10 +383,12 @@ The notes allow the host or its models to own the pose. Today the Driver integra
 
 The World knows every actor, so it's the natural place to notice contacts (today: `collision.*` properties on the shadow vehicle from the physics engine, [05 §3.3](design/05-driver.md#33-shadow-vehicle)). Decision: after placing the vehicles in phase 1, the World runs **plain geometric checks**, no physics engine, on the CPU BVH (§10.9):
 
-- **Vehicle shape: a contact mesh supplied by the model.** Each host setup names a simplified, closed triangle mesh of its vehicle in the vehicle frame (rear-axle origin, x forward, z up), a glTF file with a triangle budget (for example 2 000), rigid, without moving wheels. It's pinned by hash like the other files (§5.2); the Workbench sends its content with the host setup, and the Driver Host hands it to the World at `load`. A model may also generate it from its own parameters and report it at `load`. Its bounding box is what other hosts see as that vehicle's box in `ideal_objects`, and the Workbench draws the mesh unless a display model is given.
+- **Vehicle shape: a contact mesh supplied by the model.** Each host setup names a simplified, closed triangle mesh of its vehicle in the vehicle frame (rear-axle origin, x forward, z up), a glTF file with a triangle budget (for example 2 000), rigid, without moving wheels. It's pinned by hash like the other files (§5.2); the Workbench sends its content with the host setup, and the Driver Host hands it to the World at `load`. A model may also generate it from its own parameters and report it at `load`. Its bounding box is what other hosts see as that vehicle's box in `ideal_objects`.
+- **What sensors see of a hosted vehicle**: lidar rays and the occlusion test of `ideal_objects` hit the **contact mesh**. Cameras and the Workbench use an optional **display model**: a textured glTF in the same vehicle frame, named in the host setup, pinned by hash and handed to the World at `load` like the contact mesh. Without one, both draw the contact mesh in the class colour for cars. The World warns when the display model's bounds differ from the contact mesh's by more than a few centimetres, so what cameras show and what lidar and contacts use don't drift apart.
+- **A vehicle's own sensors don't see their own vehicle** by default: their rays and renders skip it, as real lidars mask their own body. A sensor parameter `see_own_vehicle: true` turns it on, for example for a camera that should show the bonnet.
 - **What it's tested against**: the mesh's **obstacle faces** only (everything that isn't ground: walls, poles, kerb sides), recorded and stationary actors' boxes, and other hosted vehicles' contact meshes, except across visibility groups (ghosts, §9.6). Actor meshes replace actor boxes once they exist.
 - **Tolerance**: a fixed margin (for example 2 cm), so grazing a wall still counts.
-- **Kerbs** are their own contact type, `kerb`, so climbing a kerb isn't reported as a crash. Leaving the drivable area is a separate timeline event, not a contact ([world doc §7.3](idea-world.md#73-decisions-to-make-before-the-design-documents) row 8).
+- **Kerbs** are their own contact type, `kerb`, so climbing a kerb isn't reported as a crash. Leaving the drivable area is a separate timeline event, not a contact ([world doc §7.3](idea-world.md#73-decisions) row 8).
 - **Reporting**: start and end events per contact pair, on the timeline and as `collision.*` properties in the scene stream (§9.5), and the current contacts to each host with phase 2. A two-second scrape is one marker, and pause on marker can stop on it.
 
 Contacts are **reported, never resolved**: nothing pushes a vehicle anywhere. With recorded actors that don't react, contacts will happen; showing them clearly is more useful than preventing them.
@@ -407,7 +410,7 @@ A driving model that computes its own motion needs the ground height under its w
 This generalises: next to the sensor suite, the World's API needs a small group of plain requests, in two parts ([API §4.3](idea-driver-world-api.md#43-world-services-and-privileged-queries)):
 
 - **World services**, always available and not privileged, because a real vehicle has their equivalent: `ground`, `route` (the route polyline and speed hints, §7.3), `world_info` (the world's description), and later `map` (lanes, if a map source appears).
-- **Privileged requests**, allowed by default but marked in the host panel and on the timeline whenever a model uses them, and switchable off per host in the scenario: the mesh around the vehicle with surface classes and materials (`world_geometry`, `tile`), and exact actor states (`ideal_objects`). This is what a model-side physics engine (§7.4) works from ([API §4.4](idea-driver-world-api.md#44-world-information-for-driving-models)).
+- **Privileged requests**, allowed by default but marked in the host panel and on the timeline whenever a model uses them, and switchable off per host in its host setup: the mesh around the vehicle with surface classes and materials (`world_geometry`, `tile`), and exact actor states (`ideal_objects`). This is what a model-side physics engine (§7.4) works from ([API §4.4](idea-driver-world-api.md#44-world-information-for-driving-models)).
 
 Keeping `ground` and `route` out of the privileged group keeps the mark meaningful: it appears only when a model used knowledge a real vehicle wouldn't have, like the oracle is documented as a perfect-perception module today ([05 §3.2](design/05-driver.md#32-ego-estimate)).
 
@@ -439,7 +442,7 @@ Because sensors are subscriptions ([API §4](idea-driver-world-api.md#4-interact
 - **Objects**: boxes around the vehicle. The objects are those the model got from `ideal_objects`, taken from the World's published log of its requests ([API §4.3](idea-driver-world-api.md#43-world-services-and-privileged-queries)).
 - **"What would it see from here"**: a one-shot `capture` ([API §4.1](idea-driver-world-api.md#41-options)) from a free camera pose, for checking the world without changing the run.
 
-**Recommended:** sensor samples shown in 3D join the step's commit range (consistent with the rest of the image); camera panels may be best effort.
+**Decision:** the World's `step_result` lists the range of every lockstep sensor key for step `k`, next to the per-source scene ranges (§10.8). The Workbench waits for the ranges of the samples it currently shows in 3D (lidar points), so the 3D view always shows exactly step `k`, also when single stepping and pausing on a marker. Camera panels show frames as they arrive: while playing they may be a frame behind the 3D view, and once paused they catch up and match. Large frames therefore never slow a step just because a panel is open.
 
 ### 9.3 Moving through time
 
@@ -449,7 +452,7 @@ Because sensors are subscriptions ([API §4](idea-driver-world-api.md#4-interact
 |---|---|---|---|
 | **A. Workbench history** | The Workbench keeps every committed step's scene deltas (and opted-in sensor samples) in a ring buffer, and can show any past step. Scrubbing replays the deltas into a view; the live simulation stays paused at its latest step. | Cheap, no change to World or hosts. Covers "look back". | Look only: you can't change something and continue from the past step. Memory-bound (deltas are small, lidar and images aren't, so they need their own budget). |
 | B. Deterministic re-run | Restart the run and step to `k` as fast as possible ([03 §6](design/03-simulation-core.md#6-determinism-rules) guarantees the same result). | Gives a live state at step `k`, from which you can continue differently (after changing a parameter, that's a new run from 0). | Slow for long runs. |
-| C. Checkpoints | World and hosts save their state every N steps; the Workbench asks to resume from one. | Fast "go back and continue". | Models must save and restore their state: a new, demanding ABI call. |
+| C. Checkpoints | World and hosts save their state every N steps; the Workbench asks to resume from one. | Fast "go back and continue". | Models must save and restore their state: a new, demanding call in the model interface. |
 
 When it comes back, the likely order is A first, B for "go to step `k` again", and C only if A and B prove too slow. A would also make saving a run (§10.2) a small step.
 
@@ -463,7 +466,7 @@ Today belief geometry ([02 §5.8.5](design/02-communication.md#585-geometry_upda
 
 ### 9.5 Timeline and events
 
-A timeline under the viewport, with markers for contacts (§8.1), **leaving and re-entering the drivable area** (a wheel on ground that isn't drivable, such as a sidewalk), host faults and warnings, long steps, sensor `degraded` or `no_data`, and **events the model emits** (`avis_event("lane change started")`). Clicking a marker shows what happened, when and in which host. **Pause on marker**: the developer chooses marker types (for example contacts, leaving the drivable area, host faults, or a model's own events) that pause the run as soon as they occur, so the moment can be inspected while it's on screen. That's what makes a two-minute run inspectable without rewinding.
+A timeline under the viewport, with markers for contacts (§8.1), **leaving and re-entering the drivable area** (a wheel on ground that isn't drivable, such as a sidewalk), host faults and warnings, long steps, sensor `degraded` or `no_data`, and **events the model emits** (an `event("lane change started")` call in the model API). Clicking a marker shows what happened, when and in which host. **Pause on marker**: the developer chooses marker types (for example contacts, leaving the drivable area, host faults, or a model's own events) that pause the run as soon as they occur, so the moment can be inspected while it's on screen. That's what makes a two-minute run inspectable without rewinding.
 
 ### 9.6 Side by side and checking sensors
 
@@ -496,15 +499,15 @@ The deferral rules in [02 §6.1](design/02-communication.md#61-driver-state-mach
 ### 10.2 Determinism and recording
 
 - Determinism matters more, not less, in a visual tool: *"run it again and look at the same moment"* (§9.7) only works if the run is the same. The definition in [03 §6](design/03-simulation-core.md#6-determinism-rules) extends naturally: same scenario, packs, World binary and Driver Host binaries (with their built-in models) → identical results. The World must process host replies in **host-id order**, never arrival order, when composing state `k`.
-- Seeds: one per host, `SplitMix64(scenario.random_seed, hash(host_id))`, then per module as today. Sensor noise models get their own seeds from the World's.
+- Seeds: one per host, `SplitMix64(scenario.random_seed, hash(host_id))`, handed to the host's model. Sensor noise gets its own seed per sensor, from the host id and the sensor name ([API §4.2](idea-driver-world-api.md#42-subscription-lifecycle)).
 - `--record-hashes` ([03 §6](design/03-simulation-core.md#6-determinism-rules)) on both World and hosts; `avis-hashdiff` ([13 §6](design/13-build-and-quality.md#6-testing-strategy)) compares per process.
 - **Recording stays deferred.** Recording and replay without a Driver are deferred ([00 §3](design/00-overview.md#3-scope-of-iteration-1), D-54). Both stay deferred, with rewinding (§9.3). Two kinds would be within reach later: (a) a **saved run**, the Workbench's scene stream written to disk, which a developer can open later without a World or host (it needs the history of §9.3 A); and (b) the **World–host boundary** per step (vehicle reports in, sensor samples out), which lets a host be re-run against a recorded World for debugging a model offline.
 
 ### 10.3 Multiple hosts and vehicles
 
 A-11 allows one Driver and one shadow vehicle; the protocol already carries `driver_id` ([01 §3](design/01-system-architecture.md#3-deployment)). For several hosts:
-- **Entity ids**: today the top 8 bits are the source (host, perception, vehicle model, [02 §5.7](design/02-communication.md#57-common-types)). With several hosts publishing, the id needs a host index too, e.g. bits 63–56 source, 55–48 host index, 47–0 local id. The World assigns host indices at load in scenario order.
-- **Vehicles per host**: one, or allow a host to own several (a fleet planner)? **Recommended:** one vehicle per host in the protocol for now, but name the field `vehicles[]` so it can grow.
+- **Entity ids**: today the top 8 bits are the source ([02 §5.7](design/02-communication.md#57-common-types)). With several hosts publishing, the id needs a host index too, e.g. bits 63–56 source, 55–48 host index, 47–0 local id. The World assigns host indices at load in scenario order.
+- **Vehicles per host**: **Decision: exactly one**, with a single `vehicle_state` field in `advance`'s reply. A host that drives several vehicles (a fleet or platoon model) would need a major version of the World–host protocol (§10.5); it isn't planned.
 - **Visibility groups** (§9.6): which hosted vehicles each host's sensors and contacts see. Default: all.
 - **Phase-2 parallelism**: hosts run concurrently; the World waits for all. A slow host slows everyone (silent slowdown).
 - **The primary vehicle** for the follow camera ([02 §5.8.1](design/02-communication.md#581-entity_update) `primary` flag): one per host, the Workbench offers a picker.
@@ -513,7 +516,7 @@ A-11 allows one Driver and one shadow vehicle; the protocol already carries `dri
 
 - A **sample's time** is its capture time. Synthetic sensors capture exactly at `t_k` (or at a configured phase offset).
 - **Rates**: a subscription carries a rate; the World delivers on the steps where a capture falls. With `Δt` = 20 ms and 10 Hz, most steps carry nothing, as today.
-- **Compute latency**: in lockstep, host compute takes zero simulated time. That's deterministic but optimistic. Option: a per-host `actuation_delay` (whole steps), so the command decided at `t_k` applies from `t_{k+d}`. Recommended as an optional host parameter, default 0.
+- **Compute latency**: in lockstep, host compute takes zero simulated time. That's deterministic but optimistic. **Decision:** an optional `actuation_delay` in the host setup, in whole steps, default 0, so a decision made in `observe` at `t_k` takes effect in the model's motion from `t_{k+d}`. The model owns its motion, so there's no Avis command to hold back: the Driver Host passes the delay to the model through the model interface, and the model applies it, with a small helper in the model library that buffers its decisions. A delay other than 0 is shown in the host panel. Delays from real compute time are ruled out: they'd make runs non-deterministic.
 - **Lidar sweep duration and rolling shutter**: ignored at first; the API has room for them (`capture_time` plus an optional `capture_end_time`), and a ray-cast lidar can model the sweep exactly once it matters.
 - **Pose time**: phase-1 reports are poses **at** `t_k`, not "latest". The World rejects a report whose time isn't `t_k`.
 - **Recorded actors** are interpolated from their tracks to `t_k`: linearly for position, slerp for orientation, never snapped to the mesh (§14 row 25).
@@ -526,7 +529,7 @@ There are now several contracts with different audiences:
 |---|---|---|
 | Workbench ↔ World control | Avis binaries | `protocol_major/minor` as [02 §4](design/02-communication.md#4-message-framing): append-only fields, major mismatch refused |
 | Workbench ↔ Host configuration | Avis binaries | Same header, same rule |
-| **World ↔ Host lockstep and sensor API** | Avis World vs. possibly third-party hosts (§11) | Its **own** major/minor, negotiated in `connect`. This is the one that becomes a public API, so it deserves stricter care: a stable sensor payload format per kind, capability flags instead of version checks where possible. |
+| **World ↔ Host lockstep and sensor API** | Avis World vs. the Driver Host | Its **own** major/minor, negotiated in `connect`: append-only fields, a stable sensor payload format per kind, capability flags instead of version checks where possible. It's Avis-internal (§11), so it doesn't need an IDL (row 18); it's also the contract own-process models would speak if they ever come. |
 | Debug and signal stream | Host vs. Workbench | Part of the scene stream's version; layer names and signal names are free text, never interpreted |
 | Model interface | Driver Host vs. its built-in models | Internal C++ interface: no ABI to keep stable (§11) |
 | Sensor-model parameters | World vs. scenario | Parameter schemas, as for driving models ([05 §5.8](design/05-driver.md#58-parameter-schema), D-49) |
@@ -537,7 +540,7 @@ Q-10 assumes a trusted lab LAN. The split adds a process that **accepts poses** 
 
 ### 10.7 Process lifecycle and developer friction
 
-Three processes to start by hand is friction for the single-machine case ([01 §3](design/01-system-architecture.md#3-deployment), topology 1), and friction matters more in a tool built for quick iteration (§9.7). Options: a tiny launcher script; a Workbench option *"start a local World and Host"* that spawns them with the right configuration; or a **combined local build** that runs World and Host in one process with Zenoh in-process (same protocol, no network). **Recommended:** the Workbench option, with a launcher script as the first step towards it; the combined build is attractive for debugging but halves the fault isolation (a model crash takes the World down too), so it should be opt-in.
+Three processes to start by hand is friction for the single-machine case ([01 §3](design/01-system-architecture.md#3-deployment), topology 1), and friction matters more in a tool built for quick iteration (§9.7). Options: a tiny launcher script; a Workbench option *"start a local World and Host"* that spawns them with the right configuration; or a **combined local build** that runs World and Host in one process with Zenoh in-process (same protocol, no network). **Decision: the Workbench starts local processes, from the start** (no launcher script first). An option in the Workbench, *"start a local World and Driver Host"*, spawns them with matching local configurations, binds them (§4), collects their logs into the log panel, stops them with the session, and restarts the Driver Host when its binary has changed since the last run, so the rebuild loop of §9.7 needs no terminal. Remote Worlds and hosts are still found by scouting and bound as before. The combined build isn't planned: it halves the fault isolation (a model crash takes the World down too).
 
 ### 10.8 How the Workbench observes everything
 
@@ -557,7 +560,7 @@ Two kinds of source produce scene content now: the World (world state: the stati
 - **What it no longer loads per run**: point-cloud tiles, ground tiles and static boxes ([04 §4.6](design/04-scenario-and-dataset.md#46-point-cloud-tiles-avt-avp), [§4.6a](design/04-scenario-and-dataset.md#46a-ground-tiles-avt-avg)): they're conversion inputs. Sequence packs are read only for recorded frames (the recorded-trajectory model, §7.2 C) and sensor checks (§9.6). The `avis::dataset` readers ([04](design/04-scenario-and-dataset.md)) stay library code, used by both the World and the conversion tools.
 - **The oracle** ([05 §4](design/05-driver.md#4-built-in-perception-ground-truth-oracle)) becomes the privileged **`ideal_objects` request** ([API §4.3](idea-driver-world-api.md#43-world-services-and-privileged-queries)), not a sensor: a model asks for objects when it wants them, and the World answers from its own state at the latest composed step. Its occlusion test casts rays against the mesh instead of today's recorded lidar points; with `occlusion: none` and no range limit it gives the exact world. The name drops "ground truth": there's no recorded truth to compare with any more, only the simulation's own state. Learned perception stays a host module.
 - **Capabilities** (`boxes`, `semantics`, D-51) become properties of the world, recorded in its manifest by the conversion: a world built from a recording without boxes (for example KITTI-360's test sequences, or an own recording without a tracker) has no recorded actors; one without labels gets its drivable faces from the conversion's fallbacks ([world doc §2.5](idea-world.md#25-what-happens-when-something-is-missing)).
-- **Frames**: everything at run time is in the run frame, an ENU frame anchored at the quadtree cell of the first spawn ([world doc §3.4](idea-world.md#34-the-standard-in-one-table)). The World reports the run frame's anchor cell, its WGS84 origin and the datum in `describe` and at load, so hosts and the Workbench can convert to and from GNSS coordinates with the shared `avis::geo` component.
+- **Frames**: everything at run time is in the run frame, an ENU frame anchored at the quadtree cell of the first spawn ([world doc §3.4](idea-world.md#34-the-standard-in-one-table)). The run frame exists only once a scenario is loaded, so the World reports it in its **`load` reply** and in `world_info` during the run, and hosts get it with their own `load`: its anchor cell, WGS84 origin and datum, so hosts and the Workbench can convert to and from GNSS coordinates with the shared `avis::geo` component. `describe` reports only what doesn't depend on a run: the World's identity, the worlds it can serve with their extents, its sensor models, world services and privileged requests, and the datum.
 - **Run end**: `end_of_data` and `step_count` are the World's ([02 §6.2](design/02-communication.md#62-rules) rule 6), from the scenario's duration (§7.3).
 
 ### 10.10 Smaller gaps
@@ -614,7 +617,7 @@ Today: plug-ins, C ABI, in-process (D-06, A-08, [05 §5](design/05-driver.md#5-p
 | D-02: open-loop replay, model drives a shadow vehicle | **Replaced**: closed loop at the hosted vehicle's pose; the recording is world content (§7.2). |
 | A-28, [00 §3](design/00-overview.md#3-scope-of-iteration-1): no synthetic sensors; closed loop out of scope | **Reversed**: synthetic sensors are required from the first run (ray-cast lidar, ideal GNSS/IMU, plus the `ideal_objects` request), and closed loop is the only mode (§7.2). |
 | [00 §3](design/00-overview.md#3-scope-of-iteration-1): rewinding out of scope | **Unchanged**: rewinding stays out of scope (§9.3); pause on marker (§9.5) covers stopping at the moment of interest. |
-| D-08: no camera images in the Workbench | Unchanged until camera sensors exist; then a sensor subscription plus a panel, without a protocol change (§9.2). |
+| D-08: no camera images in the Workbench | **Changed** in this iteration: cameras are milestone 2 (§13.1), and their images show in a panel fed by the host's camera key, without a protocol change (§9.2). |
 | Q-08, [08 §8.2](design/08-scene-management.md#82-trails): trails show where the shadow drifts from the recorded path | Trails stay, for the hosted vehicle's own path; the drift reading goes away. |
 | A-11: one Driver per session, one shadow vehicle | **Extended** to several hosts (§10.3). The id layout of [02 §5.7](design/02-communication.md#57-common-types) (A-48) changes. |
 | [02 §2](design/02-communication.md#2-zenoh-topology-and-discovery), A-53: the Workbench scouts and binds one Driver | **Reused** pattern for World and hosts (§4, option A). |
@@ -655,8 +658,8 @@ Nothing of the Driver is implemented yet beyond the prototype, and the Workbench
 
 | Step | What | Touches |
 |---|---|---|
-| M0 | Choose: purpose and no ego/shadow (§1.1, §7.2), the mesh world ([world doc §1.1](idea-world.md#11-the-world-a-geo-referenced-triangle-mesh)), reference frames and the quadtree index ([world doc §3.4](idea-world.md#34-the-standard-in-one-table)), names (§6), step order (§3.2), binding (§4), observation (§10.8), first sensor set (§7.2), no rewinding (§9.3), transport (API document §6), model packaging (§11), and the remaining decisions of §14 and [world doc §7.3](idea-world.md#73-decisions-to-make-before-the-design-documents). Record them as D-entries in 99; retire D-02 and A-28. | 99 |
-| M1 | Rename the Visualizer to Workbench in code, CMake and documents in one mechanical commit (§6.3). Rewrite the system documents: 00 (purpose, scope, glossary), 01 (three processes, config), 02 split into a Workbench–World part and a World–Host part (or a new 02a), 03 (stepping and pause on marker), 04 scenario schema 2. | 00, 01, 02, 03, 04 |
+| M0 | Choose: purpose and no ego/shadow (§1.1, §7.2), the mesh world ([world doc §1.1](idea-world.md#11-the-world-a-geo-referenced-triangle-mesh)), reference frames and the quadtree index ([world doc §3.4](idea-world.md#34-the-standard-in-one-table)), names (§6), step order (§3.2), binding (§4), observation (§10.8), first sensor set (§7.2), no rewinding (§9.3), transport (API document §6), model packaging (§11), and the remaining decisions of §14 and [world doc §7.3](idea-world.md#73-decisions). Record them as D-entries in 99; retire D-02 and A-28. | 99 |
+| M1 | ~~Rename the Visualizer to Workbench~~ (done, §6.3). Rewrite the system documents: 00 (purpose, scope, glossary), 01 (three processes, config), 02 split into a Workbench–World part and a World–Host part (or a new 02a), 03 (stepping and pause on marker), 04 scenario schema 2. | 00, 01, 02, 03, 04 |
 | M2 | Add a world document (the mesh world, its format and the conversion pipeline). Split 05 into a World document (loading the world, actors, routes, ground, contacts, sensor models) and a host document (model interface and registry, belief, debug API). | new world doc; 05 → two docs |
 | M3 | Task 13 (network) needs little change: the wrapper, framing and serializer (13.1–13.10) are unaffected; the catalogue and the fake Driver change into World/host catalogues and fakes. | tasks/13 |
 | M4 | Tasks 14 and 15: the clock is unchanged; the scenario model gets schema 2 and the protocol mapping splits per section. | tasks/14, tasks/15 |
@@ -672,7 +675,7 @@ The next iteration is built in **milestones**, each ending in something a develo
 
 | Milestone | Delivers | Steps |
 |---|---|---|
-| **1. The first end-to-end run** | A lane follower driving the recorded route through the KITTI-360 mesh world: GPU lidar, `ideal_objects`, `ideal_gnss_imu`, `ground` and contacts, inspected with debug layers, signals, the timeline and pause on marker | M0–M7, [world doc §8](idea-world.md#8-roadmap) R0–R3 |
+| **1. The first end-to-end run** | A lane follower driving the recorded route through the KITTI-360 mesh world: GPU lidar, `ideal_objects`, `ideal_gnss_imu`, `ground` and contacts, inspected with debug layers, signals, the timeline and pause on marker | M0–M7, [world doc §8](idea-world.md#8-roadmap) R0–R3; needs KITTI-360's `data_poses` downloaded |
 | **2. Cameras** | Textured mesh tiles and the rasterised camera sensor model, with the deterministic render profile; needs KITTI-360's `data_2d_raw` downloaded | R4 |
 | **3. The compute path on raw data** | Every ingest stage in `compute` mode, tested on KITTI-360's raw data in steps T1–T5; can start in parallel once R0 exists | R5 |
 | **4. Dynamic actors from removed objects** | Moving objects removed during reconstruction become actors with tracks, also for recordings without annotated boxes | R6 |
@@ -686,9 +689,9 @@ The order after milestone 1 can change with what that run teaches. **Not in this
 
 ---
 
-## 14. Decisions to make
+## 14. Decisions
 
-| # | Decision | Options | Recommendation |
+| # | Decision | Options | Outcome |
 |---|---|---|---|
 | 1 | Purpose and vehicles | Visual development tool without ego/shadow / keep open-loop replay with a shadow vehicle (§1.1) | **Decided:** visual tool, no ego or shadow vehicle |
 | 2 | What the world is | Geo-referenced triangle mesh built from the dataset / point cloud and ground tiles as today ([world doc §1.1](idea-world.md#11-the-world-a-geo-referenced-triangle-mesh)) | **Decided:** triangle mesh, used for driving, sensing and viewing |
@@ -717,7 +720,7 @@ The order after milestone 1 can change with what that run teaches. **Not in this
 | 25 | Recorded actors on the mesh (§7.2) | Height from the recorded box / snapped to the mesh | **Decided:** the recorded pose, never snapped; interpolated linearly for position and with slerp for orientation; stationary actors keep their one recorded pose. The conversion measures each actor's height offset against the mesh's ground below it, flags offsets over a threshold (for example 10 cm), including stationary actors on hole-filled road, and stores the offsets in the world asset pack for the Workbench to show |
 | 26 | World queries during `advance` (§3.2, [API §4.4](idea-driver-world-api.md#44-world-information-for-driving-models)) | One request per point / one batched request per step, plus the corridor ground mesh / a local ground cache in the Driver Host | **Decided:** one batched `ground` request per step with all of a model's points (one round trip per host per step, about 0.1–0.3 ms on one machine and 1–3 ms on a LAN); models that need many dependent samples within a step (internal sub-steps, their own contact solving) fetch the corridor ground mesh once and probe it themselves. The ground rule runs only in the World; a local cache in the Driver Host could be added later without changing the model interface |
 | 27 | Shape of a driving model (§11) | One model per host / a chain of models with defined handovers (perception, planning, control, as in [05 §3](design/05-driver.md#3-step-pipeline)) | **Decided:** one model per host, named by a single `model:` entry in the host setup and built from parts inside as its author likes; shared stages are shared C++ libraries, and debug layers show each stage |
-| 28 | Scope of the next iteration ([00 §3](design/00-overview.md#3-scope-of-iteration-1)) | Up to the first end-to-end run / smaller / larger / everything | **Decided:** five milestones (§13): the first end-to-end run (M0–M7, R0–R3), cameras (R4), the compute path on raw data (R5), dynamic actors from removed objects (R6), fusing several drives (R7). Not in it: a second host with ghosts, and worlds from own recordings. Record the scope in 00 §3, and new D-entries in 99 for the decisions it supersedes (D-02, D-06, D-36, D-44 to D-49, D-51, D-52, D-54, A-01, A-11, A-12, A-28) |
+| 28 | Scope of the next iteration ([00 §3](design/00-overview.md#3-scope-of-iteration-1)) | Up to the first end-to-end run / smaller / larger / everything | **Decided:** five milestones (§13): the first end-to-end run (M0–M7, R0–R3), cameras (R4), the compute path on raw data (R5), dynamic actors from removed objects (R6), fusing several drives (R7). Not in it: a second host with ghosts, and worlds from own recordings. Record the scope in 00 §3, and new D-entries in 99 for the decisions it supersedes (D-02, D-06, D-08, D-36, D-44 to D-49, D-51, D-52, D-54, A-01, A-11, A-12, A-28) |
 | 29 | Perfect perception ([API §4.3](idea-driver-world-api.md#43-world-services-and-privileged-queries)) | A privileged `object_list` sensor / a privileged request | **Decided:** the `ideal_objects` request, not a sensor; it replaces both the oracle and the exact-actors view |
 | 30 | Radar ([API §2.1](idea-driver-world-api.md#21-sensor-kinds-the-fixed-set)) | Specify the kind, no model / ship `box_radar` / drop the kind | **Decided:** no `radar` kind until a model needs it; adding it later is an append-only API change |
 | 31 | Sensors on other vehicles ([API §3](idea-driver-world-api.md#3-sensor-models-and-pose-binding)) | `actor` binding for the Workbench only / for everyone, privileged / no `actor` binding | **Decided:** no `actor` binding, for hosts or the Workbench; chase views come from the Workbench's renderer, other viewpoints from a one-shot `capture` at a `world` pose |
@@ -727,5 +730,13 @@ The order after milestone 1 can change with what that run teaches. **Not in this
 | 35 | When to verify Zenoh shared memory on Windows ([API §6.3](idea-driver-world-api.md#63-recommendation)) | Before the design / before the World is built, design for plain Zenoh with a switch / drop shared memory | **Decided:** design for plain Zenoh with shared memory behind a switch; the spike runs at the start of M6 |
 | 36 | Who may use the non-sensor requests ([API §4.3](idea-driver-world-api.md#43-world-services-and-privileged-queries)) | All allowed and marked / all off unless enabled / two groups | **Decided:** two groups. World services (`ground`, `route`, `world_info`, later `map`) always available and not privileged; privileged requests (`world_geometry`, `tile`, `ideal_objects`) allowed by default, marked, switchable off per host |
 | 37 | Textures in `tile` replies ([API §4.4](idea-driver-world-api.md#44-world-information-for-driving-models)) | None / on request / always | **Decided:** none; geometry and per-face attributes only |
+| 38 | Sensor samples in the Workbench's commit (§9.2) | 3D samples wait, camera panels don't / nothing waits / everything waits | **Decided:** the Workbench waits for the lockstep samples it shows in 3D, listed per sensor key in `step_result`; camera panels show frames as they arrive |
+| 39 | Vehicles per host (§10.3) | One, with a list field / one, a single field / several now | **Decided:** exactly one, with a single `vehicle_state` field; several would need a major protocol version |
+| 40 | Compute latency (§10.4) | `actuation_delay` in whole steps / left to each model / real compute time | **Decided:** optional `actuation_delay` in the host setup, whole steps, default 0, passed to the model and applied by it through a library helper; shown in the host panel |
+| 41 | Starting processes on one machine (§10.7) | Launcher script / the Workbench starts them / combined build | **Decided:** the Workbench starts a local World and Driver Host from the start, binds them, collects their logs and restarts the Driver Host after a rebuild; no launcher script, no combined build |
+| 42 | One-shot `capture` ([API §4.1](idea-driver-world-api.md#41-options)) | None / anyone / Workbench and tools only | **Decided:** Workbench and offline tools only, refused for hosts; non-lockstep, never part of a commit |
+| 43 | What sensors see of a hosted vehicle (§8.1) | The contact mesh for everything / a separate display model / boxes | **Decided:** lidar and `ideal_objects` occlusion use the contact mesh; cameras and the Workbench use an optional textured display model, with the contact mesh as fallback; a vehicle's own sensors skip their own vehicle unless `see_own_vehicle: true` |
+| 44 | When the run frame is announced (§10.9) | In the `load` reply and `world_info` / a fixed run frame per world in `describe` | **Decided:** in the `load` reply and `world_info`; `describe` carries only what doesn't depend on a run |
+| 45 | `ideal_objects` occlusion beyond the active set ([API §4.3](idea-driver-world-api.md#43-world-services-and-privileged-queries)) | Clamp the range to `R` and report it / load tiles along the rays / no occlusion beyond `R` | **Decided:** with `occlusion: mesh` the effective range is at most `R`, reported in the reply with a diagnostic; a world setup can raise `R`; `occlusion: none` stays unlimited |
 
-The decisions for the conversion and the world format (tile cutting, surface parameters, the class table, the trajectory pipeline, reflectivity, world versioning) are in [world doc §7.3](idea-world.md#73-decisions-to-make-before-the-design-documents). Rows 21 to 23 and 26, and world doc §7.3 rows 1, 3 and 6, change a data format or a protocol, so they should be settled first.
+The decisions for the conversion and the world format (tile cutting, surface parameters, the class table, the trajectory pipeline, reflectivity, world versioning, and the questions settled after them) are in [world doc §7.3](idea-world.md#73-decisions).

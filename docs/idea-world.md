@@ -2,11 +2,11 @@
 
 | | |
 |---|---|
-| Status | **Proposal**, for discussion. It changes nothing in `docs/design/` or `docs/tasks/`. |
+| Status | **Proposal, decisions made**: every option in this document is decided (§7.3, and [main doc §14](idea-driver-elaborated.md#14-decisions) for the run-time side). It changes nothing in `docs/design/` or `docs/tasks/`; the design documents are written from it ([main doc §13](idea-driver-elaborated.md#13-migration-path)). |
 | Goal | Take a dataset with camera images, lidar, IMU and GNSS, and convert it into a **geo-referenced 3D world made of triangles**. That mesh is the world the driving models travel through: they drive on it, their sensors sense it, and the Workbench shows it. |
 | Read with | [`idea-driver-elaborated.md`](idea-driver-elaborated.md) (how a run uses the world), [`idea-driver-world-api.md`](idea-driver-world-api.md), [04](design/04-scenario-and-dataset.md), [05](design/05-driver.md), [09](design/09-rhi.md), [11](design/11-renderer.md) |
 
-This is the central idea of the proposal set: **a recording goes in, a triangle-mesh world comes out, and models drive in that world.** The split proposal ([`idea-driver-elaborated.md`](idea-driver-elaborated.md)) describes the run-time side: the World application that holds the mesh, and the Driver Hosts whose models move through it. This document describes the world itself and how it's made. It defines what the world is (§1.1), lays out the conversion pipeline with options per stage (§2 to §5), including the reference frames and the global index every part of Avis shares (§3), describes how the run-time applications use the mesh (§6), lists the decisions worth making **now**, because they cost little today and a lot later (§7), and ends with a staged roadmap (§8).
+This is the central idea of the proposal set: **a recording goes in, a triangle-mesh world comes out, and models drive in that world.** The split proposal ([`idea-driver-elaborated.md`](idea-driver-elaborated.md)) describes the run-time side: the World application that holds the mesh, and the Driver Hosts whose models move through it. This document describes the world itself and how it's made. It defines what the world is (§1.1), lays out the conversion pipeline with options per stage (§2 to §5), including the reference frames and the global index every part of Avis shares (§3), describes how the run-time applications use the mesh (§6), lists what costs little now and a lot later, with every decision taken (§7), and ends with a staged roadmap (§8).
 
 The short version: the world is a set of **geo-referenced triangle-mesh tiles** with per-face attributes (semantic class, reflectivity, texture), built offline from the recording. Everything at run time uses that one representation: the ground a vehicle drives on and the contacts it makes (plain geometry on the triangles, no physics engine), every sensor model (rays cast against the triangles for lidar, the textured triangles rasterised for cameras, and the same rays for radar if a radar kind is added later), and the Workbench's view. Point clouds, ground grids and annotation boxes are **inputs** to the conversion, not world content. The conversion is **dataset-independent and configurable** (§2): KITTI-360 is the first source it's configured for, not the template it's built around, and own recordings are a second configuration of the same pipeline. The recording's moving objects become actors that move on the mesh, and its images and sweeps are kept to check the sensor models against (§6.5).
 
@@ -28,7 +28,7 @@ The short version: the world is a set of **geo-referenced triangle-mesh tiles** 
 
 What travelling *through* the world means at run time ([main doc §7](idea-driver-elaborated.md#7-vehicles-poses-and-the-dataset), [§8](idea-driver-elaborated.md#8-things-the-world-must-offer-besides-sensors)):
 - **Ground**: the height and normal under a wheel or a vehicle is a ray cast downwards onto the ground faces, drivable or not, so a wheel on a sidewalk still stands on something; the answer says whether the face is drivable. Bridges and overpasses work, because the mesh isn't 2.5D.
-- **Contacts**: a vehicle's box against nearby triangles and against other actors, as plain geometry.
+- **Contacts**: a vehicle's contact mesh against nearby obstacle faces and against other actors, as plain geometry ([main doc §8.1](idea-driver-elaborated.md#81-contacts)).
 - **Leaving the world**: where the mesh ends (the edge of what was recorded), the ground query reports "no ground" and the Workbench shows the boundary. The mesh only covers what the recording saw (§1.3).
 - **Coordinates**: vehicle poses are `f64` in the run frame, and geometry is `f32` in the same frame (§3.5). Any WGS84 position converts to the world frame and back, so a model can be given GNSS coordinates, and a route can come from a map.
 
@@ -160,7 +160,7 @@ Each stage also lists the **channels it needs** and the **fallbacks** it has whe
 | Target-based calibration (checkerboards, AprilTags) | Own rig, done once per mounting; its own small tool producing a `rig.yaml` |
 | Targetless refinement (lidar–camera edge or mutual-information alignment, hand–eye for the IMU) | Fixing small drifts, per recording |
 
-**Recommended:** provided or target-based calibration as input, plus an optional targetless refinement stage (mode `refine`) that reports its correction instead of silently applying it.
+**Decision:** provided or target-based calibration as input, plus an optional targetless refinement stage (mode `refine`) that **reports** its correction and applies it only when the configuration says so. In this iteration KITTI-360's calibration is provided; the `refine` stage is tested on KITTI-360's raw data as part of the compute path (milestone 3, R5). The target-based calibration tool waits for the rig, like the own-recording adapter (§7.3 row 14).
 
 ### 2.8 Pipeline configuration, and testing it with only KITTI-360
 
@@ -186,7 +186,7 @@ rig:      rigs/car1.yaml
 stages:
   time_sync:   { mode: compute }
   calibration: { mode: refine }
-  trajectory:  { mode: compute, method: lio_gnss_loop_closure }
+  trajectory:  { mode: compute, method: icp_gnss_loop_closure }   # §3.1
   dynamic_removal: { mode: compute, methods: [segmenter, free_space] }
   surface:     { method: tsdf, voxel: { near: 0.05m, middle: 0.08m, far: 0.16m } }   # bands of §4.2
   appearance:  { textures: true, semantics: compute, privacy_blur: true }
@@ -196,9 +196,9 @@ With only KITTI-360 at hand, the risk is that the compute path and every fallbac
 
 1. **KITTI-360 as an own recording.** A third configuration that sets every stage to `compute` and declares no provided products: raw sweeps, the OXTS stream as `ins`, images. The pipeline must then produce poses, clouds and labels itself, and the provided products become something to **look at side by side** with the computed ones in the Workbench. This is how the own-recording path gets built now; §2.9 makes it concrete.
 2. **Degraded variants.** Configuration switches that hide channels to exercise the fallbacks of §2.5: drop per-point time and rings, drop the fisheyes or all cameras, use one lidar only, subsample the lidar to 32 or 16 rings, add noise or dropouts to GNSS, cut boxes and labels. Each variant should still produce a world, and the plan step should say which fallbacks it used.
-3. **Recordings from Avis itself.** Once the World simulates sensors on a mesh, a drive through a world can be recorded with a **different rig** (another lidar pattern, other camera models, raw IMU and GNSS with noise) and fed back through an `avis_recording` adapter. That's a recording whose rig looks nothing like KITTI-360's, available before any own car exists.
+3. **Recordings from Avis itself, later.** Once runs can be recorded at the World–host boundary ([main doc §10.2](idea-driver-elaborated.md#102-determinism-and-recording), deferred), a drive through a world could be recorded with a **different rig** (another lidar pattern, other camera models, raw IMU and GNSS with noise) and fed back through an `avis_recording` adapter: a rig that looks nothing like KITTI-360's, before any own car exists. Not available in this iteration, because recording is deferred.
 
-**Recommended:** build the first world with `kitti360_provided`, then make (1) a standing configuration (§2.9) and run (2) as part of the tool's tests, so every fallback has at least one test that uses it.
+**Decision:** build the first world with `kitti360_provided`; keep (1) as a standing configuration, run in steps T1 to T5 during milestone 3 (§2.9); run (2) in the tool's automated tests on a short KITTI-360 window (for example 100 sweeps), where each variant must still produce a world and the plan step must name the fallbacks it used, so every fallback has at least one test that uses it; (3) follows once recording exists. The short window can't show drift over long distances; that stays the job of (1).
 
 ### 2.9 Testing the full pipeline on raw KITTI-360 data
 
@@ -225,7 +225,7 @@ The adapter gets a switch, `products: none`, which declares nothing as provided 
 |---|---|
 | Per-point lidar time | Time spread by azimuth over the sweep, from the point order |
 | Lidar ring | Derived from the elevation angle with the HDL-64E's nominal beam table (no per-unit beam calibration is included) |
-| Raw IMU | The INS solution's accelerations and angular rates at 100 Hz. These are filtered, bias-compensated outputs, so this is weaker than a raw IMU but usable for lidar-inertial odometry |
+| Raw IMU | The INS solution's accelerations and angular rates at 100 Hz. These are filtered, bias-compensated outputs, weaker than a raw IMU; the ICP odometry uses them only as its initial guess and for roll and pitch priors (§3.1) |
 | Raw GNSS | INS positions with their reported accuracy as absolute factors |
 | Labels | A segmenter (2D on images, 3D on sweeps) |
 | Boxes | Free-space carving, plus a detector and tracker for actors |
@@ -243,7 +243,7 @@ stages:
   time_sync:   { mode: compute }                   # estimate lidar–INS and camera–lidar offsets
   calibration: { mode: provided }
   deskew:      { mode: compute, point_time: azimuth }
-  trajectory:  { mode: compute, method: lio_gnss_loop_closure, imu: ins }
+  trajectory:  { mode: compute, method: icp_gnss_loop_closure, initial_guess: ins }   # §3.1
   dynamic_removal: { mode: compute, methods: [free_space, segmenter], movable_classes: default }
   surface:     { method: tsdf, voxel: { near: 0.05m, middle: 0.08m, far: 0.16m } }   # bands of §4.2
   appearance:  { textures: true, semantics: compute }
@@ -298,7 +298,7 @@ The mesh is only as good as the poses: a 10 cm pose error doubles walls.
 | Pose-graph optimiser | **GTSAM**, through its maintained Python wheels |
 | Factors | ICP odometry between consecutive sweeps; GNSS positions weighted by their reported accuracy; roll and pitch priors from the INS; loop closures with a robust kernel, so one bad match can't bend the whole drive. Fusing several drives (§4.4) adds inter-drive loop closures to the same graph. |
 
-**Dependency policy**, for all of Avis: **offline tools** may use heavy dependencies through Python packages (Open3D, VDBFusion, GTSAM, KISS-ICP, segmenters); **run-time applications and libraries** (World, Driver Host, Workbench, `avis::*`) stay lean, and a new dependency there needs an explicit decision. It's the rule behind the custom quadtree instead of S2 (§3.3) and Avis's own BVH instead of Embree ([main doc §14](idea-driver-elaborated.md#14-decisions-to-make) row 20).
+**Dependency policy**, for all of Avis: **offline tools** may use heavy dependencies through Python packages (Open3D, VDBFusion, GTSAM, KISS-ICP, segmenters); **run-time applications and libraries** (World, Driver Host, Workbench, `avis::*`) stay lean, and a new dependency there needs an explicit decision. It's the rule behind the custom quadtree instead of S2 (§3.3) and Avis's own BVH instead of Embree ([main doc §14](idea-driver-elaborated.md#14-decisions) row 20).
 
 ### 3.2 Reference frame
 
@@ -320,7 +320,7 @@ The frames have to be the same in every part of Avis: the conversion tools, the 
 - **Height datum.** Ellipsoidal height (WGS84) is what GNSS gives and is consistent everywhere. Geoid height ("above sea level", EGM2008 or a national model such as DHHN2016 in Germany) is what maps show. In Karlsruhe the two differ by about 48 m, so mixing them silently puts a world tens of metres off a map.
 - **Geodetic datum and epoch.** WGS84 / ITRF and the European ETRS89 move apart with the continents, about 2.5 cm a year (about 0.9 m since 1989). That's visible when merging recordings made years apart or aligning with European maps.
 
-**Recommended standard:**
+**Decision: the standard** (main doc §14 row 3):
 1. **Reference**: geodetic coordinates on the WGS84 ellipsoid, realised as **ITRF2020 at a fixed reference epoch** (2020.0) for everything stored globally. A recording keeps its own epoch in its manifest; the conversion corrects plate motion with the ITRF2020 plate-motion model when recordings years apart are merged (until then the correction can be left off, but the epochs are recorded from the start). Heights are **ellipsoidal**; a geoid model id is stored only for showing heights to people and for map import and export.
 2. **Working frames are all ENU** (x east, y north, z up, right-handed): an **anchor frame** per index cell for storage (§3.3), and one **run frame** per run for computation (§3.3). The run frame's origin is also the origin for `f32` work; there's no separate run origin (§3.5).
 3. **Map projections** (UTM, national grids, a source's own frame such as KITTI-360's Mercator) appear **only at the boundary**: adapters convert from them at ingest (§2.3), and map import or export converts to them. Never inside Avis.
@@ -359,7 +359,7 @@ It doesn't align recordings by itself: whether two drives' meshes line up still 
 | Geodetic (equal-angle lat/lon) | Latitude and longitude ranges halved per level | Simplest of all; edges are meridians and parallels | Cells aren't square away from the equator (0.66:1 at Karlsruhe); no relation to map tiles |
 | Cube faces (own S2-like) | Six cube faces, each a quadtree, projected onto the sphere | Most uniform sizes worldwide; covers the poles | More maths (face selection, the projection's correction); edges aren't meridians or parallels |
 
-**Recommended base: Web Mercator.** Street-level data never reaches the poles, the size variation with latitude is acceptable for tiles, and meridian and parallel edges make cell bounds easy to reason about. Mercator is used **only to define the cells**, never for geometry: geometry is in ENU (§3.2), so the projection's scale distortion never touches a vertex.
+**Decision: Web Mercator as the base.** Street-level data never reaches the poles, the size variation with latitude is acceptable for tiles, and meridian and parallel edges make cell bounds easy to reason about. Mercator is used **only to define the cells**, never for geometry: geometry is in ENU (§3.2), so the projection's scale distortion never touches a vertex.
 
 **Levels** (Web Mercator, edge length = 40 075 km × cos(latitude) / 2^level):
 
@@ -380,7 +380,7 @@ It doesn't align recordings by itself: whether two drives' meshes line up still 
 
 **Borders without cracks:** tile edges run along meridians and parallels. Over one 25 m tile, a parallel differs from the straight line between its corners by about 0.01 mm, so each tile is cut along straight edges between its corner points: each edge is the **vertical plane** through its two corners that contains the up direction at the edge's midpoint, and a triangle crossing it is cut there. Corners are computed once, in `f64` ECEF, from the cell id; neighbours use the same corners, so their shared edges match in any frame, and the same rule in `avis::geo` decides which tile owns a point on a border. Vertices on a border are snapped to that edge, and the World welds border vertices at load. **Simplification never moves or removes border vertices**, so every LOD of a tile has the same border as its neighbours and tiles at different LODs meet without cracks or skirts.
 
-**The run frame:** a run computes in **one** ENU frame, anchored at the centre of the level-16 cell that contains the first spawn point (or a cell the scenario names). At load, the World transforms each needed tile from its anchor frame into the run frame with one `f64` rigid transform per anchor cell, then works in run-frame coordinates directly (§3.5). Hosts and the Workbench only ever see the run frame. A run stays within **10 km** of its anchor by default (at 10 km, "up" is off by about 0.09°); the World warns beyond that. Moving the anchor during a run (a floating origin) would touch determinism and every process, so it's out of scope.
+**The run frame:** a run computes in **one** ENU frame, anchored at the centre of the level-16 cell that contains the first spawn point (or a cell the scenario names). At load, the World transforms each needed tile from its anchor frame into the run frame with one `f64` rigid transform per anchor cell, then works in run-frame coordinates directly (§3.5). Poses, sensor samples and query answers reach hosts and the Workbench in the run frame; the only exception is mesh tiles, which stay in their anchor frame so they can be cached across runs, with the `anchor_to_run` transform alongside ([API §4.4](idea-driver-world-api.md#44-world-information-for-driving-models)). A run stays within **10 km** of its anchor by default (at 10 km, "up" is off by about 0.09°); the World warns beyond that. Moving the anchor during a run (a floating origin) would touch determinism and every process, so it's out of scope.
 
 **Reconstruction and the index:** the pipeline reconstructs in a working ENU frame per recording region, then cuts the result into leaf tiles and re-expresses each tile in its anchor frame. Fusing several drives happens per anchor cell, in that cell's frame.
 
@@ -393,7 +393,7 @@ It doesn't align recordings by itself: whether two drives' meshes line up still 
 | Run frame | ENU at the anchor of the run's start cell; its origin is the only origin at run time | Everything at run time: poses, sensors, queries, scene stream, rendering | `f64` for poses and tracks, `f32` for geometry (§3.5) |
 | Body frames (vehicle, actor, sensor) | The run frame's convention carried by the body: x forward, y left, z up (§3.5) | Mounts, sensor payloads, model inputs | `f32` within a body |
 
-All conversions (geodetic ↔ ECEF ↔ ENU, cell id ↔ bounds and anchors, datum and epoch shifts, yaw ↔ heading) live in **one small library component** (`avis::geo`, in `include/avis/geo` and `lib/geo`) used by the World and the Workbench. The Python tools implement the same maths in a small module of their own, and both are tested against **one shared set of golden test vectors** (points, cells, anchors, transforms), so C++ and Python can never drift apart. No new dependency is needed; PROJ (through `pyproj`) is useful only in the tools, for converting from map projections at the boundary.
+All conversions (geodetic ↔ ECEF ↔ ENU, cell id ↔ bounds and anchors, datum and epoch shifts, yaw ↔ heading) live in **one small library component** (`avis::geo`, in `include/avis/geo` and `lib/geo`) used by the World, the Driver Host and the Workbench. The Python tools implement the same maths in a small module of their own, and both are tested against **one shared set of golden test vectors** (points, cells, anchors, transforms), so C++ and Python can never drift apart. No new dependency is needed; PROJ (through `pyproj`) is useful only in the tools, for converting from map projections at the boundary.
 
 ### 3.5 One convention, one origin: fewer transformations
 
@@ -417,7 +417,7 @@ The vehicle frame is therefore **the world frame's convention carried by the veh
 | Run frame → run origin `O` (`f64` → `f32` relative) | In the World, the Workbench and the Driver's physics world | **Removed**: the run frame's origin is the `f32` origin |
 | Vehicle → sensor (the mount) | Rigid transform with a convention change for cameras | **Rigid transform only** |
 | Sensor payload → vehicle or run frame | — | **Left to the consumer**: payloads stay in the sensor frame, which is what a real sensor delivers; the header carries the sensor pose in the run frame, so the Workbench applies one transform (on the GPU) and a model applies it only if it wants to |
-| glTF y up → z up | Fixed rotation at import ([00 §4.1](design/00-overview.md#41-coordinate-systems-and-units)) | **Kept** for glTF world tiles, applied once per tile at load (glTF requires y up). A custom tile format could store z up and drop it |
+| glTF y up → z up | Fixed rotation at import ([00 §4.1](design/00-overview.md#41-coordinate-systems-and-units)) | **Kept** for glTF world tiles, applied once per tile at load (glTF requires y up). Everything the World hands out, `tile` replies included, is already z up (§6.1) |
 | Run frame → view and clip space | Per frame on the GPU | Unchanged: that's rendering |
 
 **Precision.** The run frame is anchored at the start cell and a run stays within 10 km of it (§3.3), so run-frame coordinates never exceed about 10 km. At that size an `f32` resolves about 1 mm (0.06 mm at 500 m). Options:
@@ -429,7 +429,7 @@ The vehicle frame is therefore **the world frame's convention carried by the veh
 | C. `f32` everywhere | Poses on the wire `f32` too | Smallest messages | At 10 km a pose is quantised to about 1 mm; slow motion (5 cm/s at a 20 ms step moves 1 mm per step) becomes steppy, and integrating models lose precision; pose messages are tiny anyway |
 | D. `f64` everywhere | Geometry `f64` too | No precision thinking at all | Twice the memory; GPUs and ray-casting libraries are `f32`; conversions come back at those boundaries |
 
-**Recommended: B.** One origin per run, one convention everywhere, `f64` where things move and `f32` where things are drawn or hit by rays. Time stays `int64` nanoseconds ([00 §4.1](design/00-overview.md#41-coordinate-systems-and-units)). Two rules complete it: stored tiles keep an `f64` tile origin with `f32` vertices (so storage is precise anywhere on Earth, §3.3), and the World converts them at load into `f32` run-frame vertices with the anchor-to-run transform. That one load-time step is the only coordinate conversion between storage and simulation.
+**Decision: B.** One origin per run, one convention everywhere, `f64` where things move and `f32` where things are drawn or hit by rays. Time stays `int64` nanoseconds ([00 §4.1](design/00-overview.md#41-coordinate-systems-and-units)). Two rules complete it: stored tiles keep an `f64` tile origin with `f32` vertices (so storage is precise anywhere on Earth, §3.3), and the World converts them at load into `f32` run-frame vertices with the anchor-to-run transform. That one load-time step is the only coordinate conversion between storage and simulation.
 
 ---
 
@@ -446,14 +446,14 @@ The rule works by **class**, not by observed motion. A configurable **movable-cl
 | Remove what **moved** | Free-space carving: a point seen through by later rays is transient | Model-free, comes with TSDF fusion (§4.2); needs many observations |
 | Remove what **could move** (parked vehicles, parked bicycles, standing people) | Boxes of movable classes, where the source provides them (KITTI-360's training sequences annotate parked cars as static boxes, [04 §4.3](design/04-scenario-and-dataset.md#43-box-file-avb)); otherwise a 2D or 3D segmenter for the class, plus a detector for boxes | Free-space carving **can't** do this job: a parked car is never seen through. Without boxes or a segmenter, parked objects stay in the mesh; the plan step (§2.4) warns, and the tile is flagged |
 
-**Recommended:** free-space carving plus class-based removal, always both. A point is removed if it's transient **or** belongs to a movable class.
+**Decision:** free-space carving plus class-based removal, always both. A point is removed if it's transient **or** belongs to a movable class.
 
 **What happens to removed objects:**
 - **Moving objects** become **actors** with their tracks (box + class + track), as before.
-- **Parked objects** become **stationary actors**: box, class, and a pose on the mesh, with no track. They're still there for sensors, contacts and the Workbench, so a street with parked cars looks and senses like one. A scenario can include them, leave them out, or replace them ([main doc §7.2](idea-driver-elaborated.md#72-using-a-recording-without-an-ego-vehicle)). Their shape is a box at first; a reconstructed mesh of the object itself, or a generic model of its class, can come later.
+- **Parked objects** become **stationary actors**: box, class, and a pose on the mesh, with no track. They're still there for sensors, contacts and the Workbench, so a street with parked cars looks and senses like one. A world setup can include them, leave them out, or replace them ([main doc §7.2](idea-driver-elaborated.md#72-using-a-recording-without-an-ego-vehicle)). Their shape is a box at first; a reconstructed mesh of the object itself, or a generic model of its class, can come later.
 - When several drives cover the same street (§4.4), stationary actors stay **per drive**; the static mesh no longer has to agree on them, which makes fusing drives cleaner.
 
-**The cost: hidden surface.** What a parked object covered was never recorded: the road under a parked car, the kerb and the lower facade behind a row of them. The road part is filled from neighbouring road faces and flagged per face (§4.2). Kerbs and facade bases behind long rows of parked cars may stay incomplete; the flag shows where, and later drives with fewer parked cars can fill them in when drives are fused.
+**The cost: hidden surface.** What a parked object covered was never recorded: the road under a parked car, the kerb and the lower facade behind a row of them. The road part is filled by triangulating the hole on a surface fitted to the surrounding ground, and flagged per face (§4.2). Kerbs and facade bases behind long rows of parked cars may stay incomplete; the flag shows where, and later drives with fewer parked cars can fill them in when drives are fused.
 
 ### 4.2 Surface reconstruction: what "solid mesh" can mean
 
@@ -465,7 +465,7 @@ The rule works by **class**, not by observed motion. A configurable **movable-cl
 | Neural implicit surfaces (neural SDF, kernel-surface methods) | Points ± images | High quality, fills holes plausibly | GPU training per area; slower; harder to make deterministic and tile-consistent |
 | Gaussian splats / radiance fields | Images + poses | **Best camera realism** by far | **Not a mesh**: weak for lidar returns, ground and contacts; needs its own renderer |
 
-**Recommended:** TSDF fusion per tile as the primary geometry, because it yields triangles that serve driving (ground and contacts), lidar simulation and the Workbench with one representation, and it's tile-friendly. Use Poisson as an option for areas with sparse lidar. **Camera realism target: textured mesh.** Cameras aim at "good enough for perception development": the textured mesh, rasterised by Avis's renderer (§6.2). Photoreal appearance (splats or radiance fields as a **camera appearance layer** on top of the mesh, with the mesh still doing geometry, lidar, ground and contacts) isn't planned, but the world format **reserves a place** for it: an optional appearance asset per tile in the manifest (§6.1), unused until someone needs it. Splats are never the base.
+**Decision:** TSDF fusion per tile as the primary geometry, because it yields triangles that serve driving (ground and contacts), lidar simulation and the Workbench with one representation, and it's tile-friendly. Use Poisson as an option for areas with sparse lidar. **Camera realism target: textured mesh.** Cameras aim at "good enough for perception development": the textured mesh, rasterised by Avis's renderer (§6.2). Photoreal appearance (splats or radiance fields as a **camera appearance layer** on top of the mesh, with the mesh still doing geometry, lidar, ground and contacts) isn't planned, but the world format **reserves a place** for it: an optional appearance asset per tile in the manifest (§6.1), unused until someone needs it. Splats are never the base.
 
 **Surface parameters: adaptive voxels.** Detail goes where wheels, contacts and sensors need it: the voxel size depends on a tile's distance from the nearest recorded trajectory (of any drive fused into the cell, §4.4). Each leaf tile has **one** voxel size, chosen by rule from that distance, so the choice is deterministic and resolution only changes at tile borders:
 
@@ -482,7 +482,7 @@ The rule works by **class**, not by observed motion. A configurable **movable-cl
 "Solid" needs a definition for each use:
 - **Lidar simulation**: a closed outward surface isn't required, but consistent normals and no doubled walls are.
 - **Travelling: ground and contacts**: per-tile watertightness matters less than a continuous **ground surface** with correct ground and drivable flags: no holes, no steps at tile borders, no spikes from leftover moving objects. Curbs must stay curbs; a method that rounds them off changes how a vehicle meets them. Holes in the road, including the patches under removed parked cars (§4.1), are filled with a Delaunay triangulation of the hole's border, projected onto a plane or low-order surface fitted to the surrounding ground; the fill takes the surrounding faces' class and is flagged per face (`filled`). A mesh ground lifts the 2.5D limit of today's ground tiles (no bridges, [04 §4.6a](design/04-scenario-and-dataset.md#46a-ground-tiles-avt-avg)); the World answers `ground` queries and contact checks from the triangles with plain geometry, no physics engine ([main doc §8](idea-driver-elaborated.md#8-things-the-world-must-offer-besides-sensors)).
-- **Camera simulation**: holes show. Hole filling (Poisson patches) or a sky/backdrop fallback is needed.
+- **Camera simulation**: holes show, so cameras get three rules. Rays that leave the mesh upward see a **sky** drawn from the recording's sun position (§5). **Small holes** in facades and objects (up to a size set in the reconstruction configuration, for example 1 m², and recorded in the manifest) are filled at conversion with Poisson patches coloured from the neighbouring texture and flagged `filled`, like the road fill. **Large gaps** and the world's edge show a neutral backdrop colour, and label images (`label_u16`) mark those pixels `void`. A Workbench debug view highlights filled and backdrop areas, so what's invented is always visible.
 
 ### 4.3 Tiling
 
@@ -535,7 +535,7 @@ Sensor simulation needs more than geometry, and each sensor needs different mate
 - **Labels on faces**: each face takes a majority vote of the labelled points within one voxel of it, weighted like the TSDF (§4.2). A face with no votes, or whose winning class has less than 50 % of them, is `unknown`. Ties go by a fixed priority with obstacle classes first, so a doubtful face never becomes ground by accident. An `unknown` face uses the geometric fallback of §2.5: ground if it's flat, low and near the trajectory, otherwise an obstacle.
 - **Friction** values are defaults that `world_info` reports and models may override.
 
-**Baked lighting** is the main camera-realism problem. Textures from photos contain the sun and shadows of the recording day, so a relit mesh looks wrong. Options: accept it and match the simulation's sun to the recording time (simple, and honest near the recorded drive); delight the textures (hard research problem); or a splat appearance layer (§4.2, reserved but not planned). **Recommended:** accept baked lighting first, and record the recording's sun position in the manifest so the World and Workbench can match it ([04 §2.2](design/04-scenario-and-dataset.md#22-schema-version-1) `visualization.environment.sun`).
+**Baked lighting** is the main camera-realism problem. Textures from photos contain the sun and shadows of the recording day, so a relit mesh looks wrong. Options: accept it and match the simulation's sun to the recording time (simple, and honest near the recorded drive); delight the textures (hard research problem); or a splat appearance layer (§4.2, reserved but not planned). **Decision:** accept baked lighting, and record each drive's sun position (from time and place) in the manifest; the World's camera rendering and the Workbench default to that sun, so added lighting agrees with the baked shadows ([04 §2.2](design/04-scenario-and-dataset.md#22-schema-version-1) `visualization.environment.sun`). Other times of day are possible but look wrong, and hosted vehicles' shadows are added on top of baked ones. **Each tile's texture comes from one drive**: in a fused cell (§4.4), the most recent drive that saw the tile well enough, the same one that wins geometry conflicts, so no tile mixes lighting from different days; its sun position is recorded per tile.
 
 **Privacy.** Street-level images of your own recordings contain faces and licence plates. Blur them **before** texturing, not after, because textures get copied into many tiles and LODs. KITTI-360's licence (CC BY-NC-SA 3.0, D-09) also applies to derived meshes and textures: share-alike, non-commercial.
 
@@ -553,7 +553,7 @@ The mesh is needed from the very first run: the World loads it at `load`, vehicl
 | OGC 3D Tiles | A standard for streaming large geo-referenced meshes with hierarchical LOD | More machinery than a fixed tile grid needs |
 | Custom binary | Exactly fits | Yet another format to maintain and inspect |
 
-**Decision:** glTF per tile with custom vertex attributes for semantics and reflectivity, an index keyed by quadtree tile id with each tile's anchor cell, AABB and xxh3 hash (the same pattern as point and ground tiles), and two or three LODs. Each index entry has an optional, empty-by-default **appearance** slot (asset reference, kind and hash) reserved for a later camera appearance layer (§4.2); readers ignore kinds they don't know. Call it a **world asset pack**, next to the sequence pack.
+**Decision:** glTF per tile and LOD (full detail at level 20, plus coarser LODs at levels 17 to 19, §4.2), an index keyed by quadtree tile id with each tile's anchor cell, AABB and xxh3 hash (the same pattern as point and ground tiles). glTF has only per-vertex attributes, so **per-face attributes** (class, material, reflectivity, `filled`, `changed`) are stored in an Avis glTF extension (`AVIS_face_attributes`) as one array per attribute, indexed by triangle. **Tile payloads for hosts** ([API §4.4](idea-driver-world-api.md#44-world-information-for-driving-models)) are **derived** from a stored tile, never stored themselves: converted to z up in the anchor frame, laid out as positions, indices and the per-face arrays, and filtered by class and LOD. The derivation is pure and deterministic, so a payload is content-addressed by the stored tile's hash plus the filter and LOD, and every run gets the same bytes. Each index entry has an optional, empty-by-default **appearance** slot (asset reference, kind and hash) reserved for a later camera appearance layer (§4.2); readers ignore kinds they don't know. Call it a **world asset pack**, next to the sequence pack.
 
 **Versions and repeatable builds.** The world asset pack and its manifest carry a **format version**: append-only changes keep the major version, and readers refuse an unknown major version. A scenario pins its world by **id and manifest hash** ([main doc §5.2](idea-driver-elaborated.md#52-run-configuration-the-scenario)). The conversion is **deterministic regardless of thread count** wherever Avis controls it: parallelism only across tiles; within a tile, sweeps are integrated in a fixed order (by timestamp) on one thread; reductions and sorting use fixed orders. Third-party stages whose results depend on threading (odometry, pose-graph optimisation) run single-threaded or with a fixed thread count of their own, and each is checked once for determinism. Library versions are pinned by the tool's `uv` lock file, and the manifest records the tool version, the configuration and the lock file's hash. Rebuilding a world on any machine therefore gives the same bytes, and hashes change only when something actually changed.
 
@@ -575,16 +575,16 @@ Options for placing it:
 | B. A separate sensor-renderer process | The World forwards camera queries to a GPU process | The World stays CPU-only; the renderer can sit on the GPU workstation | Another process in the lockstep chain ([main doc §10.1](idea-driver-elaborated.md#101-failure-and-timeout-handling-in-lockstep) failure handling again), and the mesh is loaded twice |
 | C. The Workbench renders sensor images | It already has the GPU and the scene | No new process | Breaks the ownership split badly: the Workbench would produce simulation inputs, and its renderer isn't deterministic (below) |
 
-**Decision: A, with the GPU required only when needed.** The World links the RHI and renders sensor views headless with the existing renderer, which is scene-agnostic (D-32), so it draws the world mesh for a sensor view as well as for the Workbench. **Lidar runs on the GPU too**, with DXR 1.1 inline ray queries (table above), so the World needs a GPU with the RHI's required features plus DXR 1.1 for every run with a lidar or a camera, which is nearly every run. A World on a machine without one refuses `load` with a diagnostic naming the missing feature. `ground`, contacts and the occlusion test of `ideal_objects` stay on the **CPU**, on Avis's own two-level BVH of the same tiles (a BVH per tile, a top level over tiles and actor boxes; no Embree, [main doc §14](idea-driver-elaborated.md#14-decisions-to-make) row 20): they're small queries inside the step, where waiting for a GPU result would cost more than it saves. The mesh is therefore held twice, as a CPU BVH and as GPU acceleration structures, built from the same tiles at load.
+**Decision: A.** The World links the RHI and renders sensor views headless with the existing renderer, which is scene-agnostic (D-32), so it draws the world mesh for a sensor view as well as for the Workbench. **Lidar runs on the GPU too**, with DXR 1.1 inline ray queries (table above), so the World needs a GPU with the RHI's required features plus DXR 1.1 for every run with a lidar or a camera, which is nearly every run. A World on a machine without one refuses `load` with a diagnostic naming the missing feature. `ground`, contacts and the occlusion test of `ideal_objects` stay on the **CPU**, on Avis's own two-level BVH of the same tiles (a BVH per tile, a top level over tiles and actor boxes; no Embree, [main doc §14](idea-driver-elaborated.md#14-decisions) row 20): they're small queries inside the step, where waiting for a GPU result would cost more than it saves. The mesh is therefore held twice, as a CPU BVH and as GPU acceleration structures, built from the same tiles at load.
 
 ### 6.3 Determinism
 
 [03 §6](design/03-simulation-core.md#6-determinism-rules) says **rendering is not part of determinism**. That's true while rendering only feeds the screen. Once rendered images feed driving models, it's no longer true. Options:
 - **Define it per machine**: same GPU, same driver, no TAA jitter, no async-compute timing effects in sensor views → bit-identical in practice, but not guaranteed by D3D12. Hash camera samples like everything else and accept that a driver update breaks hashes.
 - **Exclude camera bytes from hashes**, hashing their metadata only, and rely on model outputs being robust.
-- **GPU ray tracing**: each ray-triangle test is exact, but acceleration-structure builds are driver-specific, and which triangle a ray reports when two lie at the same distance can differ between drivers (the point is the same, the face's class and reflectivity may not be). Lidar samples therefore fall under the same rule as camera samples. The CPU queries (`ground`, contacts, `ideal_objects` occlusion) stay fully deterministic, with the tie-break of [main doc §14](idea-driver-elaborated.md#14-decisions-to-make) row 20.
+- **GPU ray tracing**: each ray-triangle test is exact, but acceleration-structure builds are driver-specific, and which triangle a ray reports when two lie at the same distance can differ between drivers (the point is the same, the face's class and reflectivity may not be). Lidar samples therefore fall under the same rule as camera samples. The CPU queries (`ground`, contacts, `ideal_objects` occlusion) stay fully deterministic, with the tie-break of [main doc §14](idea-driver-elaborated.md#14-decisions) row 20.
 
-**Recommended:** sensor views get a "deterministic" render profile (no TAA, fixed exposure, no temporal effects, as the golden-image tests already do, [13 §6](design/13-build-and-quality.md#6-testing-strategy)), and the determinism definition gains "same GPU and driver" for camera and lidar samples.
+**Decision:** sensor views get a "deterministic" render profile (no TAA, fixed exposure, no temporal effects, as the golden-image tests already do, [13 §6](design/13-build-and-quality.md#6-testing-strategy)), and the determinism definition gains "same GPU and driver" for camera and lidar samples.
 
 ### 6.4 The Workbench and the world mesh
 
@@ -596,7 +596,7 @@ Today the Workbench shows only what the vehicle model believes; the static point
 | B. Stream tiles once per run | The World sends tiles as chunked `geometry_update` at load | Large first-load transfer per run; no cache |
 | C. Not shown | The Workbench stays belief-only | Users can't see the world the model drives through: not acceptable for a visual tool |
 
-**Recommended: A**, with the distinction written down: the Workbench still never reads **sensor recordings**, but it may load **world assets** by hash.
+**Decision: A**, with the distinction written down: the Workbench never reads **sensor recordings**, but it may load **world assets** by hash, always through the World. It never opens pack files and needs no asset root. It fetches each missing tile once, in its rendering form (glTF with textures, every LOD), picks LODs itself, and keeps tiles in a cache under its data folder, keyed by hash, with a configurable size limit and least-recently-used eviction.
 
 ### 6.5 Checking sensor models against the recording
 
@@ -610,13 +610,13 @@ This checks the **sensor models**, not driving models: does the world built from
 
 | Proposal item | Effect |
 |---|---|
-| Sensor models built into the World ([API §2.2](idea-driver-world-api.md#22-sensor-models)) | Still fine, but put them behind an internal interface from day one: mesh lidar, rasterised camera, the `ideal_objects` request and any later radar all read the same mesh and BVH. |
+| Sensor models built into the World ([API §2.2](idea-driver-world-api.md#22-sensor-models)) | Still fine, but put them behind an internal interface from day one: mesh lidar, rasterised camera, the `ideal_objects` request and any later radar all read the same tiles, through the GPU acceleration structures (lidar), the renderer's buffers (cameras) or the CPU BVH (`ground`, contacts, `ideal_objects` occlusion, §6.2). |
 | `pose_binding: vehicle` ([API §3](idea-driver-world-api.md#3-sensor-models-and-pose-binding)) | Sensors at any pose are possible because the world is a mesh. |
 | No ego vehicle, model-owned pose ([main doc §7](idea-driver-elaborated.md#7-vehicles-poses-and-the-dataset)) | Consistent: vehicles drive freely wherever the mesh reaches. |
 | Ground query, a world service ([main doc §8.2](idea-driver-elaborated.md#82-ground-and-map)) | Answers from the ground faces of the mesh; today's 2.5D ground tiles become a conversion input. |
 | World deployment ([main doc §2.2](idea-driver-elaborated.md#22-world)) | Reads world asset packs, not sequence packs; needs a GPU with DXR 1.1 for runs with lidar or cameras (§6.2), so a "compute server" deployment must have one. |
 | Transport ([API §6](idea-driver-world-api.md#6-transport-options)) | Rendered images are raw on one machine and QOI-class lossless across a LAN ([API §5](idea-driver-world-api.md#5-payload-sizes)), so co-located shared memory matters more. |
-| Recording at the World–host boundary ([main doc §10.2](idea-driver-elaborated.md#102-determinism-and-recording)) | Own recordings re-enter the pipeline: a recorded simulation run is also a dataset. |
+| Recording at the World–host boundary ([main doc §10.2](idea-driver-elaborated.md#102-determinism-and-recording)) | Deferred. Once it exists, a recorded simulation run is also a dataset that can re-enter the pipeline (§2.8 (3)). |
 
 ### 7.2 Cheap now, expensive later
 
@@ -627,13 +627,13 @@ This checks the **sensor models**, not driving models: does the world built from
 5. **Pose quality** next to each pose in the `pose` stream type.
 6. **Fix the frames and the tiling before many worlds exist** (§3.2 to §3.4): tile ids, anchor cells and the datum. Re-keying tiles later is cheap; re-cutting meshes isn't.
 7. **An internal sensor-model interface** in the World (§7.1).
-8. **Write down the asset-versus-dataset distinction** for the Workbench (§6.4) when D-36 is revisited for the split.
+8. **Write down the asset-versus-dataset distinction** for the Workbench (§6.4, §7.3 row 20) when D-36 is reworded for the split.
 
-### 7.3 Decisions to make before the design documents
+### 7.3 Decisions
 
-The sections above choose the methods; these decisions fix the rules a design document needs. The run-time ones (ray casting, which tiles are loaded, `ground`, contacts) are in [main doc §14](idea-driver-elaborated.md#14-decisions-to-make).
+The sections above choose the methods; these decisions fix the rules a design document needs. The run-time ones (ray casting, which tiles are loaded, `ground`, contacts) are in [main doc §14](idea-driver-elaborated.md#14-decisions).
 
-| # | Decision | Options | Recommendation |
+| # | Decision | Options | Outcome |
 |---|---|---|---|
 | 1 | Tile cutting and seams (§4.3) | Web Mercator cell edges are lines of constant latitude and longitude, which aren't exactly straight in an anchor's ENU frame: cut with vertical planes through consecutive corners / follow the curved edges. For LOD seams: lock border vertices when simplifying / skirts | **Decided:** vertical planes through consecutive corners (corners in `f64` ECEF), with the same rule in `avis::geo` deciding which tile owns a point; border vertices locked when simplifying, so neighbours at different LODs meet without skirts (§3.3) |
 | 2 | Surface parameters and simplification (§4.2) | Defaults for the TSDF truncation distance, weighting by range and incidence angle, minimum observations, the free-space carving thresholds; a simplification method; triangle budgets per LOD | **Decided:** adaptive voxels, one size per leaf tile by its distance from the nearest trajectory (0.05 m up to 15 m, 0.08 m to 40 m, 0.16 m beyond), with zipped borders between bands; the other settings as starting values tuned on the first world and recorded in the manifest (§4.2) |
@@ -650,6 +650,12 @@ The sections above choose the methods; these decisions fix the rules a design do
 | 13 | Language of the reconstruction tool (§1.2) | Python-first / a C++ tool sharing code with the World / Python with C++ bindings | **Decided:** Python-first, next to data-trace; shared parts kept in step by golden vectors and C++ tests that read the tool's tiles |
 | 14 | Container format of own recordings (§2.3) | MCAP / rosbag2 / a logger's own / decide when the rig exists | **Decided: deferred** until the rig exists; until then own data uses `raw_files`, and the canonical recording stays container-independent |
 | 15 | Whether KITTI-360's `_sync` sweeps are motion-compensated (§2.9) | Check now / check at step T2 of the raw test | **Decided:** checked at step T2; the result only sets the `deskew` mode in `kitti360_raw.yaml` |
+| 16 | Calibration (§2.7) | Provided or target-based plus optional targetless `refine` / provided only / targetless only | **Decided:** provided or target-based input plus an optional `refine` stage that reports its correction and applies it only when configured; the target-based tool waits for the rig |
+| 17 | Testing the conversion with only KITTI-360 (§2.8) | Raw configuration and degraded variants / raw configuration only / plus a synthetic dataset | **Decided:** the raw configuration as a standing test in milestone 3, degraded variants in the tool's automated tests on a short window, Avis recordings once recording exists |
+| 18 | Removing objects from the static mesh (§4.1) | Always both carving and class-based removal / class-based only / carving only | **Decided:** always both: a point is removed if it's transient or of a movable class; without boxes or a segmenter, parked objects stay and the tile is flagged |
+| 19 | Baked lighting (§5) | Accept it and match the sun / delight the textures / splats (not planned) | **Decided:** accept baked lighting; each drive's sun position in the manifest, used by camera rendering and the Workbench; each tile textured from one drive, with its sun recorded per tile |
+| 20 | How the Workbench gets the world mesh (§6.4) | Asset references and a local cache / stream per run / read the pack | **Decided:** asset references by id and hash, fetched once from the World into a size-limited, least-recently-used cache; never reading pack files; D-36 reworded: no sensor recordings, world assets by hash only |
+| 21 | Holes in camera images (§4.2) | Sky, small-hole fill and a neutral backdrop / sky only / holes marked loudly | **Decided:** a sky from the recording's sun; small holes (up to a configured size, about 1 m²) filled with Poisson patches and flagged; large gaps and the world's edge as a neutral backdrop, `void` in label images; a Workbench debug view shows both |
 
 ---
 
@@ -662,12 +668,12 @@ The sections above choose the methods; these decisions fix the rules a design do
 | R2 | Ray-traced lidar sensor model on the mesh (GPU, DXR 1.1 inline ray queries), checked against recorded sweeps at recorded poses (§6.5) | R1, ray tracing in the RHI, headless RHI in the World |
 | R3 | Travelling on the mesh: `ground` queries and contact checks against the triangles (bridges allowed) | R1, the split's World |
 | R4 | Textured mesh; rasterised camera sensor model in the World (headless RHI), checked against recorded images | R1, R2 (headless RHI) |
-| R5 | The compute path for every stage: time sync, lidar-inertial odometry with GNSS and loop closure, segmentation, dynamic-object removal, privacy blurring. Developed on KITTI-360's raw data in steps T1 to T5 (§2.9) and its degraded variants (§2.8); own recordings then need only an adapter (the own-recording adapter chosen when the rig exists, or `raw_files`) and a rig file | R0 |
-| R6 | Dynamic actors from removed objects | R2, R4 |
+| R5 | The compute path for every stage: time sync, ICP lidar odometry with GNSS and loop closure (§3.1), segmentation, dynamic-object removal, privacy blurring. Developed on KITTI-360's raw data in steps T1 to T5 (§2.9) and its degraded variants (§2.8); own recordings then need only an adapter (the own-recording adapter chosen when the rig exists, or `raw_files`) and a rig file | R0 |
+| R6 | Dynamic actors from removed objects: moving objects removed during reconstruction become actors with tracks, from R5's detector and tracker, for recordings without annotated boxes | R2, R5 |
 | R7 | Fusing several drives per anchor cell: cross-drive registration, joint optimisation, fusion, the change rule and cell versions (§4.4); first on passes of one KITTI-360 sequence over the same street | R5 |
 
 The next iteration covers **R0 to R7**, in the milestones of [main doc §13](idea-driver-elaborated.md#13-migration-path); only own recordings wait, for the rig. R1 to R3 are what the first end-to-end run needs ([main doc §13](idea-driver-elaborated.md#13-migration-path) M7): a world to drive on, a lidar that sees it, and the ground under the wheels. R1 to R4 run on KITTI-360 alone, so the simulation side can mature before any own recording exists. R5 is the largest single stage. It's independent of the run-time applications, and it doesn't wait for own recordings: it can start on KITTI-360's raw data.
 
 ## 9. Open questions
 
-None left. The questions discussed here are decided and recorded in §7.3, rows 7 to 15.
+None left. The questions discussed here are decided and recorded in §7.3, rows 7 to 15; later rows record decisions taken in review.
