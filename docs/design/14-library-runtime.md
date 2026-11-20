@@ -55,7 +55,7 @@ namespace avis
 ```cpp
 int main(int argc, char** argv)
 {
-    auto configuration = load_application_configuration(argc, argv);                 // visualizer.yaml / driver.yaml
+    auto configuration = load_application_configuration(argc, argv);                 // workbench.yaml / driver.yaml
     avis::runtime runtime{ make_runtime_configuration(configuration) };      // logging, thread pool, IO, parallel pool up
     return run_application(configuration);                            // app-owned threads stopped before returning
 }
@@ -102,7 +102,7 @@ capacity = io.threads + application_threads + 2 (headroom)
 
 | Application | `application_threads` | Defaults |
 |---|---|---|
-| Visualizer | 1 (simulation; the renderer has no thread of its own, it's a sender chain) | io 1, parallel workers `max(1, hardware_concurrency − 2)` |
+| Workbench | 1 (simulation; the renderer has no thread of its own, it's a sender chain) | io 1, parallel workers `max(1, hardware_concurrency − 2)` |
 | Driver | 2 (service, step executor) | io 2 ([07 §3.1](07-io-layer.md#31-threading-one-strand-per-file)), parallel workers `max(1, hardware_concurrency − 2)` |
 | Tests | per fixture | small explicit values |
 

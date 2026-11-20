@@ -6,14 +6,14 @@
 | Namespace | `avis::graphics` (public), `avis::graphics::detail` (pass storage, trampolines, compiler tables) |
 | New public headers | `include/avis/graphics/`: `linear_arena.h`, `resource.h` (rewritten), `texture.h` (rewritten), `buffer.h`, `resource_bag.h` (rewritten), `pass_context.h`, `render_pass_builder.h` (rewritten), `render_graph.h`, `view_scope.h`, `transient_resource_pool.h`, `graph_debug_information.h`, `detail/render_pass_storage.h` |
 | New sources | `lib/avis/graphics/`: `linear_arena.cpp`, `resource_bag.cpp`, `pass_context.cpp`, `render_pass_builder.cpp` (rewritten), `render_graph.cpp`, `transient_resource_pool.cpp`; private `lib/avis/graphics/render_graph_compiler.h/.cpp`, `render_graph_tables.h`, `render_graph_executor.h/.cpp` |
-| Changed | `apps/visualizer/rendering/scene_renderer.h/.cpp` (ported, back in the build), `apps/visualizer/visualizer_driver.h/.cpp`, `apps/visualizer/CMakeLists.txt`, `lib/avis/CMakeLists.txt`, `tests/CMakeLists.txt` |
+| Changed | `apps/workbench/rendering/scene_renderer.h/.cpp` (ported, back in the build), `apps/workbench/workbench_root.h/.cpp`, `apps/workbench/CMakeLists.txt`, `lib/avis/CMakeLists.txt`, `tests/CMakeLists.txt` |
 | Removed | `include/avis/graphics/render_pass.h`, `render_pipeline.h`, `lib/avis/graphics/render_pass.cpp`, `render_pipeline.cpp` (replaced by `render_graph`, A-38) |
 | Tests | `tests/test_graphics_linear_arena.cpp`, `tests/test_render_graph_build.cpp`, `tests/test_render_graph_compile.cpp`, `tests/test_render_graph_barriers.cpp`, `tests/test_render_graph_aliasing.cpp`, `tests/test_transient_resource_pool.cpp`, `tests/test_render_graph_execute.cpp`, `tests/test_render_graph_frame.cpp`; shaders under `tests/shaders/render_graph/` |
 | Prerequisites | [Task 6](06-rhi.md) (the RHI views, recorders and `narrow()`, `memory` for placed resources), [Task 7](07-graphics-frames-and-transfers.md) (`frame_scheduler`, `frame_token`, `gpu_profiler`, `upload_queue` for `ready_after` in tests, the graphics error domain and header check). [Task 8](08-graphics-shaders-and-pipelines.md) only for `binding_layout` in the GPU tests; without it they set root arguments with the RHI's generic calls. |
 
-The render graph groups graphics, compute and copy work into passes, rebuilt every frame: **build** (passes declare virtual resources and their reads and writes), **compile** (cull, order, assign queues, lifetimes, barriers, aliasing) and **execute** (bind virtual resources to placed RHI resources, record in parallel, submit in order per queue). It replaces the parked prototype in `include/avis/graphics/` and brings the Visualizer's `scene_renderer` back into the build.
+The render graph groups graphics, compute and copy work into passes, rebuilt every frame: **build** (passes declare virtual resources and their reads and writes), **compile** (cull, order, assign queues, lifetimes, barriers, aliasing) and **execute** (bind virtual resources to placed RHI resources, record in parallel, submit in order per queue). It replaces the parked prototype in `include/avis/graphics/` and brings the Workbench's `scene_renderer` back into the build.
 
-**Not in this task.** The renderer's passes, `view_history`, the debug blit pass and the pipeline variant registry (11), the Visualizer's frame chain, shared texture ring and Qt completion driver (12). `scene_renderer` comes back as a ported skeleton that builds and compiles a graph, not as a renderer.
+**Not in this task.** The renderer's passes, `view_history`, the debug blit pass and the pipeline variant registry (11), the Workbench's frame chain, shared texture ring and Qt completion driver (12). `scene_renderer` comes back as a ported skeleton that builds and compiles a graph, not as a renderer.
 
 ```mermaid
 flowchart LR
@@ -206,12 +206,12 @@ flowchart LR
 The parked files come back on the new API ([README](README.md), task 6.3.1).
 
 - [x] Delete `render_pass.h`, `render_pipeline.h`, `render_pass.cpp` and `render_pipeline.cpp`; their content is replaced by `render_graph` and `detail/render_pass_storage.h`. `resource_bag.h`, `resource.h`, `texture.h` and `render_pass_builder.h/.cpp` are the rewritten versions.
-- [x] Port `apps/visualizer/rendering/scene_renderer` to `render_graph`: its depth, linearise, G-buffer, lighting and ambient occlusion passes declare their resources with `texture_description`s, and their execute lambdas take the typed contexts and record nothing yet (the renderer's pipelines come with 11). `render` takes the graph and builds and compiles it; nothing writes an import yet, so every pass is culled, which the comment says.
-- [x] Put `scene_renderer.cpp` back into `AVIS_VISUALIZER` and the graphics sources into `AVIS_LIB`. The Visualizer owns a `render_graph`, a `frame_scheduler` and a `transient_resource_pool` when the RHI exists, and calls `scene_renderer::render` from `on_render` with build and compile only. Executing frames needs the frame chain and a completion driver (12); see Open points.
+- [x] Port `apps/workbench/rendering/scene_renderer` to `render_graph`: its depth, linearise, G-buffer, lighting and ambient occlusion passes declare their resources with `texture_description`s, and their execute lambdas take the typed contexts and record nothing yet (the renderer's pipelines come with 11). `render` takes the graph and builds and compiles it; nothing writes an import yet, so every pass is culled, which the comment says.
+- [x] Put `scene_renderer.cpp` back into `AVIS_WORKBENCH` and the graphics sources into `AVIS_LIB`. The Workbench owns a `render_graph`, a `frame_scheduler` and a `transient_resource_pool` when the RHI exists, and calls `scene_renderer::render` from `on_render` with build and compile only. Executing frames needs the frame chain and a completion driver (12); see Open points.
 - [x] `grep -rn "render_pipeline\|texture_descriptor\|graphics_context\|config_callback_type" apps include lib tests` returns nothing.
 
 **Tests:**
-- [x] The Visualizer builds in Debug and Release, starts, and exits cleanly.
+- [x] The Workbench builds in Debug and Release, starts, and exits cleanly.
 - [x] The public-header check (task 7.1) now covers every header in `include/avis/graphics/`, with no exclusions.
 
 ## 9.13 Docs and cleanup
@@ -281,8 +281,8 @@ Per step, the differences from the plan and from [10](../design/10-render-graph.
 
 ### 9.12 (2026-10-30)
 - **Passes.** `scene_renderer` declares depth, linearise depth (compute), G-buffer, ambient occlusion (async compute, half resolution) and lighting, which reads the ambient occlusion. Execute callbacks record nothing; nothing writes an import, so every pass is culled.
-- **Visualizer.** The driver builds and compiles the graph at a fixed 1280 × 720 view size until the viewport's size comes with the frame chain (12). It starts and exits cleanly in Debug and Release.
-- **Commits.** The Visualizer's rework (the driver, the viewport, the scene library) was committed with the port, since the port depends on it.
+- **Workbench.** The driver builds and compiles the graph at a fixed 1280 × 720 view size until the viewport's size comes with the frame chain (12). It starts and exits cleanly in Debug and Release.
+- **Commits.** The Workbench's rework (the driver, the viewport, the scene library) was committed with the port, since the port depends on it.
 
 ### 9.13 (2026-10-30)
 - **Docs.** 10 records the configuration, the requirements callback, frame serials, view sizes, `write_flags::needs_clear`, `read_for_debug`, the extra cross-queue waits, the compiled output, the one transient heap per context and the testing approach. The README's parked paragraph is marked done, its task 9 open points resolved, and 99 no longer lists the render graph as diverging.
@@ -295,7 +295,7 @@ Per step, the differences from the plan and from [10](../design/10-render-graph.
 - Execute records in parallel with typed contexts, submits in a fixed order per queue, and reports a `submitted_frame` covering every queue used; failures and stops submit nothing.
 - The minimal frame, async compute, aliasing and multi-view GPU tests produce correct readbacks with the debug layer and GPU-based validation clean.
 - After the first *F* frames, a steady-state frame creates no placed resource, no heap and no command allocator.
-- The Visualizer builds and runs with `scene_renderer` back in the build.
+- The Workbench builds and runs with `scene_renderer` back in the build.
 - All tests pass in Debug, Release and ASan.
 
 ## Open points
@@ -312,4 +312,4 @@ Per step, the differences from the plan and from [10](../design/10-render-graph.
 - **`needs_clear` clears.** 9.6 checks the flag; the executor doesn't clear flagged textures yet. Proposed: a clear (render target, depth or UAV, by usage) before the pass, when the renderer first needs it.
 - **Allocator warm-up.** Which worker records which queue's group varies between frames, so the frame-chain test checks command allocators from frame 10, and placed resources, heaps and slots from frame *F*.
 - **Debug selection.** Implemented as `render_pass_builder::read_for_debug(resource, usage, range)`: a read that also keeps the resource out of aliasing (`resource_debug_information::debug_selected`).
-- **Visualizer execution.** Running frames needs the frame chain, the shared texture ring and the Qt completion driver of 12. This task only builds and compiles the graph in the Visualizer; executing it is the Visualizer task's first step.
+- **Workbench execution.** Running frames needs the frame chain, the shared texture ring and the Qt completion driver of 12. This task only builds and compiles the graph in the Workbench; executing it is the Workbench task's first step.

@@ -10,18 +10,18 @@
 | Tests | `tests/test_simulation_literals.cpp`, `test_scenario_yaml.cpp`, `test_scenario_validation.cpp`, `test_parameter_schema.cpp`, `test_scenario_catalogue.cpp`, `test_scenario_document.cpp`, `test_scenario_protocol.cpp` |
 | Prerequisites | [Task 0](00-external-dependencies.md) (yaml-cpp), [Task 1](01-foundations.md), [Task 5](05-io-layer.md) (`read_file`, `write_file` with atomic replace), [Task 14.1](14-simulation-core.md) (timestep limits). Only 15.8 needs [Task 13](13-network.md), for the protocol types. |
 
-A scenario is a YAML file (`*.avis.yaml`) that fully describes one run. It names the data source, frame range and sensors, the plug-ins and their parameters, the timestep and seed, and the Visualizer's display settings. This task delivers the library side, which both applications use:
+A scenario is a YAML file (`*.avis.yaml`) that fully describes one run. It names the data source, frame range and sensors, the plug-ins and their parameters, the timestep and seed, and the Workbench's display settings. This task delivers the library side, which both applications use:
 - typed scenario structs
 - a YAML loader that reports every problem with `file:line:column` and a key path
 - canonical saving
 - local, catalogue and parameter-schema validation
-- a small `scenario_document` that the Visualizer's undo commands edit
+- a small `scenario_document` that the Workbench's undo commands edit
 
-The **parameter schema** (05 §5.8) lives here too, because the Visualizer validates against it as you type, and the Driver validates against it at `load_scenario` with the same rules.
+The **parameter schema** (05 §5.8) lives here too, because the Workbench validates against it as you type, and the Driver validates against it at `load_scenario` with the same rules.
 
 **Not in this task.**
 - The sequence-pack readers (`avis::dataset`) and the packer tool (04 §4–§5). Only the Driver uses them, so they belong with the Driver and dataset tasks.
-- The Visualizer's undo commands, settings form and problems list (task 12.20).
+- The Workbench's undo commands, settings form and problems list (task 12.20).
 - Driver-side re-validation and the plug-in scan (design 05). The Driver calls this task's schema code.
 
 ```mermaid
@@ -136,7 +136,7 @@ flowchart LR
 
 - [ ] `std::string format_scenario(const scenario&)` writes YAML in **canonical key order**: the order of 04 §2.2's example, with unknown keys appended at the end of their section in their original order. Durations and angles use the canonical literal forms. Parameter blocks are re-emitted from their YAML text in block style.
 - [ ] A named sender `save_scenario_file(path, const scenario&)` writes with the IO layer's atomic replace (task 5).
-- [ ] `autosave_path(path)` returns `<name>.avis.yaml.autosave` (04 §2.4). The 2-minute timer belongs to the Visualizer (12.20).
+- [ ] `autosave_path(path)` returns `<name>.avis.yaml.autosave` (04 §2.4). The 2-minute timer belongs to the Workbench (12.20).
 - [ ] `had_comments` from loading is returned to the caller for the one-time notice. The library doesn't show it.
 
 **Tests** (in `test_scenario_yaml.cpp`):
@@ -162,7 +162,7 @@ flowchart LR
   - A wrong type, a value out of range (for lists, the length is checked against `minimum`/`maximum`), or an unknown enum value is an error with the full path (`driver.vehicle_model.parameters.pid.kp`).
   - An unknown key is a warning, and the key is passed through untouched into the effective YAML.
   - Integers accept integral YAML scalars only. Numbers accept integers too. `vector3` needs exactly three numbers.
-- [ ] Field metadata for UI forms (type, default, range, unit, description, enum values) is exposed through the `parameter_schema` structs, so the Visualizer's generated form (12.20) doesn't parse YAML itself.
+- [ ] Field metadata for UI forms (type, default, range, unit, description, enum values) is exposed through the `parameter_schema` structs, so the Workbench's generated form (12.20) doesn't parse YAML itself.
 - [ ] `validate_value(const parameter_field&, std::string_view yaml_scalar)` checks a single value as you type.
 
 **Tests** (`test_parameter_schema.cpp`):
@@ -211,7 +211,7 @@ flowchart LR
 
 - [ ] `simulation/scenario_protocol.h` maps between the scenario model and the protocol:
   - `to_load_request(const scenario&) → network::protocol::load_scenario_request`: the name, the data source (kind, sequence, `frame_start`, `frame_end`), the enabled sensors, `timestep_ns`, the seed, and the three module blocks with their parameter YAML. `visualization` is never sent (04 §2.2).
-  - `to_catalogue(const network::protocol::describe_reply&) → data_catalogue`, parsing each `parameters_schema` text with 15.6. A schema that fails to parse becomes `schema_error`. The Driver normally rejects such plug-ins first, but the Visualizer doesn't trust that.
+  - `to_catalogue(const network::protocol::describe_reply&) → data_catalogue`, parsing each `parameters_schema` text with 15.6. A schema that fails to parse becomes `schema_error`. The Driver normally rejects such plug-ins first, but the Workbench doesn't trust that.
   - `from_protocol(const network::protocol::diagnostic&) → diagnostic` and back. The Driver's `load_scenario` diagnostics join the problems list (04 §2.3).
 - [ ] The header includes `avis/network/protocol/` only in this file, so `scenario.h` and the rest of the scenario headers don't depend on the network layer.
 
@@ -224,7 +224,7 @@ flowchart LR
 ## 15.9 Scenario document
 04 §2.4, 03 §3.
 
-- [ ] `simulation/scenario_document.h` holds the in-memory scenario the Visualizer edits:
+- [ ] `simulation/scenario_document.h` holds the in-memory scenario the Workbench edits:
   - `scenario_document` with `scenario()`, `path()`, `dirty()`, `revision()` and `had_comments()`
   - `new_document()`, `from_load(path, scenario_load_result)` and `mark_saved(path)`
   - typed setters for each editable value, used by the undo commands (12.20): `set_timestep`, `set_random_seed`, `set_time_scale`, `set_data_source(kind, sequence)`, `set_frame_range`, `set_sensor_enabled(name, bool)`, `set_module(slot, name)`, `set_parameters(slot, yaml)`, `set_shadow_vehicle(...)`, and the `visualization` setters
@@ -252,16 +252,16 @@ flowchart LR
 - Scenario files of schema version 1 load into typed structs. Every problem is reported with `file:line:column` and a key path, and unknown keys are warnings.
 - Saving is canonical and idempotent, keeps unknown keys, and writes atomically.
 - Local, catalogue (including the 04 §3.1 capability rules) and parameter-schema validation produce the diagnostics 04 §2.3 and 05 §5.8 describe.
-- The parameter schema parses, validates and merges defaults identically for the Driver and the Visualizer, and rejects malformed schemas.
+- The parameter schema parses, validates and merges defaults identically for the Driver and the Workbench, and rejects malformed schemas.
 - The protocol mapping produces a `load_scenario_request` without `visualization`, and turns a `describe_reply` into a catalogue.
 - No public scenario header includes yaml-cpp or (except `scenario_protocol.h`) the network layer.
 - All tests pass in Debug, Release and ASan.
 
 ## Open points
 - **Result type.** `avis::result<T>` carries one `avis::error`, and 04 §2.3 wants a list of diagnostics. Proposed: `scenario_load_result` with an optional scenario and the diagnostics. Alternative: a general `avis::result_with_diagnostics<T>` in `AVIS_LIB`, if more loaders need it.
-- **Unknown keys on save.** 04 §2.3 says unknown keys are warnings for forward compatibility, but not whether saving keeps them. Proposed: keep them (`unknown_keys`), so a file from a newer version isn't silently stripped by an older Visualizer.
+- **Unknown keys on save.** 04 §2.3 says unknown keys are warnings for forward compatibility, but not whether saving keeps them. Proposed: keep them (`unknown_keys`), so a file from a newer version isn't silently stripped by an older Workbench.
 - **Bare-number angles.** 04 §2.2 writes angles with `deg`. Whether `45` alone means radians or degrees isn't specified. Proposed: radians, as in `rad`, with a warning suggesting a suffix. Alternative: require a suffix.
 - **Negative durations.** No scenario field needs one. They're rejected by the parser. `resync_interval: 0` means never (04 §2.2), which is allowed.
 - **Comment detection.** yaml-cpp drops comments without telling. A small scan for `#` outside scalars is needed for the one-time notice (04 §2.4). Proposed: scan the text with yaml-cpp's token stream if it's reachable, otherwise a tokenizer that skips quoted scalars and block scalars.
-- **Where the parameter schema lives.** 05 describes it as part of the Driver's plug-in contract, but the Visualizer validates with it too. Proposed: `avis::simulation::parameter_schema` in `AVIS_LIB`, used by both. 05's code placement gets a line.
+- **Where the parameter schema lives.** 05 describes it as part of the Driver's plug-in contract, but the Workbench validates with it too. Proposed: `avis::simulation::parameter_schema` in `AVIS_LIB`, used by both. 05's code placement gets a line.
 - **`visualization` edits outside `stopped`.** 04 §2.4 restricts all editing to `stopped`, while 12 §4.1 lists `visualization` edits as presentation commands "while stopped". Proposed: allow the `visualization` setters in every state, since they don't affect the Driver. Otherwise keep 04's rule and remove the exemption.

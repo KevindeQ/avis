@@ -42,7 +42,7 @@ flowchart LR
         sx[free slots]
     end
     io[IO layer] -- start body --> s0
-    vis[Visualizer controller] -- start body --> s1
+    vis[Workbench controller] -- start body --> s1
 ```
 
 The pool doesn't know what any of these bodies do. The parallel scheduler's workers aren't pool threads: they belong to the runtime's `exec::static_thread_pool` ([15](15-parallel-scheduler.md)).
@@ -52,7 +52,7 @@ The pool doesn't know what any of these bodies do. The parallel scheduler's work
 | Application | Body | Count | Started by |
 |---|---|---|---|
 | Both | ASIO `io_context::run()` (IOCP completions) | `io.threads` (default 1) | IO layer ([07](07-io-layer.md)) |
-| Visualizer | Simulation loop | 1 | Visualizer controller ([03](03-simulation-core.md)) |
+| Workbench | Simulation loop | 1 | Workbench controller ([03](03-simulation-core.md)) |
 | Driver | Service loop (state machine, query replies) | 1 | Driver service ([05](05-driver.md)) |
 | Driver | Step executor | 1 | Driver ([05 §3](05-driver.md#3-step-pipeline)) |
 

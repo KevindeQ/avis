@@ -17,7 +17,7 @@ namespace avis::scene
         simulation::step_index step = 0; // of the last snapshot, as its caller set it before make_snapshot
         std::uint32_t entities = 0;
         std::uint32_t nodes = 0;
-        // By entity_category; the last entry, helper, counts the Visualizer's helpers
+        // By entity_category; the last entry, helper, counts the Workbench's helpers
         std::array<std::uint32_t, entity_category_count> entities_per_category{};
         std::uint32_t instances = 0; // in the last snapshot
         std::uint32_t lights = 0; // in the last snapshot

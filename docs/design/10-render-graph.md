@@ -630,7 +630,7 @@ void scene_renderer::build_frame(graphics::render_graph& graph, std::span<const 
 - every resource (qualified name, resolved description, imported and debug-selected flags, producer and consumer passes, heap offset and whether it's aliased, lifetime interval)
 - the transient heap size, aliased and non-aliased bytes, and the number of recording groups of the last execute
 
-The Visualizer shows this as a list ([12 §6](12-visualizer.md#6-panels-and-controls)), and the user picks a resource (and mip/slice) for the **debug blit pass** ([11 §11](11-renderer.md#11-debug-blit-pass)). The selection is given to the graph builder in the next frame. The debug pass then reads the selected resource with `render_pass_builder::read_for_debug`, which keeps it and its producers alive like any read and excludes it from aliasing.
+The Workbench shows this as a list ([12 §6](12-workbench.md#6-panels-and-controls)), and the user picks a resource (and mip/slice) for the **debug blit pass** ([11 §11](11-renderer.md#11-debug-blit-pass)). The selection is given to the graph builder in the next frame. The debug pass then reads the selected resource with `render_pass_builder::read_for_debug`, which keeps it and its producers alive like any read and excludes it from aliasing.
 
 
 

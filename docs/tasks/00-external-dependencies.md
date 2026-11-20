@@ -69,7 +69,7 @@ Following [13 §2.1](../design/13-build-and-quality.md#21-library-targets):
 - [x] `target_link_libraries(AVIS_LIB PUBLIC spdlog::spdlog)`: public, because `include/avis/log.h` exposes `spdlog::logger`.
 - [x] `target_link_libraries(AVIS_LIB PRIVATE yaml-cpp::yaml-cpp fastgltf::fastgltf)`: no public Avis header includes them.
 - [x] While there, tidy the existing `target_include_directories(AVIS_LIB PUBLIC … ASIO Eigen3::Eigen …)` block: it passes target names as include directories, which has no effect. Linking the targets already brings their include paths.
-- Applications that parse their own YAML configuration (`visualizer.yaml`, `driver.yaml`) link `yaml-cpp::yaml-cpp` themselves. Nothing to do yet: no application reads YAML today.
+- Applications that parse their own YAML configuration (`workbench.yaml`, `driver.yaml`) link `yaml-cpp::yaml-cpp` themselves. Nothing to do yet: no application reads YAML today.
 
 ## 0.4 `external/README.md`
 - [x] Create it ([13 §4](../design/13-build-and-quality.md#4-dependency-management)) with one row per vendored library: name, version, licence, upstream URL, and the options set in `external/CMakeLists.txt`. Include the existing libraries (asio, D3D12MemoryAllocator, Eigen, EnTT, H3, stdexec with its commit hash) as well as spdlog, yaml-cpp, fastgltf and simdjson.
@@ -96,7 +96,7 @@ A fresh configure still needs the network, and not because of this task: `extern
 
 ## Acceptance criteria
 - [x] 0.1 and 0.6 hold: fastgltf uses the vendored simdjson, a disconnected re-configure of an already-populated build folder succeeds, and nothing is written into `external/`.
-- [x] `AVIS_LIB`, the Visualizer and `avis_tests` build in Debug and Release.
+- [x] `AVIS_LIB`, the Workbench and `avis_tests` build in Debug and Release.
 - [x] The smoke tests and the full suite pass in **Debug** (13 test cases, 28 assertions).
 - [x] The tests pass in **Release**. At first Windows Application Control blocked the unsigned Release `avis_tests.exe` on the development machine; later Release builds ran, and the full suite passed (checked during Task 3).
 - [x] [00 §6](../design/00-overview.md#6-third-party-dependencies): spdlog, yaml-cpp, fastgltf and simdjson are marked *Existing*.

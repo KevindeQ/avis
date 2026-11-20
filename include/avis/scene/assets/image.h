@@ -1,7 +1,7 @@
 #ifndef AVIS_SCENE_ASSETS_IMAGE_H
 #define AVIS_SCENE_ASSETS_IMAGE_H
 
-// PNG and JPEG decoding for textures that don't come from a glTF file, such as the Visualizer's label font atlas
+// PNG and JPEG decoding for textures that don't come from a glTF file, such as the Workbench's label font atlas
 // (docs/design/08-scene-management.md §8.1, §5.3). WIC stays private (lib/avis/scene/assets/wic_decoder.h).
 
 #include "avis/error.h"

@@ -22,7 +22,7 @@ The Driver hosts the user's autonomous-driving code. On every lockstep pulse it:
 5. updates its **world state** (vehicles, sensors, perceived objects, the vehicle model's belief) and **publishes the changes** on the scene stream ([02 §5.8](02-communication.md#58-scene-stream)),
 6. replies with a `step_result` that carries the status and the step's stream range.
 
-The Visualizer knows nothing about the vehicle model or the dataset, so the Driver is the only source of scene content. At the start of a run the world state is empty, and it grows as the Driver learns about the world.
+The Workbench knows nothing about the vehicle model or the dataset, so the Driver is the only source of scene content. At the start of a run the world state is empty, and it grows as the Driver learns about the world.
 
 It is headless, starts as a console application, and is meant to run on a remote compute server as well as locally.
 
@@ -109,14 +109,14 @@ Jolt is used in **both** modes:
 
 A 1 km run covers about 0.1 km², about 2.5M samples (about 10 MB), and loads in milliseconds. **Without `semantics`** (test sequences), there's no ground: `jolt_wheeled` can't be selected, and `kinematic_bicycle` takes its height from the recorded ego pose nearest in time, with a load-time warning.
 
-**Re-synchronization:** when `resync_interval > 0`, the shadow state is reset to the recorded ego state every interval. That shows short-horizon behaviour without unbounded drift in open loop. The `vehicle_state` of a reset step has `discontinuity = 1` ([02 §5.8.3](02-communication.md#583-vehicle_state)), so the Visualizer shows the jump instead of sliding the shadow vehicle across it.
+**Re-synchronization:** when `resync_interval > 0`, the shadow state is reset to the recorded ego state every interval. That shows short-horizon behaviour without unbounded drift in open loop. The `vehicle_state` of a reset step has `discontinuity = 1` ([02 §5.8.3](02-communication.md#583-vehicle_state)), so the Workbench shows the jump instead of sliding the shadow vehicle across it.
 
 Jolt is configured for determinism: `JPH_CROSS_PLATFORM_DETERMINISTIC`, a single-threaded job system inside the step executor, and bodies created in sorted order.
 
 **Jolt works in origin-relative single precision.** Jolt is built with `DOUBLE_PRECISION=OFF` ([13 §4](13-build-and-quality.md#4-dependency-management)), while the Driver keeps world coordinates in `f64` at kilometre scale ([04 §4.4](04-scenario-and-dataset.md#44-coordinate-frames-and-precision)). Everything that enters Jolt (the height field, the kinematic object boxes, the shadow vehicle body, raycast origins) is therefore expressed relative to the run origin `O` and converted at one boundary in `shadow_vehicle`: `jolt = float(p − O)` going in, `p = O + double(jolt)` coming out. Velocities and orientations need no conversion. KITTI-360 runs stay within a few kilometres of `O`, where `f32` resolves better than 0.5 mm. That's enough for contact and ground-height queries, and avoids the cost and the determinism surface of a double-precision Jolt build.
 
 ### 3.4 World state and scene publishing
-The **world state** is the Driver's model of everything it can tell the Visualizer about. After each step, the scene publisher compares it with the previous step and publishes only the differences.
+The **world state** is the Driver's model of everything it can tell the Workbench about. After each step, the scene publisher compares it with the previous step and publishes only the differences.
 
 | Content | Source | Published as |
 |---|---|---|
@@ -415,10 +415,10 @@ Two more structs are fully defined in the header and left out above for brevity:
 ### 5.4 Host side
 - **Scanning.** For every DLL under `plugins.search_paths`, `plugin_host` loads it with `LoadLibraryExW(..., LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)`, resolves `avis_get_plugin_information`, checks that `api_version` and `abi_fingerprint` exactly equal the host's (rule 4), that every `struct_size` equals the host's `sizeof`, and that module names are unique. It **copies** the module descriptors (names, versions, `parameters_schema` text) into Driver-owned memory, then calls `FreeLibrary` again. Only `avis_get_plugin_information` is resolved at scan time.
 - **When a scan runs:** at startup, at the start of every `load_scenario` (before any module is created), and on an explicit `rescan` request ([02 §5.6a](02-communication.md#56a-rescan)). A scan is cheap: a DLL whose size and modification time are unchanged since the last scan isn't loaded again, and its cached descriptors are reused.
-- **DLLs are loaded only while a run is loaded.** `load_scenario` loads the DLLs that provide the scenario's modules and calls `create`. `unload` (and a restarting `load`) calls `destroy` on every instance and then `FreeLibrary` on every module. So while no run is loaded, which is the Visualizer's `stopped` state, **no plug-in file is locked**.
-- **Rebuild workflow: unload before rebuild.** To rebuild a plug-in, the user stops the run in the Visualizer (*Stop* sends `unload`, [02 §5.6](02-communication.md#56-unload)), builds, and presses *Start*. The `load` rescans and picks up the new DLL. While a run is loaded, the DLL is locked and a rebuild fails at link time. The Driver panel shows *"plug-ins locked: run loaded"* as a reminder ([12 §6](12-visualizer.md#6-panels-and-controls)).
+- **DLLs are loaded only while a run is loaded.** `load_scenario` loads the DLLs that provide the scenario's modules and calls `create`. `unload` (and a restarting `load`) calls `destroy` on every instance and then `FreeLibrary` on every module. So while no run is loaded, which is the Workbench's `stopped` state, **no plug-in file is locked**.
+- **Rebuild workflow: unload before rebuild.** To rebuild a plug-in, the user stops the run in the Workbench (*Stop* sends `unload`, [02 §5.6](02-communication.md#56-unload)), builds, and presses *Start*. The `load` rescans and picks up the new DLL. While a run is loaded, the DLL is locked and a rebuild fails at link time. The Driver panel shows *"plug-ins locked: run loaded"* as a reminder ([12 §6](12-workbench.md#6-panels-and-controls)).
 - **Pinned modules.** A module with an instance **abandoned** after an SEH fault (§6) can't be freed safely: its threads (§5.6) may still be running its code. It stays loaded, and its file locked, until the Driver restarts. `describe` and `rescan` list it in `pinned_plugins[]` with the reason *"abandoned after a fault: restart the Driver to rebuild"*. The next `load` of a pinned plug-in reuses the loaded module, so there's no new code until the restart.
-- A plug-in that fails a check is **rejected, not loaded further**. It's listed in the plug-in catalogue's `rejected_plugins[]` (in `describe`, `rescan` and the `load_scenario` reply, [02 §5.2](02-communication.md#52-describe)) and in the Driver log with a reason that tells the user what to do, for example *"example_lane_follower.dll: built against plug-in API 1.2, Driver has 1.3. Rebuild against the current SDK."* or *"… ABI fingerprint differs from the Driver's (same version, different layout). Rebuild against the current SDK, or check for a mismatched header copy."* The Visualizer shows these in its Driver panel and the connection dialog.
+- A plug-in that fails a check is **rejected, not loaded further**. It's listed in the plug-in catalogue's `rejected_plugins[]` (in `describe`, `rescan` and the `load_scenario` reply, [02 §5.2](02-communication.md#52-describe)) and in the Driver log with a reason that tells the user what to do, for example *"example_lane_follower.dll: built against plug-in API 1.2, Driver has 1.3. Rebuild against the current SDK."* or *"… ABI fingerprint differs from the Driver's (same version, different layout). Rebuild against the current SDK, or check for a mismatched header copy."* The Workbench shows these in its Driver panel and the connection dialog.
 - The host converts its internal types into the C structs **without copying bulk data**: `avis_image_view.pixels` and `avis_lidar_sample.points` point straight into the replay buffers.
 - Plug-in outputs are copied into Driver-owned storage right after each call, then merged into the world state (§3.4).
 - Every table call goes through the fault firewall (§6).
@@ -497,9 +497,9 @@ fields:
   - wrong type, out of range or an unknown enum value → an **error** diagnostic with its path, for example `driver.vehicle_model.parameters.pid.kp`, and `invalid_parameters`;
   - unknown keys → a **warning** diagnostic. The load continues, and the key is passed on to the plug-in untouched.
   - Diagnostics travel in the `load_scenario` reply ([02 §5.4](02-communication.md#54-load_scenario)).
-- **Defaults:** missing fields are filled in from `default`. The plug-in receives the merged YAML in `yaml_parameters`, and the Visualizer receives it as `effective_parameters`.
+- **Defaults:** missing fields are filled in from `default`. The plug-in receives the merged YAML in `yaml_parameters`, and the Workbench receives it as `effective_parameters`.
 - **A malformed schema** (unparseable, unknown type, missing default) puts the plug-in in `rejected_plugins[]` with the schema error, so authors notice at scan time.
-- A module without a schema still works: its parameters are passed through unchecked, and the Visualizer edits them as raw YAML ([12 §6.1](12-visualizer.md#61-editing-workflow)).
+- A module without a schema still works: its parameters are passed through unchecked, and the Workbench edits them as raw YAML ([12 §6.1](12-workbench.md#61-editing-workflow)).
 - The built-in modules publish schemas too: `ground_truth_oracle` (§4) and the shadow-vehicle dynamics (§3.3), so `driver.perception.parameters` and `driver.shadow_vehicle.parameters` get forms and validation like any plug-in.
 
 ## 6. Fault isolation
@@ -510,11 +510,11 @@ fields:
 | Malformed output (count > 0 with a null pointer, NaN in a control command or belief geometry, index out of range, `struct_size` different from the host's `sizeof`) | The host validates every output → `*_fault` with a description of the violation |
 | An exception unwinds out of a table function (an ABI violation, rule 5.2.6) | Caught by the SEH thunk (an MSVC C++ exception is SEH code `0xE06D7363`; other runtimes raise their own codes) → hard fault, handled like the next row |
 | SEH exception (access violation, divide by zero) | Every table call is wrapped in a `__try/__except` thunk (a separate translation unit, since SEH and C++ objects don't mix) → `*_fault` with the exception code and the faulting module name. The plug-in instance is **abandoned**: never called again, and its memory is leaked deliberately because its state is suspect. Its module is **pinned** until the Driver restarts (§5.4). A reload creates a fresh instance from the same loaded module. |
-| Plug-in hangs | Not killable in-process, and indistinguishable from a very slow plug-in. The service thread keeps sending `driver_status` heartbeats, so the Visualizer doesn't pause: it shows *"Driver busy: vehicle_model.step, 95 s"* ([02 §7](02-communication.md#7-failure-handling)), and the user can press *Stop* and restart the Driver. A watchdog writes a stack snapshot via `MiniDumpWriteDump` once a single plug-in call has run for `hang_dump_after` (`driver.yaml`, default 60 s), once per call. In debug mode (§8) the watchdog is off. |
-| Stack overflow or heap corruption | Process dies → liveliness lost → Visualizer pauses. A `SetUnhandledExceptionFilter` handler writes a minidump to `logs/` first. |
-| Fault on a thread the plug-in created (§5.6) | Not isolatable: the host doesn't run that code. Handled like the previous row (process dies, minidump, Visualizer pauses as `disconnected`). The minidump names the faulting module, and the Driver log notes the last plug-in call in progress. |
+| Plug-in hangs | Not killable in-process, and indistinguishable from a very slow plug-in. The service thread keeps sending `driver_status` heartbeats, so the Workbench doesn't pause: it shows *"Driver busy: vehicle_model.step, 95 s"* ([02 §7](02-communication.md#7-failure-handling)), and the user can press *Stop* and restart the Driver. A watchdog writes a stack snapshot via `MiniDumpWriteDump` once a single plug-in call has run for `hang_dump_after` (`driver.yaml`, default 60 s), once per call. In debug mode (§8) the watchdog is off. |
+| Stack overflow or heap corruption | Process dies → liveliness lost → Workbench pauses. A `SetUnhandledExceptionFilter` handler writes a minidump to `logs/` first. |
+| Fault on a thread the plug-in created (§5.6) | Not isolatable: the host doesn't run that code. Handled like the previous row (process dies, minidump, Workbench pauses as `disconnected`). The minidump names the faulting module, and the Driver log notes the last plug-in call in progress. |
 
-The Visualizer is a separate process, so none of these can crash it, which meets the idea document's requirement.
+The Workbench is a separate process, so none of these can crash it, which meets the idea document's requirement.
 
 ## 7. Configuration and CLI
 
@@ -524,17 +524,17 @@ avis_driver.exe [--configuration driver.yaml] [--driver-id <id>]
                 [--debug]
 ```
 
-On startup the Driver loads its configuration, initialises `avis::runtime`, scans plug-ins (reading only their info) and its data roots (building the data catalogue for `describe`), opens Zenoh with scouting replies enabled, declares its liveliness token and the `describe` and `connect` queryables, and waits `unbound` until a Visualizer connects ([02 §2](02-communication.md#2-zenoh-topology-and-discovery)).
+On startup the Driver loads its configuration, initialises `avis::runtime`, scans plug-ins (reading only their info) and its data roots (building the data catalogue for `describe`), opens Zenoh with scouting replies enabled, declares its liveliness token and the `describe` and `connect` queryables, and waits `unbound` until a Workbench connects ([02 §2](02-communication.md#2-zenoh-topology-and-discovery)).
 
 ## 8. Debug mode
-Plug-in authors debug their code inside the Driver process, for example by attaching Visual Studio and stopping at a breakpoint in `step`. A breakpoint freezes the **whole** process, Zenoh's threads included. Without special handling, the Visualizer's step timeout fires, the watchdog writes a minidump, and the Zenoh lease expires, so each side declares the other gone and the run is lost. A frozen process can't be told apart from a hung one, so debugging gets an explicit mode.
+Plug-in authors debug their code inside the Driver process, for example by attaching Visual Studio and stopping at a breakpoint in `step`. A breakpoint freezes the **whole** process, Zenoh's threads included. Without special handling, the Workbench's step timeout fires, the watchdog writes a minidump, and the Zenoh lease expires, so each side declares the other gone and the run is lost. A frozen process can't be told apart from a hung one, so debugging gets an explicit mode.
 
 - **Enabling it:** `--debug` on the command line, or `debug: { enabled: true }` in `driver.yaml` ([01 §7](01-system-architecture.md#7-configuration)). It also turns on automatically when the Driver is **started** under a debugger (`IsDebuggerPresent()` at startup).
 - **Effects on the Driver:**
   - Zenoh is opened with a long lease (`debug.zenoh_lease`, default 1 h) instead of Zenoh's default (about 10 s), so a breakpoint doesn't drop the connection.
   - The hang watchdog (§6) is off.
   - `describe` reports `debug_mode {enabled, lease_ms}` ([02 §5.2](02-communication.md#52-describe)), and the Driver logs a warning at startup that debug mode is on.
-- **Effects on the Visualizer:** silence doesn't pause (a breakpoint stops the heartbeats too), and a liveliness loss is shown as *"Driver suspended?"* instead of pausing ([02 §7.1](02-communication.md#71-with-a-driver-in-debug-mode)).
+- **Effects on the Workbench:** silence doesn't pause (a breakpoint stops the heartbeats too), and a liveliness loss is shown as *"Driver suspended?"* instead of pausing ([02 §7.1](02-communication.md#71-with-a-driver-in-debug-mode)).
 - **Attach after startup:** the lease is fixed when the Zenoh session opens, so attaching a debugger to a Driver started **without** debug mode doesn't help with breakpoints longer than the normal lease. The SDK documentation tells plug-in authors to start the Driver with `--debug` whenever they plan to debug.
 - **Determinism:** unaffected. Debug mode changes only wall-clock limits, never step contents.
 - **Not for production runs:** with a long lease, a Driver that really crashes is noticed only when the user presses *Stop*, or after the lease.

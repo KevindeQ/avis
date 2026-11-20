@@ -41,7 +41,7 @@ The document has two parts. **Part I (§0–§18)** is the design and the public
 | Configurable frames in flight | Not in the RHI: the frame scheduler's `frames_in_flight` (1–3, default 2, [17 §4](17-graphics-frames-and-transfers.md#4-graphicsframe_schedulerh)). The RHI offers transient objects whose reset the caller decides (§6). |
 | Staging ring buffer for uploads; readback | The graphics layer's `upload_queue` and `readback_queue` ([17 §7](17-graphics-frames-and-transfers.md#7-graphicsupload_queueh), [17 §8](17-graphics-frames-and-transfers.md#8-graphicsreadback_queueh)), built on upload and readback buffers, copies and `when_complete` (§11). |
 | Debug layer and GBV configurable | `debug_configuration`, info-queue routing, DRED (§14). |
-| HDR output out of scope | The RHI owns no swap chain; Qt presents ([12](12-visualizer.md)). |
+| HDR output out of scope | The RHI owns no swap chain; Qt presents ([12](12-workbench.md)). |
 
 ### 1.1 Platform baseline
 - **Windows 11 24H2 (build 26100) or later.** Enhanced barriers without the Agility SDK need the inbox D3D12 runtime from that release. Creation checks the build first and fails with `unsupported_os` and a clear message on older builds (§20.3.2). This minimum is confirmed ([99](99-decisions-and-open-questions.md), decision D-05).
@@ -312,14 +312,14 @@ The root object of the RHI is the existing `avis::rhi::render_hardware_interface
 
 ### 4.1 Configuration (`rhi/configuration.h`)
 
-One configuration per concern: each private subsystem receives only its own part (D-19), so changing descriptor counts, for example, never touches device creation. Frame and upload settings are the graphics layer's ([17 §4](17-graphics-frames-and-transfers.md#4-graphicsframe_schedulerh), [17 §7](17-graphics-frames-and-transfers.md#7-graphicsupload_queueh)). The Visualizer fills these from the `render` block of `visualizer.yaml` ([11 §14](11-renderer.md#14-configuration-visualizeryaml--render)):
+One configuration per concern: each private subsystem receives only its own part (D-19), so changing descriptor counts, for example, never touches device creation. Frame and upload settings are the graphics layer's ([17 §4](17-graphics-frames-and-transfers.md#4-graphicsframe_schedulerh), [17 §7](17-graphics-frames-and-transfers.md#7-graphicsupload_queueh)). The Workbench fills these from the `render` block of `workbench.yaml` ([11 §14](11-renderer.md#14-configuration-workbenchyaml--render)):
 
 ```cpp
 namespace avis::rhi
 {
     struct adapter_configuration
     {
-        std::optional<adapter_luid> adapter;   // the Visualizer passes Qt's adapter LUID
+        std::optional<adapter_luid> adapter;   // the Workbench passes Qt's adapter LUID
         bool allow_software_adapter = false;   // WARP (tests)
     };
 
@@ -417,7 +417,7 @@ namespace avis::rhi
 ```
 
 - **Thread safety.** Every member, of the root and of every view, may be called from any thread, except where §7 and the threading table (§15) say otherwise.
-- **Lifetime.** Views, recorders and senders hold a reference to the RHI and must not outlive it; senders must complete before it's destroyed. In the Visualizer, `frame_loop`'s async scope drains and the frame scheduler is destroyed before the renderer destroys the RHI ([12 §3.4](12-visualizer.md#34-frame-pacing)).
+- **Lifetime.** Views, recorders and senders hold a reference to the RHI and must not outlive it; senders must complete before it's destroyed. In the Workbench, `frame_loop`'s async scope drains and the frame scheduler is destroyed before the renderer destroys the RHI ([12 §3.4](12-workbench.md#34-frame-pacing)).
 
 ### 4.3 Subsystem views
 
@@ -597,7 +597,7 @@ namespace avis::rhi::detail
   result<rhi::buffer_handle> staging =
       resources.create_buffer({ .size = 1 << 20, .memory = rhi::memory_type::upload });
   ```
-- **Components take views, not the root** (D-96). Every component built on the RHI receives the views it uses as constructor parameters, by value: the graphics layer's pipeline cache and root signature registry take `rhi::pipelines` ([18](18-graphics-shaders-and-pipelines.md)), and components spanning several groups list each one. Only the code that creates the RHI and owns its lifetime holds the `render_hardware_interface&`: the application's composition (the Visualizer's renderer, a tool's `main`) and tests. That code builds the views and hands them out. The expected signatures:
+- **Components take views, not the root** (D-96). Every component built on the RHI receives the views it uses as constructor parameters, by value: the graphics layer's pipeline cache and root signature registry take `rhi::pipelines` ([18](18-graphics-shaders-and-pipelines.md)), and components spanning several groups list each one. Only the code that creates the RHI and owns its lifetime holds the `render_hardware_interface&`: the application's composition (the Workbench's renderer, a tool's `main`) and tests. That code builds the views and hands them out. The expected signatures:
 
   | Component | Views it takes |
   |---|---|
@@ -724,7 +724,7 @@ Who drives it is the application's choice. The expected drivers:
 
 | Consumer | Driver |
 |---|---|
-| Visualizer (12) | A `QWinEventNotifier` on `completion_event()` in Qt's event loop calls `poll_completions()`. No extra thread; it also covers waits on Qt's `consumed` fence while Avis renders nothing. |
+| Workbench (12) | A `QWinEventNotifier` on `completion_event()` in Qt's event loop calls `poll_completions()`. No extra thread; it also covers waits on Qt's `consumed` fence while Avis renders nothing. |
 | Frame scheduler (17) | Doesn't drive (D-94). `begin_frame` completes inline when the frame's context is already free, otherwise from the application's driver. |
 | Headless apps, tools, the Driver | `graphics::gpu_completion_thread`: one long-running body on the Avis thread pool that waits on `completion_event()` and a stop event, then calls `poll_completions()`. |
 | Tests | Call `poll_completions()` directly, which makes GPU waits deterministic. |
@@ -1316,7 +1316,7 @@ These are `constexpr` because `enum | enum` and the single-enum `flags` construc
 - **Copy queue:** textures accessed on the copy queue must use `texture_layout::common`.
 - **Cross-queue:** textures shared between graphics and async compute within a frame use the common-compatible layouts (`common`, `shader_resource`, `unordered_access`, which work on both queues) or queue-specific layouts with an explicit transition on the owning queue.
 - **Aliasing:** the first use of an aliased placed resource gets `before = access_states::undefined`, and `discard = true` for render and depth targets (§8.5). *As implemented* (task 11.19): the debug layer counts a discard as a render or depth target's initialisation only into its target layout. So on a graphics list, a discard into any other layout (a compute pass's output that a later pass draws into) becomes two barriers: a discard into the target layout, in a `Barrier()` call of its own, then the transition.
-- **Cross-device shared textures (Qt interop):** these must be in `texture_layout::common` at hand-off ([12 §3](12-visualizer.md#3-viewport-integration-qquickrhiitem--shared-handles)).
+- **Cross-device shared textures (Qt interop):** these must be in `texture_layout::common` at hand-off ([12 §3](12-workbench.md#3-viewport-integration-qquickrhiitem--shared-handles)).
 - One `barrier` call records one `Barrier()` with up to three groups (§24.3), plus one before it for the discards above.
 
 ## 11. Copy footprints and readback
@@ -1523,11 +1523,11 @@ namespace avis::rhi
 ```
 
 - `create_shared_texture` requires `texture_usage::shared` in the description and creates a committed resource with `D3D12_HEAP_FLAG_SHARED`. `export_shared_handle(texture)` creates the handle once, on the first call, and returns the same value afterwards.
-- `when_reached(fence, value)` behaves like `when_complete` (§5.1), including for values another device signals. It's how the Visualizer observes Qt's `consumed` fence ([12 §3.3](12-visualizer.md#33-shared-frame-ring), D-43).
+- `when_reached(fence, value)` behaves like `when_complete` (§5.1), including for values another device signals. It's how the Workbench observes Qt's `consumed` fence ([12 §3.3](12-workbench.md#33-shared-frame-ring), D-43).
 - `import_shared_fence(handle)` opens a fence exported by another device (`OpenSharedHandle`); the RHI doesn't take ownership of the handle.
 - Shared handles are created with `CreateSharedHandle(..., GENERIC_ALL)`. The exporting texture or fence owns its handle and closes it with `CloseHandle` when it's destroyed.
-- `queue<Queue>::wait` on a shared fence is a GPU-side wait that can't be cancelled. Avis code only uses it on fences whose signal is already submitted; the Visualizer doesn't use it for Qt interop ([12 §3.3](12-visualizer.md#33-shared-frame-ring)).
-- The full interop protocol is in [12 §3](12-visualizer.md#3-viewport-integration-qquickrhiitem--shared-handles).
+- `queue<Queue>::wait` on a shared fence is a GPU-side wait that can't be cancelled. Avis code only uses it on fences whose signal is already submitted; the Workbench doesn't use it for Qt interop ([12 §3.3](12-workbench.md#33-shared-frame-ring)).
+- The full interop protocol is in [12 §3](12-workbench.md#3-viewport-integration-qquickrhiitem--shared-handles).
 
 ## 14. Debugging and profiling
 | Feature | Mechanism |
@@ -1540,7 +1540,7 @@ namespace avis::rhi
 | PIX events | `command_recorder::begin_event` / `end_event` emit `BeginEvent` / `EndEvent` with PIX-compatible metadata. The render graph wraps every pass. |
 | GPU timings | `timestamp_query_set` and `write_timestamp` (§6, §14.1) |
 
-Debug flags come from `visualizer.yaml` (`render.debug_layer`, `render.gpu_validation`) and from `--debug-layer` / `--gpu-validation`. The implementation is in §20.3.3.
+Debug flags come from `workbench.yaml` (`render.debug_layer`, `render.gpu_validation`) and from `--debug-layer` / `--gpu-validation`. The implementation is in §20.3.3.
 
 ### 14.1 GPU timings
 
@@ -1692,7 +1692,7 @@ The flat class had about 50 members.
 
 ### D-73: A YAML parser for the build's shader manifest
 
-**No parser in the library.** The graphics layer only defines `shader_manifest` and the loader that takes one ([18 §3–4](18-graphics-shaders-and-pipelines.md#3-graphicsshader_manifesth)); it stays free of the build's file format. Each application that loads the build's shaders parses `manifest.yaml` itself. The Visualizer's parser is designed in [12 §10](12-visualizer.md#10-shader-loading). Rejected: an optional `graphics::parse_shader_manifest` helper, which would tie the library to one build format.
+**No parser in the library.** The graphics layer only defines `shader_manifest` and the loader that takes one ([18 §3–4](18-graphics-shaders-and-pipelines.md#3-graphicsshader_manifesth)); it stays free of the build's file format. Each application that loads the build's shaders parses `manifest.yaml` itself. The Workbench's parser is designed in [12 §10](12-workbench.md#10-shader-loading). Rejected: an optional `graphics::parse_shader_manifest` helper, which would tie the library to one build format.
 
 ### D-74: Shader visibility per root parameter
 
@@ -1763,14 +1763,14 @@ Under D-90 as decided, components spanning several groups (the render graph, the
 
 **On the driving thread** (§23.5). Consumers that need to keep the driving thread free (Qt's GUI thread) move their continuations with `continues_on`, or have the driver call `poll_completions()` from a parallel task.
 
-- **A (chosen): on the driving thread**, as in §23.5. `poll_completions()` completes receivers directly; continuations that do real work use `continues_on(parallel scheduler)`, which every consumer already does. The driver decides the thread: Qt's GUI thread in the Visualizer, the helper thread in headless apps.
+- **A (chosen): on the driving thread**, as in §23.5. `poll_completions()` completes receivers directly; continuations that do real work use `continues_on(parallel scheduler)`, which every consumer already does. The driver decides the thread: Qt's GUI thread in the Workbench, the helper thread in headless apps.
 - **B: always post to the parallel scheduler.** `poll_completions()` only schedules the completions, so the driving thread never runs consumer code (good for Qt's GUI thread). It costs a scheduling hop per completion, and the RHI then depends on the parallel scheduler. The same effect is available under A by having the driver call `poll_completions()` from a parallel task.
 
 ### D-77: Where deferred releases are freed
 
 **On the driving thread, capped at 256 entries per call** (§23.8, §23.8.1); the completion event is signalled again while ready entries remain.
 
-`collect` runs at the end of `poll_completions()`, on the thread that drives completions. Freeing many objects there (a scene unload destroying thousands of textures) could hold that thread for milliseconds, and in the Visualizer that thread is Qt's GUI thread.
+`collect` runs at the end of `poll_completions()`, on the thread that drives completions. Freeing many objects there (a scene unload destroying thousands of textures) could hold that thread for milliseconds, and in the Workbench that thread is Qt's GUI thread.
 - **A (chosen):** free on the driving thread, but cap the work per call (for example 256 entries); the rest is freed in later calls.
 - **B:** hand the collected entries to the parallel scheduler as a spawned task. The driving thread does only bookkeeping, but releases are then freed concurrently with recording. Descriptor indices stay safe, because they only return to the free lists inside the task.
 
@@ -2282,7 +2282,7 @@ namespace avis::rhi::d3d12
 - **One report.** The DRED report is collected only once, by whichever thread sees the removal first (`device::removal_report_`, a `std::once_flag`), and logged on the "rhi" logger.
 - **Waking waiters.** A removed device signals its fences to `UINT64_MAX`, which fires every armed event, so outstanding GPU waits complete and re-check the flag (§23.5).
 - **Tests** force removal with `ID3D12Device5::RemoveDevice` on the native device, `rhi.state().device().native()` (§4.3), and check that every sender completes with `device_lost`, synchronous calls throw, and the report is logged once.
-- **Applications** that want to try their own device-lost path call `render_hardware_interface::remove_device_for_testing()`, the same `RemoveDevice` without reaching into `state()`. The Visualizer has it behind a debug-only menu entry ([12 §7](12-visualizer.md#7-error-presentation)).
+- **Applications** that want to try their own device-lost path call `render_hardware_interface::remove_device_for_testing()`, the same `RemoveDevice` without reaching into `state()`. The Workbench has it behind a debug-only menu entry ([12 §7](12-workbench.md#7-error-presentation)).
 
 ## 21. Resources and memory
 
@@ -2906,7 +2906,7 @@ flowchart LR
         tracker -->|SetEventOnCompletion<br/>lowest pending value| event((completion<br/>event))
     end
     subgraph higher[Graphics layer or application]
-        qt[Visualizer: QWinEventNotifier<br/>on Qt's event loop]
+        qt[Workbench: QWinEventNotifier<br/>on Qt's event loop]
         thread[graphics::gpu_completion_thread]
         tests[tests: direct calls]
     end
@@ -3202,7 +3202,7 @@ namespace avis::rhi::d3d12
 - **Out of memory in `destroy`.** `destroy` is `noexcept`, but deferring allocates: the entry's holder (D-91) and growth of the `parked_` / `tagged_` containers. An allocation failure there calls `std::terminate`. That's accepted: a process that can't allocate a few dozen bytes to release an object can't recover anyway, and the alternative (a `result` from every `destroy`) would push an unhandleable error onto every caller.
 - **Adding a destroyable kind** (pipelines and root signatures, if [D-87](#d-87-pipeline-lifetime) changes) needs no change here: its record releases what it owns in its destructor and is passed to `lifetime_manager::destroy` like the others.
 - `collect` runs through `lifetime_manager::housekeeping` (§23.8.1), from `poll_completions()`, capped per call (D-77: `release_limit_per_call`, 256 entries), so memory is freed whenever the RHI is driven, frames or not.
-- **Leftovers after the cap.** When ready entries remain after a capped `collect`, `housekeeping` reports it and `device_state::poll_completions` signals the completion event again (`SetEvent`), so the driver calls back soon even if no GPU work completes in the meantime. A scene unload that destroys thousands of textures is freed over several calls, about 256 entries each, without holding the driving thread (Qt's GUI thread in the Visualizer) for long.
+- **Leftovers after the cap.** When ready entries remain after a capped `collect`, `housekeeping` reports it and `device_state::poll_completions` signals the completion event again (`SetEvent`), so the driver calls back soon even if no GPU work completes in the meantime. A scene unload that destroys thousands of textures is freed over several calls, about 256 entries each, without holding the driving thread (Qt's GUI thread in the Workbench) for long.
 - The payloads are the records of [§21.3](#213-d3d12resource_recordsh), shared fence states (§23.9), and the states of destroyed transient objects (§23.6, [§22.2](#222-descriptor-heaps), [§24.4](#244-d3d12timestamp_query_set_stateh)). Buffers the graphics layer destroys (dedicated upload buffers, readback buffers of stopped readbacks) are ordinary buffer records.
 - **No ordering between entries.** A heap and the resources placed in it share ownership of the heap's memory (§21.3), so `collect` can destroy them in any order, including within one batch.
 

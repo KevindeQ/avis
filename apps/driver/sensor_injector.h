@@ -1,5 +1,5 @@
-#ifndef VISUALIZER_SENSOR_INJECTOR_H
-#define VISUALIZER_SENSOR_INJECTOR_H
+#ifndef AVIS_DRIVER_SENSOR_INJECTOR_H
+#define AVIS_DRIVER_SENSOR_INJECTOR_H
 
 #include "avis/finite_state_machine.h"
 #include "avis/io/async_file.h"

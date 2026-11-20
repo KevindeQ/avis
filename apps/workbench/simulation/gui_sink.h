@@ -1,0 +1,103 @@
+#ifndef AVIS_WORKBENCH_SIMULATION_GUI_SINK_H
+#define AVIS_WORKBENCH_SIMULATION_GUI_SINK_H
+
+// The simulation → GUI path (docs/design/12-workbench.md §4, 08 §7). The simulation thread calls it with value types;
+// the Qt side (ui/simulation_bridge) forwards each call to the GUI thread with a queued call, and tests record them.
+// Every call comes from the simulation thread and must not block.
+
+#include "representation/scene_representation.h"
+
+#include "avis/scene/bounds.h"
+#include "avis/scene/reflection.h"
+#include "avis/scene/scene.h"
+#include "avis/scene/statistics.h"
+#include "avis/scene/types.h"
+#include "avis/simulation/time.h"
+
+#include <Eigen/Geometry>
+
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace avis::workbench::simulation
+{
+    // The entity the follow camera chases (12 §5): the selected vehicle, otherwise the primary one
+    struct follow_target
+    {
+        scene::object_id id = 0; // 0 = none
+        std::optional<scene::aabb> bounds; // world bounds of what it draws (08 §8.3); none when it draws nothing
+        // A drawn instance that moves rigidly with the target, whose interpolated pose the follow camera reads from the
+        // snapshot (the target itself when it has a mesh, otherwise its shape's first part; 0 = none), and where the
+        // target sits relative to it: world(target)⁻¹ · world(instance)
+        scene::object_id pose_instance = 0;
+        Eigen::Affine3f target_from_instance = Eigen::Affine3f::Identity();
+
+        friend bool operator==(const follow_target& left, const follow_target& right)
+        {
+            const bool same_bounds = left.bounds.has_value() == right.bounds.has_value() &&
+                                     (!left.bounds || (left.bounds->minimum == right.bounds->minimum &&
+                                                       left.bounds->maximum == right.bounds->maximum));
+            return left.id == right.id && same_bounds && left.pose_instance == right.pose_instance &&
+                   left.target_from_instance.matrix() == right.target_from_instance.matrix();
+        }
+    };
+
+    // The clock states of 03 §3
+    enum class clock_state : std::uint8_t
+    {
+        stopped,
+        loading,
+        running,
+        paused
+    };
+
+    // What the simulation bar shows (12 §6): the clock, and what drives it
+    struct simulation_status
+    {
+        clock_state state = clock_state::stopped;
+        // No Driver: Part A's local scene (the demo scene, or nothing, ticks). The bar says "local scene" for the
+        // Driver's status light.
+        bool local = true;
+        avis::simulation::step_index step = 0;
+        std::optional<avis::simulation::step_index> step_count; // from the Driver's load (Part B); none: open-ended
+        avis::simulation::simulation_duration time{ 0 }; // t_k of the last committed step
+        double effective_speed = 0.0; // s_effective (03 §5.1); 0 unless running
+
+        friend bool operator==(const simulation_status&, const simulation_status&) = default;
+    };
+
+    class gui_sink
+    {
+    public:
+        virtual ~gui_sink() = default;
+
+        // The scene tree's changes since the last call, after a structural change. Never empty.
+        virtual void tree_changed(std::vector<scene::tree_change> changes) = 0;
+
+        // The selected entity, at up to 20 Hz while it changes, or nullopt once the selection is cleared
+        virtual void selected_entity_changed(std::optional<scene::reflected_entity> entity) = 0;
+
+        // At 2 Hz (08 §8.5), with the representation's reduction level (12 §9.1)
+        virtual void statistics_changed(
+            const scene::scene_statistics& statistics,
+            const representation::representation_statistics& representation) = 0;
+
+        // When the target changes, and when its extent changes
+        virtual void follow_target_changed(const follow_target& target) = 0;
+
+        // The entities that became stale or fresh (08 §8.4), after the publish that changed them. Never empty. The
+        // scene tree's marker and the inspector's flag both come from the set these changes keep.
+        virtual void stale_changed(std::vector<representation::stale_change> changes) = 0;
+
+        // The clock's status, at startup and whenever it changes (a step, a state change)
+        virtual void status_changed(const simulation_status& status) = 0;
+
+    protected:
+        gui_sink() = default;
+        gui_sink(const gui_sink&) = default;
+        gui_sink& operator=(const gui_sink&) = default;
+    };
+} // namespace avis::workbench::simulation
+
+#endif

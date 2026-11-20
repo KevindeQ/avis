@@ -43,14 +43,14 @@ namespace
 {
     const std::filesystem::path built_directory{ AVIS_TEST_BUILT_SHADER_DIRECTORY };
 
-    // The build's manifest, through the Visualizer's parser (12a), which reads format 2 (docs/tasks/11-renderer.md
+    // The build's manifest, through the Workbench's parser (12a), which reads format 2 (docs/tasks/11-renderer.md
     // §11.1): the library has no parser for it (D-73)
     graphics::shader_manifest read_manifest(const std::filesystem::path& path)
     {
         std::ifstream file{ path, std::ios::binary };
         REQUIRE(file.is_open());
         const std::string text{ std::istreambuf_iterator<char>{ file }, std::istreambuf_iterator<char>{} };
-        auto manifest = visualizer::shaders::parse_shader_manifest(text, path.generic_string());
+        auto manifest = workbench::shaders::parse_shader_manifest(text, path.generic_string());
         REQUIRE(manifest.has_value());
         for (const graphics::shader_manifest_entry& entry : manifest->entries)
         {

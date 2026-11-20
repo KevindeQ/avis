@@ -12,7 +12,7 @@ Shader list (`avis_shader_list: 1`), written by avis_add_shaders; relative paths
         bytecode: lighting.main.cs.cso
         reflection: reflection/lighting.main.cs.ref
 
-Manifest (`avis_shader_manifest: 2`), read by the Visualizer (design docs 12a and 20 §8).
+Manifest (`avis_shader_manifest: 2`), read by the Workbench (design docs 12a and 20 §8).
 """
 
 from dataclasses import dataclass

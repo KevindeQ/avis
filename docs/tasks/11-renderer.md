@@ -2,19 +2,19 @@
 
 | | |
 |---|---|
-| Design | [11 — Scene Renderer](../design/11-renderer.md). It builds on:<br>• [10](../design/10-render-graph.md) for passes, views and `view_history` (§8)<br>• [17](../design/17-graphics-frames-and-transfers.md) for the frame token, upload and readback queues and the profiler<br>• [18](../design/18-graphics-shaders-and-pipelines.md) for the shader library, `binding_layout` and the pipeline cache<br>• [12a](../design/12a-visualizer-shader-manifest.md) for the manifest parser<br>• [08 §6](../design/08-scene-management.md#6-simulation--render-synchronisation-snapshots) for the snapshot it reads<br>Decisions: D-32–D-35, D-41, D-42, D-56, D-92, D-100, D-103, D-106, A-15 ([99](../design/99-decisions-and-open-questions.md)) |
-| Namespace | `avis::visualizer::rendering` |
-| New target | `AVIS_VISUALIZER_RENDERING`, a static library in `apps/visualizer/rendering/CMakeLists.txt`, linked by `AVIS_VISUALIZER` and `AVIS_TESTS`. See Open points. |
-| New sources | `apps/visualizer/rendering/`:<br>• `render_settings.h/.cpp`, `shader_manifest_parser.h/.cpp`, `renderer_shaders.h/.cpp` (shader ids and startup loading)<br>• `geometry_arena.h/.cpp`, `residency_cache.h/.cpp`, `extraction.h/.cpp`<br>• `sort_key.h`, `draw_lists.h/.cpp`, `range_walker.h/.cpp`, `pipeline_variant_registry.h/.cpp`<br>• `view.h`, `cascades.h/.cpp`, `environment_baker.h/.cpp`, `progressive_lod.h/.cpp`<br>• `picking.h/.cpp`, `debug_blit.h/.cpp`, `screenshot_capture.h/.cpp`<br>• `scene_renderer.h/.cpp` (rewritten)<br>Passes under `apps/visualizer/rendering/passes/`, one `.h/.cpp` per pass family |
-| Shaders | `data/shaders/visualizer/scene/*.hlsl`, `data/shaders/visualizer/include/*.hlsli`. The Qt blit shaders move to `data/shaders/visualizer/qt/`. |
-| Changed | `apps/visualizer/CMakeLists.txt` (the library target, `avis_add_shaders`, the include directory for `shared_types.hlsli`), `apps/visualizer/visualizer_driver.h/.cpp`, `tests/CMakeLists.txt`, `include/avis/rhi/command_list.h` (stencil reference, see 11.9) |
-| Removed | The skeleton passes in `scene_renderer.cpp` (task 9.12), and `apps/visualizer/shaders/` (moved) |
-| Tests | `tests/visualizer/rendering/`:<br>• `test_shader_manifest_parser.cpp`, `test_render_settings.cpp`<br>• `test_geometry_arena.cpp`, `test_residency_cache.cpp`, `test_extraction.cpp`<br>• `test_sort_key.cpp`, `test_draw_lists.cpp`, `test_range_walker.cpp`, `test_pipeline_variant_registry.cpp`<br>• `test_cascades.cpp`, `test_progressive_lod.cpp`<br>• `test_renderer_frames.cpp`, `test_renderer_passes.cpp`, `test_renderer_picking.cpp`, `test_renderer_screenshot.cpp`<br>Helpers in `tests/helpers/renderer_fixture.h/.cpp`; reference data under `tests/data/renderer/` |
+| Design | [11 — Scene Renderer](../design/11-renderer.md). It builds on:<br>• [10](../design/10-render-graph.md) for passes, views and `view_history` (§8)<br>• [17](../design/17-graphics-frames-and-transfers.md) for the frame token, upload and readback queues and the profiler<br>• [18](../design/18-graphics-shaders-and-pipelines.md) for the shader library, `binding_layout` and the pipeline cache<br>• [12a](../design/12a-workbench-shader-manifest.md) for the manifest parser<br>• [08 §6](../design/08-scene-management.md#6-simulation--render-synchronisation-snapshots) for the snapshot it reads<br>Decisions: D-32–D-35, D-41, D-42, D-56, D-92, D-100, D-103, D-106, A-15 ([99](../design/99-decisions-and-open-questions.md)) |
+| Namespace | `avis::workbench::rendering` |
+| New target | `AVIS_WORKBENCH_RENDERING`, a static library in `apps/workbench/rendering/CMakeLists.txt`, linked by `AVIS_WORKBENCH` and `AVIS_TESTS`. See Open points. |
+| New sources | `apps/workbench/rendering/`:<br>• `render_settings.h/.cpp`, `shader_manifest_parser.h/.cpp`, `renderer_shaders.h/.cpp` (shader ids and startup loading)<br>• `geometry_arena.h/.cpp`, `residency_cache.h/.cpp`, `extraction.h/.cpp`<br>• `sort_key.h`, `draw_lists.h/.cpp`, `range_walker.h/.cpp`, `pipeline_variant_registry.h/.cpp`<br>• `view.h`, `cascades.h/.cpp`, `environment_baker.h/.cpp`, `progressive_lod.h/.cpp`<br>• `picking.h/.cpp`, `debug_blit.h/.cpp`, `screenshot_capture.h/.cpp`<br>• `scene_renderer.h/.cpp` (rewritten)<br>Passes under `apps/workbench/rendering/passes/`, one `.h/.cpp` per pass family |
+| Shaders | `data/shaders/workbench/scene/*.hlsl`, `data/shaders/workbench/include/*.hlsli`. The Qt blit shaders move to `data/shaders/workbench/qt/`. |
+| Changed | `apps/workbench/CMakeLists.txt` (the library target, `avis_add_shaders`, the include directory for `shared_types.hlsli`), `apps/workbench/workbench_root.h/.cpp`, `tests/CMakeLists.txt`, `include/avis/rhi/command_list.h` (stencil reference, see 11.9) |
+| Removed | The skeleton passes in `scene_renderer.cpp` (task 9.12), and `apps/workbench/shaders/` (moved) |
+| Tests | `tests/workbench/rendering/`:<br>• `test_shader_manifest_parser.cpp`, `test_render_settings.cpp`<br>• `test_geometry_arena.cpp`, `test_residency_cache.cpp`, `test_extraction.cpp`<br>• `test_sort_key.cpp`, `test_draw_lists.cpp`, `test_range_walker.cpp`, `test_pipeline_variant_registry.cpp`<br>• `test_cascades.cpp`, `test_progressive_lod.cpp`<br>• `test_renderer_frames.cpp`, `test_renderer_passes.cpp`, `test_renderer_picking.cpp`, `test_renderer_screenshot.cpp`<br>Helpers in `tests/helpers/renderer_fixture.h/.cpp`; reference data under `tests/data/renderer/` |
 | Prerequisites | • [Task 6](06-rhi.md): the RHI, readback buffers, comparison samplers, cube textures<br>• [Task 7](07-graphics-frames-and-transfers.md): `frame_token`, `upload_queue`, `readback_queue`, `gpu_profiler`<br>• [Task 8](08-graphics-shaders-and-pipelines.md): `shader_library`, `load_shader_library`, `binding_layout`, `root_signature_registry`, `pipeline_cache`, `avis_add_shaders` with manifest format 2<br>• [Task 9](09-render-graph.md): `render_graph`, `begin_view`, `read_for_debug`, `write_flags::needs_clear`<br>• [Task 10](10-scene-management.md): `scene::snapshot`, `snapshot_buffer`, asset data, `mesh_builder` |
 
 The scene renderer turns one `scene::snapshot` into an image for one or more views. It is scene-agnostic: it sees mesh instances, materials, lights and an environment (11 §2.1). It uses clustered deferred shading for opaque geometry, forward shading for transparent geometry, cascaded shadow maps, GTAO, TAA, automatic exposure and tonemapping, then the overlays, an optional debug blit, picking and screenshots. Draws are sorted on 64-bit keys (11 §4).
 
-**Not in this task.** The Visualizer's frame chain (`frame_loop`), the shared texture ring with Qt and the completion driver (12 §3), and the *Render Debug* panel and its model (12 §6). This task delivers a renderer that renders a frame given a `frame_token`, the snapshot and the views. The output goes to a texture the caller imports. The tests drive it headless on the render-graph fixture (WARP or hardware) and read the output back. `present_to_shared` (pass 16) is an output import here; 12 points it at a ring slot.
+**Not in this task.** The Workbench's frame chain (`frame_loop`), the shared texture ring with Qt and the completion driver (12 §3), and the *Render Debug* panel and its model (12 §6). This task delivers a renderer that renders a frame given a `frame_token`, the snapshot and the views. The output goes to a texture the caller imports. The tests drive it headless on the render-graph fixture (WARP or hardware) and read the output back. `present_to_shared` (pass 16) is an output import here; 12 points it at a ring slot.
 
 ```mermaid
 flowchart LR
@@ -43,7 +43,7 @@ flowchart LR
     s17 --> s19[11.19 Picking]
     s17 --> s20[11.20 Debug blit]
     s17 --> s21[11.21 Screenshots]
-    s19 --> s22[11.22 Visualizer wiring]
+    s19 --> s22[11.22 Workbench wiring]
     s20 --> s22
     s21 --> s22
     s18 --> s22
@@ -53,7 +53,7 @@ flowchart LR
 **Order.**
 - 11.1 and 11.2 come first.
 - The CPU-side strands then run in parallel, with no GPU work beyond uploads: residency (11.3, 11.4), sort keys (11.6) and pipeline variants (11.7).
-- The passes follow the frame in order. Each step adds its passes to the graph and its shaders to `data/shaders/visualizer/scene/`, so the frame is complete and testable at every step from 11.10 on.
+- The passes follow the frame in order. Each step adds its passes to the graph and its shaders to `data/shaders/workbench/scene/`, so the frame is complete and testable at every step from 11.10 on.
 - Shadows (11.12) and GTAO (11.13) can be done in either order, before the lighting pass reads them. Until then, lighting binds a 1 × 1 white AO texture and an all-lit shadow map.
 
 ## Conventions for this task
@@ -69,7 +69,7 @@ flowchart LR
   Where a reference image is unavoidable (TAA, GTAO), it's a small (128 × 72) PNG under `tests/data/renderer/`, rendered on WARP and compared with a per-channel tolerance and a maximum count of differing pixels (see Open points).
 - **Determinism.** The fixture fixes the jitter phase, the noise frame index and the exposure (manual EV100), so a test frame is reproducible.
 - **No semantics.** Nothing in `rendering/` includes `avis/scene/components/` or reads the registry. A grep check is part of 11.23.
-- **Shared types.** C++/HLSL shared structs are defined once in `data/shaders/visualizer/include/shared_types.hlsli`, through a small `#ifdef __cplusplus` prelude that maps `float4x4`, `uint` and similar to C++ types with `static_assert`ed sizes and offsets. This covers `instance_data`, `light_data`, `material_data`, the view constants and the per-pass constants.
+- **Shared types.** C++/HLSL shared structs are defined once in `data/shaders/workbench/include/shared_types.hlsli`, through a small `#ifdef __cplusplus` prelude that maps `float4x4`, `uint` and similar to C++ types with `static_assert`ed sizes and offsets. This covers `instance_data`, `light_data`, `material_data`, the view constants and the per-pass constants.
 - **Debug checks** use `AVIS_CHECK` on a "renderer" logger, testable with the recording assertion handler. They cover:
   - a `screen_aligned` instance in the `world` layer (11 §3.4)
   - a sort-key field out of range (11 §4.2)
@@ -79,23 +79,23 @@ flowchart LR
 ## 11.1 Target, settings, shader manifest, shader build
 11 §13, §14, 12 §10, 12a.
 
-- [x] Create the `AVIS_VISUALIZER_RENDERING` static library from `apps/visualizer/rendering/*.cpp` (except anything Qt), linking `AVIS_LIB` and yaml-cpp. Its include directories are `apps/visualizer` and `data/shaders/visualizer/include`. `AVIS_VISUALIZER` links it; `AVIS_TESTS` links it and compiles `tests/visualizer/rendering/*.cpp`. The library must not depend on Qt (a CMake check: no `Qt6::` in its link interface).
+- [x] Create the `AVIS_WORKBENCH_RENDERING` static library from `apps/workbench/rendering/*.cpp` (except anything Qt), linking `AVIS_LIB` and yaml-cpp. Its include directories are `apps/workbench` and `data/shaders/workbench/include`. `AVIS_WORKBENCH` links it; `AVIS_TESTS` links it and compiles `tests/workbench/rendering/*.cpp`. The library must not depend on Qt (a CMake check: no `Qt6::` in its link interface).
 - [x] `render_settings.h/.cpp`: `render_settings` with the keys and defaults of 11 §14, and `parse_render_settings(const YAML::Node&)`, which returns `result<render_settings>`. Errors carry the key path. The validation rules:
   - `shadows.cascades` is between 1 and 4
   - `draw_sorting.opaque_depth_bands` is a power of two, at most 2²⁴
   - `progressive.shadow_lod_scale` is in (0, 1]
   - `tonemapper` is `aces` or `agx`, and `exposure.mode` is `auto` or `manual`
 
-  Reading `visualizer.yaml` itself is 12's job.
+  Reading `workbench.yaml` itself is 12's job.
 - [x] `shader_manifest_parser.h/.cpp` as in 12a §3–§4, with **format 2** (18 §7, task 8.7). It accepts `avis_shader_manifest: 1` and `2`, and reads `bindings` into `shader_manifest_entry::bindings`. Unknown keys are handled as 12a Q1 decides (see Open points). This replaces task 8's minimal reader in `test_graphics_shader_build.cpp`, which switches to the parser.
 - [x] `renderer_shaders.h/.cpp`:
   - `load_renderer_shaders(directory)`, the sender pipeline of 12a §5 (`read_file`, then parse on a parallel worker, then `load_shader_library`)
   - `resolve_shader_directory(settings, executable_directory)`
   - the `constexpr` shader ids of every renderer shader (`<file>.<entry>[.<permutation>].<stage>`, as `avis_add_shaders` names them)
 - [x] Shader layout:
-  - Move `apps/visualizer/shaders/*` to `data/shaders/visualizer/qt/`; `qt6_add_shaders` keeps building them.
-  - Add `data/shaders/visualizer/include/`: `bindless.hlsli` (the 18 §9 contract), `shared_types.hlsli`, `packing.hlsli` (octahedral, f16, sRGB, R11G11B10 helpers), `vertex_pulling.hlsli` (empty stubs for now; filled in by 11.10) and `brdf.hlsli` (11.11).
-  - `avis_add_shaders(TARGET AVIS_VISUALIZER_RENDERING SOURCES data/shaders/visualizer/scene/*.hlsl OUTPUT_DIRECTORY <bin>/data/shaders/visualizer)`, with `data/shaders/visualizer/include` on the DXC include path.
+  - Move `apps/workbench/shaders/*` to `data/shaders/workbench/qt/`; `qt6_add_shaders` keeps building them.
+  - Add `data/shaders/workbench/include/`: `bindless.hlsli` (the 18 §9 contract), `shared_types.hlsli`, `packing.hlsli` (octahedral, f16, sRGB, R11G11B10 helpers), `vertex_pulling.hlsli` (empty stubs for now; filled in by 11.10) and `brdf.hlsli` (11.11).
+  - `avis_add_shaders(TARGET AVIS_WORKBENCH_RENDERING SOURCES data/shaders/workbench/scene/*.hlsl OUTPUT_DIRECTORY <bin>/data/shaders/workbench)`, with `data/shaders/workbench/include` on the DXC include path.
 - [x] A probe shader `binding_probe.hlsl`, compiled with the scene shaders, that includes `bindless.hlsli` and declares every binding it names. A test checks its reflected bindings against `graphics::binding_layout`'s constants (11 §13).
 
 **Tests** (`[renderer][unit]`, except where noted):
@@ -891,30 +891,30 @@ flowchart LR
 - [x] An 8K + 1 request is refused, and a second request during the first is queued and completes after it.
 - [x] A failing write (read-only directory) reports an error and leaves no partial file. *See above for the folders used.*
 
-## 11.22 Visualizer wiring
-*Status: implemented; the Visualizer starts and exits cleanly in Debug and Release.* As implemented:
-- **Startup** (`visualizer_driver.cpp`), when QML first reads the singleton:
+## 11.22 Workbench wiring
+*Status: implemented; the Workbench starts and exits cleanly in Debug and Release.* As implemented:
+- **Startup** (`workbench_root.cpp`), when QML first reads the singleton:
   1. `create_graphics`: the RHI, the frame scheduler, the transient pool and the graph, as before.
   2. `create_renderer`: the upload queue, the root signature registry and the pipeline cache.
   3. The shaders from `resolve_shader_directory`, through `load_renderer_shaders`, waited on the GUI thread like the vehicle proxy.
   4. `scene_renderer::create`, with no GPU profiler and `local_memory_budget()` as the screenshot memory budget.
-- **Startup errors.** The first failure of these steps is the startup error, the RHI's and the scheduler's included (12 §7's capability failure). Its message is prefixed with the step that failed and logged in full. `VisualizerDriver.startupError` hands it to `main.qml`:
+- **Startup errors.** The first failure of these steps is the startup error, the RHI's and the scheduler's included (12 §7's capability failure). Its message is prefixed with the step that failed and logged in full. `WorkbenchRoot.startupError` hands it to `main.qml`:
   - `main.qml` shows a modal `MessageDialog` (`QtQuick.Dialogs`, deployed by windeployqt) with the message and the log file.
   - Closing the dialog calls `Qt.exit(1)`.
   - The heartbeat timer doesn't run.
-- **The log file.** The Visualizer had no log file, so the dialog had no path to name. `main()` now logs to `visualizer.log` next to the executable (`log_location.h`) until 12 reads `visualizer.yaml`'s `logging` section.
+- **The log file.** The Workbench had no log file, so the dialog had no path to name. `main()` now logs to `workbench.log` next to the executable (`log_location.h`) until 12 reads `workbench.yaml`'s `logging` section.
 - **Snapshots.** Each fixed update (and once at startup) runs 08 §9.6's tick sequence into a `snapshot_buffer`.
 - **`on_render`** takes a frame with `try_begin_frame`, calls `retire` with its completed index, and renders a 1280 × 720 view `main` with a default camera and no output. It doesn't start the sender and ends the frame with no submissions. The renderer's new `build_failure()` lets the driver log a frame that couldn't be built, once until one builds again. The `TODO(12)` says what the frame chain takes over.
 - **Teardown.** The destructor waits for the GPU (the renderer's upload flushes), then destroys the renderer before its services, the shaders, the graph and the RHI.
 
-- [x] `visualizer_driver` creates the renderer once the RHI exists: it loads the shaders with `load_renderer_shaders`, then calls `scene_renderer::create`, and shows a startup error on failure (12a §5).
+- [x] `workbench_root` creates the renderer once the RHI exists: it loads the shaders with `load_renderer_shaders`, then calls `scene_renderer::create`, and shows a startup error on failure (12a §5).
 - [x] Until 12's frame chain exists, `on_render` keeps doing what task 9.12 left: build and compile only. It now goes through `scene_renderer::render` with a single view, a placeholder camera and no output, so the graph culls everything after `tonemap`. A `// TODO(12)` marks where the frame chain takes over.
-- [x] `render_settings` defaults are used until 12 reads `visualizer.yaml`.
-- [x] `rendering/` has no Qt includes. `grep -rn "#include <Q" apps/visualizer/rendering` returns nothing.
+- [x] `render_settings` defaults are used until 12 reads `workbench.yaml`.
+- [x] `rendering/` has no Qt includes. `grep -rn "#include <Q" apps/workbench/rendering` returns nothing.
 
 **Tests:**
-- [x] The Visualizer builds in Debug and Release, starts with its shaders loaded, and exits cleanly. *Both log the shader directory and the pipeline sets, no frame build failure and no validation message, and exit with code 0 when the window is closed.*
-- [x] Starting with the shader directory removed shows the startup error and exits (manual check, recorded here). *2026-11-07, Debug, `bin/data/shaders/visualizer` renamed: the log has "the renderer's shaders could not be loaded: manifest.yaml not found in <directory>; was the Visualizer built and deployed with its shaders?", the dialog "The Visualizer could not start" is shown, and closing it exits with code 1.*
+- [x] The Workbench builds in Debug and Release, starts with its shaders loaded, and exits cleanly. *Both log the shader directory and the pipeline sets, no frame build failure and no validation message, and exit with code 0 when the window is closed.*
+- [x] Starting with the shader directory removed shows the startup error and exits (manual check, recorded here). *2026-11-07, Debug, `bin/data/shaders/workbench` renamed: the log has "the renderer's shaders could not be loaded: manifest.yaml not found in <directory>; was the Workbench built and deployed with its shaders?", the dialog "The Workbench could not start" is shown, and closing it exits with code 1.*
 
 ## 11.23 Performance, cleanup, docs
 *Status: done. Two 11 §15 targets are missed (the frame time and the CSM), with the cause recorded below and in 11 §15.* As implemented:
@@ -933,7 +933,7 @@ flowchart LR
 
     11 §15 lists the options (a lower budget, a shadow budget of their own, points without the prepass, the compute point rasteriser). None is implemented: each changes the design, and 12's real scenes will show which matters.
   - `render_graph_fixture_options::timestamps_per_frame` (default 64) lets the benchmark time all of a frame's passes.
-- **Scene-agnostic check.** The grep as written matches `~pipeline_variant_registry()`, twice, because `registry()` is a substring of the destructor. With a word boundary (`grep -rn "avis/scene/components\|\<registry()" apps/visualizer/rendering`) it returns nothing. `rendering/` includes only `avis/scene/assets/`, `bounds.h`, `flags.h`, `snapshot.h` and `types.h`.
+- **Scene-agnostic check.** The grep as written matches `~pipeline_variant_registry()`, twice, because `registry()` is a substring of the destructor. With a word boundary (`grep -rn "avis/scene/components\|\<registry()" apps/workbench/rendering`) it returns nothing. `rendering/` includes only `avis/scene/assets/`, `bounds.h`, `flags.h`, `snapshot.h` and `types.h`.
 - **11.** Besides the listed points:
   - §2.3: the passes the table doesn't list.
   - §2.4 (new): the renderer interface, `renderer_dependencies`, `view_description` and its parts, and polled results.
@@ -942,18 +942,18 @@ flowchart LR
   - §4.4: `draw_record` and object-id order within a mesh.
   - §4.7: no stencil.
   - §5.1: `pick_result` and the poll.
-  - §13: format 2, the parser's rules, `renderer_shaders.h` and the `AVIS_VISUALIZER_RENDERING` target.
+  - §13: format 2, the parser's rules, `renderer_shaders.h` and the `AVIS_WORKBENCH_RENDERING` target.
   - §15: the measured numbers.
-- **12a** now holds only its status and a table of where each section went. Its content is 12 §10, rewritten as built: the format (§10.1), the parser (§10.2), startup and its errors (§10.3) and the tests (§10.4). 09, 13, 18 and 99 link there instead of to 12a. 12's code placement names `AVIS_VISUALIZER_RENDERING`.
+- **12a** now holds only its status and a table of where each section went. Its content is 12 §10, rewritten as built: the format (§10.1), the parser (§10.2), startup and its errors (§10.3) and the tests (§10.4). 09, 13, 18 and 99 link there instead of to 12a. 12's code placement names `AVIS_WORKBENCH_RENDERING`.
 - **99 and the README.** 99's note says the renderer no longer diverges. The README resolves task 11's open points and adds the missed targets as a new one.
 - **Random-order runs:** `"[renderer]~[.]"` (180 test cases; the hidden benchmarks excluded) with `--order rand`, seeds 2301–2320, passed 20 times in Debug and 20 times in ASan. The ASan runs (and Debug seed 2320) ran 4 processes at a time.
 
 - [x] Run the `[renderer][!benchmark]` tests and an end-to-end benchmark scene matching 11 §15's frame budget: 20M progressive points, 500 instanced meshes, a sun and 64 point lights. Run them on the reference GPU class and record the numbers in **As implemented**. A miss is recorded with its cause rather than blocking the task. *On the RX 7800 XT, not the reference class (none is available). The frame and CSM targets are missed; see above.*
-- [x] Run `grep -rn "avis/scene/components\|registry()" apps/visualizer/rendering`. It must return nothing (scene-agnostic, 11 §2.1). *It returns only the registry class's destructor; with a word boundary it returns nothing.*
+- [x] Run `grep -rn "avis/scene/components\|registry()" apps/workbench/rendering`. It must return nothing (scene-agnostic, 11 §2.1). *It returns only the registry class's destructor; with a word boundary it returns nothing.*
 - [x] Update [11](../design/11-renderer.md) wherever the implementation differs. In particular:
   - `enum_flags` → `avis::flags` in §3.1 and §4.4
   - the `history_invalid` flag (task 10)
-  - the `AVIS_VISUALIZER_RENDERING` target in the code placement table
+  - the `AVIS_WORKBENCH_RENDERING` target in the code placement table
   - the renderer interface and `view_description`
   - the `depth_mips` layout
   - the selection mask
@@ -982,12 +982,12 @@ Each step's differences from the plan are recorded in its own section, under *As
 - Draw lists are deterministic (a total order), batch instances of equal key and mesh into one draw, and set each pipeline once per band in the common case.
 - Lighting, shadows, GTAO, transparency, TAA, exposure and tonemapping meet their measured checks (furnace, analytic sun, shadow polygon, convergence, curves).
 - Overlays, screen-aligned instances, selection, picking, the debug blit and screenshots behave as 11 §3.4, §5.1, §10.5, §11 and §12.1 specify.
-- The Visualizer starts with its shaders loaded through the manifest parser.
+- The Workbench starts with its shaders loaded through the manifest parser.
 - All tests pass in Debug, Release and ASan. The 11 §15 numbers are recorded.
 
 ## Open points
-- **The library target.** The code-placement table puts the renderer in `AVIS_VISUALIZER`, an executable the tests can't link. 12a already says its parser is "also compiled into `AVIS_TESTS`". Proposed: a static library `AVIS_VISUALIZER_RENDERING` for everything in `rendering/` that doesn't use Qt. The representation could later use the same pattern. *Done in 11.1.*
-- **12a and manifest format 2.** The parser was planned for the Visualizer task (task 8, 18 §15), but the renderer can't load its shaders without it, so this task takes it. Before 11.1, decide 12a's Q1 (unknown keys: error or warning; recommended: error, since the build writes the file) and Q2 (`xxh3` required; recommended: yes, for format 2). *Decided for 11.1: unknown keys are errors, and `xxh3` (plus `bindings` in format 2) is required.*
+- **The library target.** The code-placement table puts the renderer in `AVIS_WORKBENCH`, an executable the tests can't link. 12a already says its parser is "also compiled into `AVIS_TESTS`". Proposed: a static library `AVIS_WORKBENCH_RENDERING` for everything in `rendering/` that doesn't use Qt. The representation could later use the same pattern. *Done in 11.1.*
+- **12a and manifest format 2.** The parser was planned for the Workbench task (task 8, 18 §15), but the renderer can't load its shaders without it, so this task takes it. Before 11.1, decide 12a's Q1 (unknown keys: error or warning; recommended: error, since the build writes the file) and Q2 (`xxh3` required; recommended: yes, for format 2). *Decided for 11.1: unknown keys are errors, and `xxh3` (plus `bindings` in format 2) is required.*
 - **The interface without a frame chain.** `render(frame_token&, snapshot, views)` returning a `submitted_frame` sender, plus `retire`, is this task's proposal. 12's `frame_loop` calls it. If 12 needs the prepare and record stages split (for example, to flush uploads at a different point), the interface splits into `prepare` and `record`. *11.2 implements the proposal; the build already runs eagerly inside `render`, which is the prepare stage.*
 - **Image tests.** Measured properties first, small WARP-rendered references only for TAA and GTAO. Decide whether references are also accepted from hardware runs (tolerances differ), or whether `[renderer]` image tests are WARP-only in CI. Recommended: WARP-only references, and hardware runs check only the measured properties. *No reference image was needed: TAA is checked by convergence and ghosting measurements (11.15), and GTAO against its estimator run on the CPU (11.13). Every image test runs on any adapter.*
 - **Invalid `world_previous`.** Extraction needs task 10's decision on how a pop-in or jump is marked (`history_invalid` flag or `world_previous == world_current`). Both work here; the flag also lets TAA reset that instance's pixels through the reactive mask. *Task 10 does both. Extraction restarts an instance's previous transform on either, and the progressive LOD's rate limit on the flag. TAA doesn't read the flag: its disocclusion test rejects the history of pixels that moved (11 §3.1).*
@@ -996,7 +996,7 @@ Each step's differences from the plan are recorded in its own section, under *As
 - **Arena split.** `geometry.arena_mib` is one number, but there are two buffers. Proposed: 80% vertices, 20% indices, with a log line when either fills first. Alternative: one buffer holding both as raw ranges, which avoids the split; the index buffer view can point anywhere in a raw buffer. *Done in 11.3: 80% / 20%. The residency warning names the buffer that filled, its use and its largest free block.*
 - **Selection mask.** 11 §10.5 describes "a stencil-like mask written by the selected instances". A stencil bit would need stencil in the depth format (D32_S8) and the new `set_stencil_reference`. An R8 extra target in the passes that draw selected instances needs no RHI change. Recommended: the R8 target, written only on frames with a selection, the same way as picking. In that case `set_stencil_reference` and `clear_depth_stencil` stay unused and can be left out of 11.9. *11.9 follows the recommendation: the RHI is unchanged, and both stencil uses fail a debug check in the walker. 11.17 writes the R8 mask in its own pass, which draws only the selected instances again, rather than as an extra target.*
 - **Pick and inspector results.** How results reach 12: a `take_pick_results()` poll on the frame chain, or a sender completed per request. Recommended: the poll. The frame chain posts results to the GUI with the rest of its per-frame state. *11.19 follows the recommendation for picks, and 11.20 for the inspector (`take_inspector_results()`).*
-- **Hosek–Wilkie data.** The model's published coefficient tables (from the authors' reference implementation, under a BSD-style licence) need to be vendored, either as a header under `apps/visualizer/rendering/third_party/` or in `external/`. Check the licence first. Alternative: Preetham, which is simpler, analytic and lower quality. *11.11 uses Preetham for now; vendoring Hosek–Wilkie only replaces `sky_model.cpp` and `sky.hlsli`.*
+- **Hosek–Wilkie data.** The model's published coefficient tables (from the authors' reference implementation, under a BSD-style licence) need to be vendored, either as a header under `apps/workbench/rendering/third_party/` or in `external/`. Check the licence first. Alternative: Preetham, which is simpler, analytic and lower quality. *11.11 uses Preetham for now; vendoring Hosek–Wilkie only replaces `sky_model.cpp` and `sky.hlsli`.*
 - **Blue-noise texture.** The dithering and possibly GTAO want a 64² blue-noise texture. Either generate one offline (void-and-cluster, a `dt` command) or vendor a CC0 one. *Done in 11.16: generated at startup by void-and-cluster (`blue_noise.h`), so nothing is checked in.*
 - **Point and spot shadows.** These are out of iteration 1 (11 §6.2). Nothing to do; it's listed so 11.11 doesn't grow them.
 - **Reference GPU.** 11 §15's targets are for an RTX 3060-class GPU. Record which machine the numbers come from; CI runs on WARP and doesn't check them. *11.23 ran on the development machine's AMD RX 7800 XT, which is faster than the reference class. No RTX 3060-class GPU was available.*

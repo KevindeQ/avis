@@ -10,9 +10,9 @@
 | Tests | `tests/test_simulation_time.cpp`, `test_simulation_clock.cpp`, `test_step_pacer.cpp`, `test_effective_speed.cpp`, `test_time_anchor.cpp`, `test_tick_controller.cpp`, `test_simulation_random.cpp`, `test_virtual_clock.cpp` |
 | Prerequisites | [Task 1](01-foundations.md) (`avis::error`, `AVIS_CHECK`), [Task 10.1](10-scene-management.md) (`simulation/time.h` with `simulation_duration`, `step_index`, `time_of_step`, `time_anchor`). The existing `avis::finite_state_machine` is used for the clock. |
 
-The simulation core is the Visualizer's virtual clock. It covers time from step indices, the clock state machine (`stopped`, `loading`, `running`, `paused`), the pacing of step requests with silent slowdown, the effective speed, and the time anchor that the renderer interpolates with. It also provides the seeded random number streams that determinism needs (03 §6). Everything is a **pure, single-threaded component** driven by explicit wall times. There are no threads, no network and no sleeping, so all of 03 can be tested deterministically with a fake wall clock.
+The simulation core is the Workbench's virtual clock. It covers time from step indices, the clock state machine (`stopped`, `loading`, `running`, `paused`), the pacing of step requests with silent slowdown, the effective speed, and the time anchor that the renderer interpolates with. It also provides the seeded random number streams that determinism needs (03 §6). Everything is a **pure, single-threaded component** driven by explicit wall times. There are no threads, no network and no sleeping, so all of 03 can be tested deterministically with a fake wall clock.
 
-The loop that runs these components is the Visualizer's simulation thread. It's assembled in task 12: the presentation path in 12.6, and the step path in 12.19 with the lockstep coordinator of task 13. `tick_controller` (14.5) holds the decisions of 03 §4.2, so 12.19 only wires the inputs and carries out the actions.
+The loop that runs these components is the Workbench's simulation thread. It's assembled in task 12: the presentation path in 12.6, and the step path in 12.19 with the lockstep coordinator of task 13. `tick_controller` (14.5) holds the decisions of 03 §4.2, so 12.19 only wires the inputs and carries out the actions.
 
 **Not in this task.**
 - The simulation thread, its command queue and condition-variable wait (task 12.6, 12.19).
@@ -178,7 +178,7 @@ flowchart LR
 03 §2.
 
 - [ ] Reduce `virtual_clock_state` to what 03 §2 describes: `now()` returns the time of the current **committed** tick, set by `set_committed(simulation_duration)`. Remove the wall-clock advancing (`resume`, `pause`, `set_scale`, `update_from_real_time`), which conflicts with determinism (03 §6: no wall clock in simulation logic). `reset()` stays. The mutex becomes an atomic, since one writer (the simulation thread) and possible readers suffice.
-- [ ] `basic_virtual_clock<tls_state_policy>` stays the `std::chrono`-compatible facade. Add `using simulation_now_clock = basic_virtual_clock<tls_state_policy>` in `simulation/time.h`. The tick controller's owner binds the state on the simulation thread. The Visualizer's `simulator_clock.h` and its `static_state_policy` alias go (task 12.1 removes them).
+- [ ] `basic_virtual_clock<tls_state_policy>` stays the `std::chrono`-compatible facade. Add `using simulation_now_clock = basic_virtual_clock<tls_state_policy>` in `simulation/time.h`. The tick controller's owner binds the state on the simulation thread. The Workbench's `simulator_clock.h` and its `static_state_policy` alias go (task 12.1 removes them).
 - [ ] `apps/driver/simulator_driver.h` uses `virtual_clock_state`. The Driver isn't built (task 5's Open points), so leave a note for the Driver task. Run `grep -rn "set_scale\|resume()\|pause()" apps` to list the callers.
 
 **Tests** (`test_virtual_clock.cpp`):
@@ -205,10 +205,10 @@ flowchart LR
 ## 14.8 Docs and cleanup
 - [ ] Update [03](../design/03-simulation-core.md) wherever the implementation differs:
   - the rational `time_scale`
-  - `tick_controller` placed in the library rather than only in the Visualizer's simulation thread (code placement table)
+  - `tick_controller` placed in the library rather than only in the Workbench's simulation thread (code placement table)
   - the reduced `virtual_clock_state`
   - the PRNG choice
-- [ ] Update 12.19 in [task 12](12-visualizer.md): it wires `tick_controller`'s actions to the coordinator and the simulation thread.
+- [ ] Update 12.19 in [task 12](12-workbench.md): it wires `tick_controller`'s actions to the coordinator and the simulation thread.
 - [ ] Add rows to the [README](README.md), and an **As implemented** section here.
 - [ ] Run the `[simulation]` tests 20 times in random order, in Debug and ASan.
 
@@ -222,7 +222,7 @@ flowchart LR
 - All tests pass in Debug, Release and ASan.
 
 ## Open points
-- **Where the tick logic lives.** 03's code placement puts the tick loop in `apps/visualizer/simulation/simulation_thread.*`. This task puts the pure decision logic (`tick_controller`) in `AVIS_LIB` so it's testable without the Visualizer, and leaves the loop (threads, queues, waits) in the Visualizer. The alternative is putting the controller in task 12's `AVIS_VISUALIZER_SIMULATION` library.
+- **Where the tick logic lives.** 03's code placement puts the tick loop in `apps/workbench/simulation/simulation_thread.*`. This task puts the pure decision logic (`tick_controller`) in `AVIS_LIB` so it's testable without the Workbench, and leaves the loop (threads, queues, waits) in the Workbench. The alternative is putting the controller in task 12's `AVIS_WORKBENCH_SIMULATION` library.
 - **Rational scales.** 03 §4.2 asks for "integer arithmetic via ratio". A rational per listed scale does that exactly. A free-form scale from a slider would need a denominator such as 1000 (per-mille). Recommended: the fixed list of 12 §6, since the UI only offers those.
 - **`max` speed's first sample.** 03 §5.1 seeds the EMA with `Δt` over the first step's round-trip time at `max`. The round trip is measured by the coordinator (send to commit), so the tick controller takes it as an input.
 - **Removing `virtual_clock_state`'s wall-clock mode.** The Driver's prototype (`simulator_driver.h`) uses it. If the Driver task still wants a free-running clock for tools, it should be a separate type, not a mode of the simulation clock.

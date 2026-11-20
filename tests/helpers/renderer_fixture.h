@@ -53,14 +53,14 @@ namespace avis::tests
         std::size_t count_different(rgba8 value) const;
     };
 
-    // The defaults of 11 §14, with a 16 MiB geometry arena (the default 768 MiB is sized for the Visualizer's
+    // The defaults of 11 §14, with a 16 MiB geometry arena (the default 768 MiB is sized for the Workbench's
     // geometry budget, and the tests' scenes are small) and a manual exposure at the default EV100, so frames don't
     // depend on the wall time between them; the automatic exposure's tests ask for it (11.16)
-    inline visualizer::rendering::render_settings test_render_settings()
+    inline workbench::rendering::render_settings test_render_settings()
     {
-        visualizer::rendering::render_settings settings;
+        workbench::rendering::render_settings settings;
         settings.geometry.arena_mib = 16;
-        settings.exposure.mode = visualizer::rendering::exposure_mode::manual;
+        settings.exposure.mode = workbench::rendering::exposure_mode::manual;
         return settings;
     }
 
@@ -71,7 +71,7 @@ namespace avis::tests
     struct renderer_fixture_options
     {
         render_graph_fixture_options graph{ .gpu_based_validation = true };
-        visualizer::rendering::render_settings settings = test_render_settings();
+        workbench::rendering::render_settings settings = test_render_settings();
         graphics::texture_extent output_size{ 128, 72 };
         std::size_t staging_ring_size = 0; // 0 = the test default (graphics_fixture.h)
     };
@@ -126,17 +126,17 @@ namespace avis::tests
 
         // A view named `name` of the output's size, at the origin looking down −Z, writing `output` (the fixture's
         // output when none is given)
-        visualizer::rendering::view_description
+        workbench::rendering::view_description
             view(const std::string& name = "main", std::optional<rhi::texture_handle> output = {});
 
         // Renders `frames` frames of the latest snapshot (publishing an empty scene first if nothing was published),
         // each through begin_frame, retire, render, a GPU wait and end_frame, then reads back every view's output. One
         // image per view, empty for a view without output.
         std::vector<rgba8_image>
-            render_and_read(std::span<const visualizer::rendering::view_description> views, int frames = 1);
+            render_and_read(std::span<const workbench::rendering::view_description> views, int frames = 1);
 
         // One frame, returning the render's result instead of requiring success
-        result<graphics::submitted_frame> render_frame(std::span<const visualizer::rendering::view_description> views);
+        result<graphics::submitted_frame> render_frame(std::span<const workbench::rendering::view_description> views);
 
         rgba8_image read_output(rhi::texture_handle texture);
 
@@ -154,8 +154,8 @@ namespace avis::tests
         std::unique_ptr<graphics::upload_queue> uploads;
         std::unique_ptr<graphics::readback_queue> readbacks;
         std::optional<graphics::shader_library> shaders;
-        visualizer::rendering::render_settings settings;
-        std::unique_ptr<visualizer::rendering::scene_renderer> renderer;
+        workbench::rendering::render_settings settings;
+        std::unique_ptr<workbench::rendering::scene_renderer> renderer;
         graphics::texture_extent output_size;
         rhi::texture_handle output;
 

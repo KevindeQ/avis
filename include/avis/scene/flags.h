@@ -47,7 +47,7 @@ namespace avis::scene
     };
 
     // The UI's visibility toggles per class of entity (08 §3, visibility): one bit per class, assigned by the
-    // Visualizer. An entity is shown when one of its bits is enabled.
+    // Workbench. An entity is shown when one of its bits is enabled.
     using render_layer_mask = std::uint32_t;
     inline constexpr render_layer_mask all_render_layers = ~render_layer_mask{ 0 };
 } // namespace avis::scene

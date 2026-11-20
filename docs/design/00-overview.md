@@ -12,8 +12,8 @@ Avis is a virtual 3D environment for **developing and demonstrating** autonomous
 
 This iteration builds a two-application system:
 
-- **Visualizer**: the application the user works in to open, edit and save a simulation run, connect to a Driver, control the simulation and view the results. It owns the virtual simulation clock and renders, in real time with a DirectX 12 deferred/forward renderer embedded in a Qt Quick UI, a scene that the Driver fills through messages. It is agnostic to the vehicle model and reads no datasets.
-- **Driver**: the vehicle-model host. It replays KITTI-360 sensor data, runs a perception module and the user's vehicle model, simulates a shadow vehicle with a kinematic model and a physics engine, and streams the changes of the world it knows about to the Visualizer. It advances in lockstep with the Visualizer.
+- **Workbench**: the application the user works in to open, edit and save a simulation run, connect to a Driver, control the simulation and view the results. It owns the virtual simulation clock and renders, in real time with a DirectX 12 deferred/forward renderer embedded in a Qt Quick UI, a scene that the Driver fills through messages. It is agnostic to the vehicle model and reads no datasets.
+- **Driver**: the vehicle-model host. It replays KITTI-360 sensor data, runs a perception module and the user's vehicle model, simulates a shadow vehicle with a kinematic model and a physics engine, and streams the changes of the world it knows about to the Workbench. It advances in lockstep with the Workbench.
 
 Both applications are built on the **Avis library**, a set of generic components: library runtime, thread pool, parallel scheduler, async IO, scene management, RHI and render graph.
 
@@ -33,7 +33,7 @@ Both applications are built on the **Avis library**, a set of generic components
 | 09 | [RHI](09-rhi.md) | DirectX 12 hardware interface: devices, queues, memory, bindless, barriers, shaders |
 | 10 | [Render graph](10-render-graph.md) | Build / compile / execute, async compute, aliasing, multi-view, multi-threaded recording |
 | 11 | [Scene renderer](11-renderer.md) | Clustered deferred + forward pipeline, CSM, GTAO, TAA, tonemapping, point clouds, debug blit |
-| 12 | [Visualizer application](12-visualizer.md) | Qt Quick UI, QQuickRhiItem interop with shared handles, camera, panels, editing |
+| 12 | [Workbench application](12-workbench.md) | Qt Quick UI, QQuickRhiItem interop with shared handles, camera, panels, editing |
 | 13 | [Build, tooling & quality](13-build-and-quality.md) | CMake layout, dependencies, shader build, Python tools, logging, testing |
 | 14 | [Library runtime](14-library-runtime.md) | `avis::runtime`: configuration, default services and their static access, initialisation and shutdown order |
 | 15 | [Parallel scheduler](15-parallel-scheduler.md) | `stdexec::get_parallel_scheduler()` backed by the runtime's `exec::static_thread_pool`: work stealing, `bulk` |
@@ -46,29 +46,29 @@ Suggested reading order: 00 → 01 → 02 → 03 → 04 → 05 for the system; 1
 ### In scope
 - Windows 11 only (x64). Earlier Windows versions are not supported.
 - C++23, CMake, MSVC toolchain. Python (≥ 3.14, `uv`-managed) for tools.
-- Two applications, Visualizer and Driver, communicating over Zenoh with a custom binary message format. The Visualizer discovers Drivers with Zenoh scouting. They may run on the same machine or on separate machines in a LAN.
-- Deterministic, fixed-timestep, lockstep simulation driven by the Visualizer.
+- Two applications, Workbench and Driver, communicating over Zenoh with a custom binary message format. The Workbench discovers Drivers with Zenoh scouting. They may run on the same machine or on separate machines in a LAN.
+- Deterministic, fixed-timestep, lockstep simulation driven by the Workbench.
 - KITTI-360 as the sensor-data source, in **open-loop replay**: the ego vehicle follows the recorded trajectory.
 - A perception plug-in interface with a ground-truth oracle implementation.
 - A vehicle-model plug-in interface. Plug-ins use a **plain C ABI**, so any compiler or language with C FFI works. The shadow vehicle uses a kinematic model plus Jolt Physics.
 - Real-time rendering: clustered deferred plus forward transparency, CSM, GTAO (own implementation), PBR, TAA, tonemapping, and a debug blit pass.
 - A Driver-streamed scene: it starts empty at the start of a run and builds up from entity, transform, vehicle state, property, belief geometry and lidar sweep messages ([02 §5.8](02-communication.md#58-scene-stream)).
 - Scene inspection: entity tree, entity inspector (synchronised selection), free-fly and follow cameras.
-- Scenario editing in the Visualizer (data source, sensors, plug-ins, parameters), only while the simulation isn't running.
+- Scenario editing in the Workbench (data source, sensors, plug-ins, parameters), only while the simulation isn't running.
 - Screenshots of the 3D viewport (at viewport or a custom resolution), plus a screenshot of the whole window including the UI ([11 §12.1](11-renderer.md#121-screenshot-capture)).
 
 ### Out of scope (explicitly deferred)
 - Evaluation, metrics and scoring.
 - Rendered (synthetic) sensor simulation. Sensors come from KITTI-360 recordings.
-- Live camera images in the Visualizer. Lidar sweeps *are* streamed and shown in the 3D scene ([02 §5.8.6](02-communication.md#586-lidar_sweep)).
-- Dataset access from the Visualizer: only the Driver reads sequence packs.
+- Live camera images in the Workbench. Lidar sweeps *are* streamed and shown in the 3D scene ([02 §5.8.6](02-communication.md#586-lidar_sweep)).
+- Dataset access from the Workbench: only the Driver reads sequence packs.
 - Closed-loop control of the ego vehicle in the replayed world.
 - Rewinding the simulation.
 - HDR display output.
 - Vulkan or any other graphics API, and the D3D12 Agility SDK.
 - Shader hot reload and pipeline libraries.
 - Python as an in-application scripting language.
-- Re-synchronising a Driver or Visualizer that reconnects mid-run (the scenario must be restarted).
+- Re-synchronising a Driver or Workbench that reconnects mid-run (the scenario must be restarted).
 - Video capture of the viewport (deferred to a later iteration).
 - Recording a run and replaying it without a Driver (deferred to a later iteration).
 
@@ -109,9 +109,9 @@ All Avis **library** features are built into **one CMake target, `AVIS_LIB`**. F
 | `avis::scene`, `avis::scene::components` | Scene, scene graph, components, assets, snapshots | `AVIS_LIB` |
 | `avis::rhi` | Render hardware interface (`avis::rhi::d3d12` internal) | `AVIS_LIB` |
 | `avis::graphics` | Render graph | `AVIS_LIB` |
-| `avis::visualizer` | Visualizer application | `AVIS_VISUALIZER` |
-| `avis::visualizer::representation` | Scene representation: semantics → meshes and materials | `AVIS_VISUALIZER` |
-| `avis::visualizer::rendering` | Scene-agnostic scene renderer | `AVIS_VISUALIZER` |
+| `avis::workbench` | Workbench application | `AVIS_WORKBENCH` |
+| `avis::workbench::representation` | Scene representation: semantics → meshes and materials | `AVIS_WORKBENCH` |
+| `avis::workbench::rendering` | Scene-agnostic scene renderer | `AVIS_WORKBENCH` |
 | `avis::driver` | Driver application, including the oracle | `AVIS_DRIVER` |
 | `avis::stepper` | Headless lockstep test CLI | `AVIS_STEPPER` |
 | C `avis_` prefix, `avis::sdk` | Plug-in SDK (C ABI + optional C++ wrapper) | `AVIS_DRIVER_SDK` (header-only, outside `AVIS_LIB` on purpose) |
@@ -122,13 +122,13 @@ All Avis **library** features are built into **one CMake target, `AVIS_LIB`**. F
 |---|---|
 | **Tick / step** | One fixed-timestep advance of the simulation, of length `delta_time`. |
 | **Frame** | One rendered image. Frames and ticks are decoupled. |
-| **Lockstep** | The Visualizer issues step *k* only after the Driver's result for step *k−1* has arrived. |
+| **Lockstep** | The Workbench issues step *k* only after the Driver's result for step *k−1* has arrived. |
 | **Ego vehicle** | The recorded KITTI-360 vehicle. Its pose comes from the dataset (open loop). |
 | **Shadow vehicle** | The Driver's simulated vehicle, driven by the vehicle model's control output. It is visualised as a ghost next to the ego vehicle. |
 | **Sequence pack** | The preprocessed, random-access KITTI-360 sequence format produced by the packer tool. |
 | **Oracle** | The ground-truth perception module that derives "detections" from KITTI-360 3D box annotations. |
-| **World state** | The Driver's model of what it knows: vehicles, sensors, perceived objects and the vehicle model's belief. Its changes are streamed to the Visualizer. |
-| **Scene stream** | The pub/sub messages that carry world-state changes and sensor state from the Driver to the Visualizer, committed per step. |
+| **World state** | The Driver's model of what it knows: vehicles, sensors, perceived objects and the vehicle model's belief. Its changes are streamed to the Workbench. |
+| **Scene stream** | The pub/sub messages that carry world-state changes and sensor state from the Driver to the Workbench, committed per step. |
 | **Snapshot** | An immutable, render-relevant copy of the scene state produced by the simulation thread for the renderer's frame chain. |
 | **Virtual resource** | A render-graph resource handle that is bound to a physical GPU resource only at execution time. |
 | **View** | One camera rendering through the render graph, for example the main viewport or a picture-in-picture view. |
@@ -137,7 +137,7 @@ All Avis **library** features are built into **one CMake target, `AVIS_LIB`**. F
 
 | Library | Use | Location / acquisition | Status |
 |---|---|---|---|
-| Qt 6.11.1 (Core, Gui, Qml, Quick, ShaderTools, GuiPrivate) | Visualizer UI, QRhi | System install, `find_package` | Existing |
+| Qt 6.11.1 (Core, Gui, Qml, Quick, ShaderTools, GuiPrivate) | Workbench UI, QRhi | System install, `find_package` | Existing |
 | DirectX 12 (Windows SDK) | RHI | Windows SDK ≥ 10.0.26100 | Existing |
 | DXC | Offline shader compilation | `tools/dxc` | Existing |
 | D3D12MemoryAllocator 3.2.0 | GPU memory allocation | `external/` | Existing |

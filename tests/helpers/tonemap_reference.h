@@ -1,7 +1,7 @@
 #ifndef AVIS_TESTS_HELPERS_TONEMAP_REFERENCE_H
 #define AVIS_TESTS_HELPERS_TONEMAP_REFERENCE_H
 
-// CPU references of the renderer's tonemap (data/shaders/visualizer/scene/tonemap.hlsl, docs/design/11-renderer.md
+// CPU references of the renderer's tonemap (data/shaders/workbench/scene/tonemap.hlsl, docs/design/11-renderer.md
 // §10.4, docs/tasks/11-renderer.md §11.16), in double precision: ACES fitted (Hill), AgX (Sobotka, with the polynomial
 // fit of its default contrast), and the exact sRGB transfer function. They take the exposed linear colour the shader
 // maps, after its rescale by the exposure change.
@@ -76,10 +76,10 @@ namespace avis::tests
 
     // The 8-bit value the tonemap aims for, before rounding and the ±0.5 LSB dither: in [0, 255]
     inline Eigen::Vector3d
-        tonemapped_lsb(const Eigen::Vector3d& exposed, const visualizer::rendering::tonemap_operator tonemapper)
+        tonemapped_lsb(const Eigen::Vector3d& exposed, const workbench::rendering::tonemap_operator tonemapper)
     {
         const Eigen::Vector3d mapped =
-            tonemapper == visualizer::rendering::tonemap_operator::agx ? agx(exposed) : aces_fitted(exposed);
+            tonemapper == workbench::rendering::tonemap_operator::agx ? agx(exposed) : aces_fitted(exposed);
         return { 255.0 * srgb_encode(mapped.x()), 255.0 * srgb_encode(mapped.y()), 255.0 * srgb_encode(mapped.z()) };
     }
 } // namespace avis::tests

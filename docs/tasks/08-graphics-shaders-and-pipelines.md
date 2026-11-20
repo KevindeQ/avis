@@ -15,7 +15,7 @@
 
 Everything above "create a root signature from a description" and "create a PSO from bytecode": a shader library keyed by hashed ids, loading it from a manifest, the reflection record of what each shader binds, the Avis standard binding layout, choosing a root signature per pipeline, and a pipeline cache. Also the build side the manifest comes from: `avis_add_shaders`, which compiles HLSL and runs `dt shader-manifest`.
 
-**Not in this task.** The Visualizer's manifest parser and its startup loading ([12a](../design/12a-visualizer-shader-manifest.md), including manifest format 2 in that parser), `bindless.hlsli` and the renderer's `pipeline_variant_registry` (11), and runtime reflection (18 §6 option B). The Visualizer's shaders move to `avis_add_shaders` with the renderer.
+**Not in this task.** The Workbench's manifest parser and its startup loading ([12a](../design/12a-workbench-shader-manifest.md), including manifest format 2 in that parser), `bindless.hlsli` and the renderer's `pipeline_variant_registry` (11), and runtime reflection (18 §6 option B). The Workbench's shaders move to `avis_add_shaders` with the renderer.
 
 ```mermaid
 flowchart LR
@@ -149,7 +149,7 @@ flowchart LR
 
 ## 8.8 Docs and cleanup
 - [x] Update [18](../design/18-graphics-shaders-and-pipelines.md) and [13 §3](../design/13-build-and-quality.md#3-shader-build-pipeline) wherever the implementation differs; 18 §6's status line says `avis_add_shaders` exists.
-- [x] 12a still has format 2 "left to apply" (18 §13); leave it for the Visualizer task, and say so in 18 §13.
+- [x] 12a still has format 2 "left to apply" (18 §13); leave it for the Workbench task, and say so in 18 §13.
 - [x] The "existing code diverges" note in 99 no longer lists the shader library and the pipeline cache.
 - [x] Add an **As implemented** section here.
 - [x] 20 random-order runs of the `[graphics]` tests in Debug and ASan.
@@ -200,7 +200,7 @@ Per step, the differences from the plan and from [18](../design/18-graphics-shad
 
 ### 8.8 (2026-10-30)
 - **Random-order runs.** 20 runs of `[graphics]` in Debug and 20 in ASan, each with a random seed: all passed, with no ASan report.
-- 18 records the differences above in **As implemented** notes, its status line names task 8, §6 says `avis_add_shaders` exists, and §13 leaves 12a's format 2 to the Visualizer task. 13 §3 describes the permutation ids, the debug-only `-Fd`, the depfile steps and the tool checks. 99's diverging-code note says task 8's pieces follow 18 and 13.
+- 18 records the differences above in **As implemented** notes, its status line names task 8, §6 says `avis_add_shaders` exists, and §13 leaves 12a's format 2 to the Workbench task. 13 §3 describes the permutation ids, the debug-only `-Fd`, the depfile steps and the tool checks. 99's diverging-code note says task 8's pieces follow 18 and 13.
 - 17's status line still keeps its draft status "until task 8 settles the parts shared with 18"; task 8 used the error domain as 17 defines it, so that condition no longer holds.
 
 ## Acceptance criteria

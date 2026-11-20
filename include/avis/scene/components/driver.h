@@ -3,7 +3,7 @@
 
 // What the Driver's scene stream says about an entity (docs/design/08-scene-management.md §3, §3.1; 02 §5.8): its
 // marker and flags, how it's drawn, its properties, its belief geometry and its lidar sweeps. Semantic data: the
-// Visualizer's scene representation turns it into mesh and material components, and none of it reaches the snapshot.
+// Workbench's scene representation turns it into mesh and material components, and none of it reaches the snapshot.
 
 #include "avis/enum_flags.h"
 #include "avis/scene/flags.h"

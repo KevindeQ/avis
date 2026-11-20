@@ -1,7 +1,7 @@
 #ifndef AVIS_RHI_SHARED_H
 #define AVIS_RHI_SHARED_H
 
-// Cross-device sharing: shared textures and fences (docs/design/09-rhi.md §13). The Visualizer's interop protocol with
+// Cross-device sharing: shared textures and fences (docs/design/09-rhi.md §13). The Workbench's interop protocol with
 // Qt is in 12 §3. Free of D3D12 and <windows.h>.
 
 #include "avis/error.h"

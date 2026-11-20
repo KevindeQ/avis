@@ -1,0 +1,932 @@
+# Task 12 — Workbench application
+
+| | |
+|---|---|
+| Design | [12 — Workbench Application](../design/12-workbench.md). Related designs:<br>• [01 §4.1, §7](../design/01-system-architecture.md#41-workbench): threads and configuration<br>• [03](../design/03-simulation-core.md): tick loop, republish, interpolation anchor<br>• [08 §3.1, §7, §8](../design/08-scene-management.md): Driver mapping, UI sync, viewing aids<br>• [09 §4.5, §5.2, §13](../design/09-rhi.md): adapter selection, completion driver, sharing<br>• [11 §12](../design/11-renderer.md#12-output-to-qt): output to Qt and screenshots<br>• [17 §4](../design/17-graphics-frames-and-transfers.md#4-graphicsframe_schedulerh): the frame chain<br>• [02](../design/02-communication.md), [04](../design/04-scenario-and-dataset.md): Part B<br>Decisions: D-32, D-41, D-42, D-56, D-93, D-94, D-96, D-98, D-102, A-54, A-58 ([99](../design/99-decisions-and-open-questions.md)) |
+| Namespaces | `avis::workbench`, `avis::workbench::representation`, `avis::workbench::rendering` (frame loop, ring), `avis::workbench::ui` |
+| New targets | `AVIS_WORKBENCH_REPRESENTATION` and `AVIS_WORKBENCH_SIMULATION`, static libraries without Qt, linked by `AVIS_WORKBENCH` and `AVIS_TESTS`, like task 11's `AVIS_WORKBENCH_RENDERING`. `AVIS_WORKBENCH_UI_TESTS` is a Qt Test executable for the UI models. See Open points. |
+| New sources | The layout of 12 §2: `simulation/`, `representation/`, `rendering/frame_loop`, `rendering/shared_frame_ring`, `ui/`, `qml/`. Also `workbench_configuration.h/.cpp` and `simulation/demo_scene.h/.cpp` (Part A's scene source, 12.6). |
+| Changed | `apps/workbench/main.cpp`, `workbench_root.h/.cpp` (rewritten as the controller), `apps/workbench/CMakeLists.txt` (QML module `Avis.Workbench`, the libraries), `tests/CMakeLists.txt` |
+| Removed | `apps/workbench/viewport.h/.cpp` (replaced by `ui/viewport_item`), `main.qml` (moved to `qml/`), `simulator_clock.h`, and the fixed-step `tick`/`on_update`/`on_render` loop in `workbench_root` |
+| Tests | `tests/workbench/`:<br>• `test_workbench_configuration.cpp`<br>• `test_shared_frame_ring.cpp`, `test_frame_loop.cpp`<br>• `test_simulation_thread.cpp`<br>• `test_representation_shapes.cpp`, `test_representation_geometry.cpp`, `test_representation_budget.cpp`, `test_representation_labels.cpp`, `test_representation_trails.cpp`<br>• `test_camera_controller.cpp`<br>• Part B: `test_scene_stream.cpp`, `test_lockstep_coordinator.cpp`, `test_tick_loop.cpp`<br>`tests/workbench_ui/` (`AVIS_WORKBENCH_UI_TESTS`): `test_scene_tree_model.cpp`, `test_inspector_model.cpp`, `test_selection_model.cpp`, `test_scenario_commands.cpp` |
+| Prerequisites, Part A | • [Task 6](06-rhi.md): sharing, `completion_driver`, adapter by LUID<br>• [Task 7](07-graphics-frames-and-transfers.md): `frame_scheduler`, `frame_token`, queues, profiler<br>• [Task 9](09-render-graph.md): the render graph<br>• [Task 10](10-scene-management.md): scene, assets, snapshots<br>• [Task 11](11-renderer.md): the renderer, shader loading, screenshots |
+| Prerequisites, Part B | [Task 13](13-network.md) (network layer, protocol, fake Driver), [Task 14](14-simulation-core.md) (clock, pacing, anchors, `tick_controller`), [Task 15](15-scenario.md) (scenario model, validation, parameter schema). An end-to-end run also needs a **Driver** (05). |
+
+The Workbench is the application a user works in: it shows the Avis renderer's output in a Qt Quick UI, keeps the scene the Driver streams, owns the virtual clock, and edits scenarios. This task builds it in two parts:
+- **Part A (12.1–12.16)** needs only finished tasks. It builds the application around a **local scene source**: device setup, the shared frame ring with Qt, the frame loop, the simulation thread's presentation path, the scene representation, the camera, the panels, screenshots and error handling. A built-in demo scene stands in for the Driver (12.6).
+- **Part B (12.17–12.22)** connects a Driver: the scene stream, discovery, the lockstep coordinator, the tick loop, scenario editing and the Driver panel. It starts once the network, simulation core and scenario tasks exist.
+
+```mermaid
+flowchart LR
+    subgraph A[Part A: local]
+        a1[12.1 Skeleton,<br/>configuration] --> a2[12.2 Interop spike]
+        a1 --> a3[12.3 Device, RHI,<br/>completions]
+        a2 --> a4[12.4 Shared frame ring]
+        a3 --> a4
+        a4 --> a5[12.5 Viewport item,<br/>Qt blit]
+        a4 --> a6f[12.7 Frame loop]
+        a1 --> a6[12.6 Simulation thread,<br/>demo scene]
+        a6 --> r1[12.8 Representation:<br/>shapes, helpers]
+        r1 --> r2[12.9 Geometry, lidar,<br/>budget]
+        r1 --> r3[12.10 Labels,<br/>font atlas]
+        r1 --> r4[12.11 Trails, staleness]
+        a6f --> c[12.12 Camera, picking]
+        a5 --> u1[12.13 UI shell,<br/>selection, log]
+        u1 --> u2[12.14 Tree, inspector,<br/>statistics]
+        u1 --> u3[12.15 Render debug,<br/>screenshots]
+        u1 --> u4[12.16 Errors,<br/>persistence]
+    end
+    subgraph B[Part B: Driver]
+        b1[12.17 Scene stream] --> b3[12.19 Tick loop]
+        b2[12.18 Discovery,<br/>lockstep] --> b3
+        b3 --> b4[12.20 Scenario editing]
+        b2 --> b5[12.21 Driver panel]
+        b4 --> b6[12.22 End to end]
+        b5 --> b6
+    end
+    A --> B
+```
+
+**Order.**
+- 12.2 is a short spike that comes first because it can change the ring protocol (12 §3.3: "verify early").
+- After 12.1, three strands are independent: interop and frames (12.2–12.5, 12.7), the simulation thread with the representation (12.6, 12.8–12.11), and the UI shell (12.13).
+- The representation steps 12.9–12.11 only need 12.8's shared meshes and can run in parallel.
+
+## Conventions for this task
+- **Qt stays at the edges.** `representation/`, `simulation/` and `rendering/` include no Qt header, so they build into the non-Qt libraries and the Catch2 tests link them. The simulation thread talks to the GUI through a `gui_sink` interface (tree changes, selected entity, statistics, follow target, status). `ui/` implements it with queued `QMetaObject::invokeMethod` calls. GUI → simulation goes through the `command_queue<simulation_command>` (12 §4).
+- **Native D3D12 only in `ui/viewport_renderer.cpp`** (12 §3.2): Qt's native handles and `OpenSharedHandle`. Everything else sees `rhi::shared_handle`. A grep check enforces it (12.16).
+- **Tags.**
+  - `[workbench][unit]`: CPU-only tests (configuration, the ring's protocol logic, the representation on a `scene` and `asset_cache`, the camera maths, the simulation thread's command handling).
+  - `[workbench]`: tests on the renderer fixture (task 11): the frame loop and the ring's GPU side.
+  - The UI models are tested with Qt Test and `QAbstractItemModelTester` in `AVIS_WORKBENCH_UI_TESTS`. QML is checked through a manual checklist recorded in **As implemented** (see Open points).
+- **Threads.** Every class documents which thread owns it (01 §4.1), and debug builds check it with `AVIS_CHECK` on a "workbench" logger.
+- **No semantics in the renderer.** The representation decides how things look (12 §9). The renderer task's grep check (task 11.23) must keep passing.
+
+## Part A — Local Workbench
+
+## 12.1 Application skeleton and configuration
+12 §2, §8, 01 §7.
+
+- [x] Set up the source layout of 12 §2:
+  - Move `main.qml` to `qml/` and rename the QML module to `Avis.Workbench` (`qt_add_qml_module(URI Avis.Workbench)`).
+  - Create the `AVIS_WORKBENCH_REPRESENTATION` and `AVIS_WORKBENCH_SIMULATION` static libraries. Their only dependencies are `AVIS_LIB`, yaml-cpp and task 11's rendering library.
+  - Remove `simulator_clock.h` and the fixed-step loop from `workbench_root`.
+
+  *As implemented:* `qml/main.qml` is served under the alias `main.qml` at the module's root (`qrc:/avis/imports/Avis/Workbench/main.qml`), next to its `qmldir`, so it sees the module's types without an import. Each library has its own `CMakeLists.txt` and the same no-Qt check as the rendering library (`_avis_check_no_qt_dependency`). The representation library holds `representation_settings.h/.cpp` for now; the simulation library holds `workbench_configuration.cpp`, which reads every part's settings and must link into the Catch2 tests. With the fixed-step loop gone, nothing renders frames until the frame loop (12.7): the controller creates the renderer at startup, so startup errors still show, and publishes one snapshot.
+- [x] `workbench_configuration.h/.cpp` holds `workbench_configuration`, with these sections:
+  - `runtime` (task 4's `runtime_configuration::parse`)
+  - `render` (task 11's `parse_render_settings`)
+  - `representation` (12 §9; parsed here)
+  - `screenshots` (12 §6.3)
+  - `lockstep` and `network` (stored raw until Part B)
+  - `ui` (last Driver, recent files)
+
+  `load_workbench_configuration(path)` returns `result<…>`. A missing file gives the defaults and is written out once. Errors carry the key path.
+
+  *As implemented:*
+  - `runtime` covers the `runtime` and `logging` sections, as `runtime_configuration::parse` reads both. `logging.file` is relative to the executable's directory, and defaults to `workbench.log` next to it (`resolve_log_file`).
+  - The `representation` section is parsed by `representation::parse_representation_settings` in the representation library, beside the settings it fills, as the renderer does with `parse_render_settings`. `labels.templates` and `trails` are keyed by entity category (any but `helper`) and merge with the defaults per category; `stale.categories` replaces the list.
+  - Errors read `<file>:<line>:<column>: <key path>: <message>`. Unknown keys inside a section are ignored, as in `runtime_configuration::parse` and `parse_render_settings`; unknown category names are errors.
+  - `to_yaml_text` writes every known key, then the unknown sections in file order; `save_workbench_configuration` writes through a temporary file renamed over the old one. Comments aren't kept. `parse_render_settings` gained its writer, `rendering::to_yaml`.
+  - `load_workbench_configuration` returns a `loaded_configuration`: the configuration, whether the file was created, and why the defaults couldn't be written, if so. That failure is logged as a warning, not fatal.
+  - The renderer's private settings reader moved into `rendering/yaml_reading.h` as `yaml_reading::section`, shared by the three settings parsers.
+- [x] Add a `--configuration <path>` command-line option (default `%APPDATA%/Avis/workbench.yaml`). `main.cpp` loads the configuration before creating the runtime. A configuration error is reported on stderr and in a message box, then the application exits.
+
+  *As implemented:* `parse_command_line` reads the UTF-16 command line (`CommandLineToArgvW`), so non-ASCII paths work, and accepts `--configuration=<path>` too. Other arguments are left to Qt. The message box is Win32's `MessageBoxW`, since Qt doesn't exist yet at that point.
+- [x] `workbench_root` (the controller, 12 §2) owns, in this order: configuration, asset cache, `scene`, `snapshot_buffer`, simulation thread, frame loop. It's a QML singleton, as now.
+
+  *As implemented:* `main()` creates the controller with the loaded configuration, after `QGuiApplication` and before the QML engine, and the singleton's `create()` returns that instance (C++ ownership). The simulation thread and frame loop join in 12.6 and 12.7; until then it also holds task 11's graphics objects, after the snapshot buffer. The RHI still turns the debug layer on unconditionally; 12.3 takes `render.debug_layer` and `render.gpu_validation`.
+- [x] Window geometry and panel layout are saved with `QSettings` (12 §8).
+
+  *As implemented:* the window's normal geometry and maximised state, through QML's `Settings` (`QtCore`) in category `window`, under `HKCU\Software\Avis\Workbench`. A maximised window keeps the normal geometry it had before. The panel layout joins it with the panels (12.13).
+
+**Tests** (`test_workbench_configuration.cpp`, `[workbench][unit]`):
+- [x] The defaults equal the YAML blocks of 12 §6.3 and §9, and 11 §14.
+- [x] Every section rejects a bad value with its key path. Unknown sections are kept on save (round-trip).
+- [x] A missing file writes the defaults, and loading them again gives the same configuration.
+
+*As implemented:* the tests also cover a round trip with a changed value in every section, the per-category merge, a configuration that can't be written, the log file's location, and the command line. Manual check: the Workbench started with `--configuration` on a path with a space wrote the defaults there, loaded its shaders, and saved the window geometry on exit.
+
+## 12.2 Interop spike: `afterFrameEnd` timing
+12 §3.3 rule 4.
+
+- [x] Write a throwaway program, or a test in `AVIS_WORKBENCH_UI_TESTS`. It renders a `QQuickRhiItem` with the threaded render loop on Windows and checks that `QQuickWindow::afterFrameEnd` is emitted on the render thread after `QRhi::endFrame` has submitted. To check, signal a fence from `afterFrameEnd` and confirm, through the D3D12 queue's completed value and the frame's command list, that Qt's submission came before it.
+
+  *As implemented:* a test that stays, so a Qt upgrade re-checks it: `tests/workbench_ui/test_qt_interop.cpp` in the new Qt Test executable `AVIS_WORKBENCH_UI_TESTS` (`avis_workbench_ui_tests.exe`, also a CTest test). Its `main.cpp` runs each Qt Test class in turn, ready for 12.13's models. The test needs a GPU and a desktop session. With its output piped or redirected, Qt Test printed nothing here; `-o <file>,txt` writes the log to a file.
+  - The item's renderer stands in for `ui/viewport_renderer`. It opens the Avis RHI's shared texture and fences on Qt's device, waits on `produced` with Qt's queue, and draws the fullscreen triangle with the `qt/` shaders.
+  - Each frame, `render()` writes the frame number into a readback buffer from Qt's command list (`WriteBufferImmediate`). The hook connected to `afterFrameEnd` then queues three things on Qt's queue: a signal of a fence, a wait on a gate fence that the CPU opens, and the signal of `consumed`. When the first fence completes, everything submitted before the hook has run, and anything submitted after it waits behind the gate. So the number is in the buffer exactly when Qt submitted before `afterFrameEnd`.
+  - A control runs the same check from `afterRendering`, which Qt documents as emitted before submission, and expects no frame submitted. That shows the check can fail.
+  - Qt's D3D12 debug layer is on (`QSG_RHI_DEBUG_LAYER`) and its info queue is checked for errors, as is the Avis RHI's log.
+- [x] Record the result here and in 12 §3.3. Rule 4's direct path is used when it holds, and the fallback when it doesn't (signal `consumed` for the previous pick in the next `render()`).
+
+  *As implemented:* it holds on Qt 6.11.1. In 100 of 100 frames, Qt's command list had run when the signal issued from `afterFrameEnd` completed, and in 0 of 100 from `afterRendering`. `afterFrameEnd` runs on the render thread. 12.5 uses rule 4's direct path. 12 §3.3 records the result and keeps the fallback in case a later Qt changes.
+- [x] Also confirm that `QRhiTexture::createFrom` accepts a texture opened with `OpenSharedHandle` in state `COMMON` on Qt 6.11.1.
+
+  *As implemented:* it does, and Qt samples exactly what the Avis RHI cleared the texture to. One addition: after sampling, Qt tracks the texture in `PIXEL_SHADER_RESOURCE` (0x80) and leaves it there. The renderer therefore records a native transition back to `COMMON` at the end of `render()` and tells Qt with `QRhiTexture::setNativeLayout(COMMON)`. Both debug layers stay free of errors. 12 §3.3 rule 4 now includes this, and so does 12.5.
+
+## 12.3 Device setup, RHI ownership, completions
+12 §3.2, §3.4, §7, D-93, D-94, D-96.
+
+- [x] `main.cpp` calls `QQuickWindow::setGraphicsApi(Direct3D12)` before the window exists. It's already done; keep it.
+
+  *As implemented:* it also turns on the D3D12 debug layer and GPU-based validation there when `render.debug_layer` or `render.gpu_validation` ask for them (`ui::enable_d3d12_debugging`, renamed `enable_graphics_debugging` in 12.16 for the `d3d12` grep check). D3D12 devices are singletons per adapter in a process, so the RHI gets Qt's device, and turning the debug layer on after Qt created it removed the device (`DXGI_ERROR_DEVICE_RESET` at the RHI's `D3D12CreateDevice`). 12 §3.1 records this and what follows from it.
+- [x] `ui/viewport_renderer` reads `QRhiD3D12NativeHandles` on `sceneGraphInitialized` and passes the adapter LUID to the controller on the GUI thread.
+
+  *As implemented:* `ui/viewport_renderer.h/.cpp` holds `read_qt_adapter(QRhi&)` until 12.5 adds the item renderer. `workbench_root::watch_window`, called by `main()` from `QQmlApplicationEngine::objectCreated`, connects to `sceneGraphInitialized` with `Qt::DirectConnection`, reads the adapter and its name on the render thread, and queues `start_graphics` on the GUI thread. A later re-initialisation is ignored (with a warning if the adapter changed). A Qt not on D3D12 is a startup error.
+- [x] The renderer creates the RHI there, with `adapter = { luid_low, luid_high }` and the `render` settings (debug layer, GBV), and is its only holder (D-96). A capability-gate failure becomes the startup dialog of 12 §7, after which the application exits.
+
+  *As implemented:* `rendering/render_system.h/.cpp`, in the Qt-free rendering library: `render_system::create(configuration)` takes the adapter, the `render` settings and the shader directory, and creates everything below; the first failure comes back with its step in front ("the graphics device could not be created: …"). `startupError` became a notified property, since graphics now start after the window exists; `main.qml` opens the dialog when it changes.
+- [x] Build the views of 12 §3.4 for each graphics object:
+  - the frame scheduler with `frames_in_flight`
+  - the GPU profiler
+  - the render graph and its transient pool
+  - the upload and readback queues
+  - the pipeline cache and root signature registry
+  - task 11's `scene_renderer`, created after `load_renderer_shaders`, whose failure is the shader startup dialog (12 §7, 12a §5)
+
+  *As implemented:* in that order, each with only its views. The render graph gets the profiler and `render.async_compute` and `render.graph_aliasing`; the scene renderer gets the profiler too, so the frame chain must call `gpu_profiler::prepare_frame` before `render` (12.7). `render_system` exposes the objects and the `completion_driver` and `synchronization` views; `hardware_interface()` is for the composition's own views (the ring's `sharing`, 12.4) and tests.
+- [x] A `QWinEventNotifier` on `completion_driver::completion_event()`, in the GUI event loop, calls `poll_completions()` when it fires (D-93). Continuations doing work move to the parallel scheduler with `continues_on` (12 §3.4).
+
+  *As implemented:* the controller owns the notifier, created right after the render system. Nothing continues from a completion yet; the frame loop (12.7) follows the rule.
+- [x] The shutdown order of 12 §3.4, in four steps:
+  1. Stop the frame loop's scope and wait for it to drain.
+  2. Destroy the notifier.
+  3. Destroy the graphics objects in reverse creation order.
+  4. Destroy the RHI, whose destructor calls `wait_idle`.
+
+  The simulation thread stops first, before the frame loop, because the snapshot buffer outlives both.
+
+  *As implemented:* the controller's destructor destroys the notifier, then the render system. `~render_system` calls `wait_idle` before step 3, because the upload and readback queues must have nothing outstanding when they're destroyed; the RHI's destructor waits again. Step 1 and the simulation thread join with 12.6 and 12.7, before the notifier.
+
+**Tests:**
+- [x] `[workbench]`: on WARP, with no Qt, create the full object set from a LUID, run 10 empty frames through `poll_completions` driven by a test loop on the event, and shut down. The debug layer reports no live objects.
+
+  *As implemented:* `tests/workbench/rendering/test_render_system.cpp`. Each frame is `begin_frame` completed from the event loop, `prepare_frame`, `retire`, the renderer's `render` with no view on an empty snapshot, and `end_frame`; with two frames in flight, later frames wait for the GPU through the event. The last frame's points complete through the event too. After the shutdown, the test holds the last reference to the device and reads `ReportLiveDeviceObjects` from its info queue: only the device itself is listed. A fence leaked on purpose showed up there, so the check can fail. A second test checks that an unknown LUID and a missing shader directory fail with their step named.
+- [x] Manual: the Workbench starts on the GPU Qt picked (log the adapter name for both devices and check that they're equal).
+
+  *As implemented:* the log shows "Qt Quick renders on AMD Radeon RX 7800 XT (LUID 00000000:00012ba5)" and "the renderer's device is on AMD Radeon RX 7800 XT (LUID 00000000:00012ba5)", with the debug layer and with GPU-based validation, and the Workbench closes without errors. A missing shader directory showed the startup dialog. A temporary check in `test_qt_interop.cpp` confirmed that `D3D12CreateDevice` on Qt's adapter returns Qt's device.
+
+## 12.4 Shared frame ring
+12 §3.3, §3.4, 09 §13.
+
+- [x] `rendering/shared_frame_ring.h/.cpp`:
+  - three shared `RGBA8_UNORM` textures at the viewport's pixel size, plus the shared fences `produced` and `consumed`, all created by Avis with exported `rhi::shared_handle`s
+  - a `generation` number
+  - the shared CPU state of 12 §3.3 (`latest_completed`, `picked[3]`, `showing`, `update_pending`) as atomics, each written by one side only
+
+  *As implemented:* `shared_frame_ring::create(sharing, resources, size, generation)`. The textures allow `shader_resource`, `copy_destination` (present_to_shared copies into them) and `shared`, and start in `COMMON`; `output(slot)` gives the renderer's `output_target`. What Qt uses is a `shared_ring_state` (size, generation, handles, protocol) behind a `shared_ptr`, so Qt's render thread can hold it without owning GPU objects. `signal_produced(queue, slot, n)` binds the slot to frame `n` and signals `produced`; `when_produced(n)` and `publish(n, slot)` are the per-frame publish, and `publish` returns whether to post the item's `update()`.
+- [x] Separate the protocol logic from the GPU objects in a `ring_protocol` class, so it can be tested on the CPU:
+  - `try_acquire_slot()` picks a free slot (not `showing`, and `picked[i] == 0` or `consumed ≥ picked[i]`), preferring the one released longest ago
+  - `publish(n, slot)` sets `latest_completed`
+  - `qt_pick()` and `qt_consumed(m)` are the Qt side's calls
+
+  *As implemented:* `rendering/ring_protocol.h/.cpp`, taking the fences' values as `ring_fence_values`. 12 §3.3's *As implemented* note lists what changed: `picked` and `consumed` count Qt's uses, not frame numbers; Avis's own slots (reserved, in flight, the latest) are busy too; the acquisition publishes frames `produced` shows complete; and a failed acquisition names the fence value to wait for. `try_acquire_slot` reserves the slot until `bind` or `release`. There's no `qt_consumed(m)`: `consumed` lives on the fence, which Qt signals with the use `qt_pick()` returned. The Qt side is `qt_attach`, `qt_pick` and `qt_detach`.
+- [x] `shared_slot_free()` is a named sender. It completes inline with a slot when one is free, and otherwise through `rhi::sharing::when_reached(consumed, picked[i])` for the slot that will free first. It never waits on the GPU.
+
+  *As implemented:* `shared_slot_sender`, completing with a move-only `ring_slot` that goes back to the ring if dropped before `signal_produced`. It waits on `consumed` or, when Avis's own frames hold the slots, on `produced`, and tries again after each wait. A stop request ends a wait with `set_stopped`.
+- [x] Resize:
+  - `request_resize(size)`, debounced by 100 ms on the GUI side, sets a pending size
+  - the frame loop creates a new ring at the start of its next frame with `generation + 1`
+  - the old ring is kept until `consumed` has reached every `picked[i]` of it (the same check and sender), then destroyed
+
+  *As implemented:* `shared_frame_rings`. `request_resize` stores the size from any thread (the 100 ms debounce belongs to the viewport item, 12.5; a zero side is ignored). `update()`, called by the frame chain at the start of a frame, creates the ring of `generation + 1` for a new size, publishes its state to `qt_current()` and retires the old ring. The old ring is released as 12 §3.3's note describes: Qt's `qt_detach` and its signal, or Qt never having attached. `when_released()` is the sender, `destroy_released()` the destruction; 12.7's frame chain spawns the one and calls the other.
+
+**Tests** (`test_shared_frame_ring.cpp`):
+- [x] `[workbench][unit]`, protocol only:
+  - Avis never gets the slot Qt is `showing`.
+  - With Qt holding two slots (showing plus in-flight), one is always free.
+  - When Qt stops picking, Avis alternates between the other two.
+  - The slot released longest ago is preferred.
+  - A random interleaving of 100,000 Avis and Qt operations never gives a slot to Avis while Qt still samples it (model check with a reference model).
+
+  *As implemented:* `tests/workbench/rendering/test_shared_frame_ring.cpp`, with tests for the waits, the dropped reservation, `update_pending` and a re-shown frame, and the release rules too. The model check runs Avis with two frames in flight and dropped frames, both GPUs completing in order, and stretches where Qt doesn't render. It also checks that every wait names a value already submitted, and that Avis keeps getting slots while Qt doesn't render. With the "Avis's own slots" rule removed, it fails within 30 checks.
+- [x] `[workbench]`, on the RHI fixture with a second device standing in for Qt (`OpenSharedHandle` on a second WARP or hardware device).
+  - frames written by Avis read back correctly on the second device after waiting on `produced`
+  - `shared_slot_free()` completes through `when_reached` once the second device signals `consumed`
+  - a resize keeps the old ring alive until it's released
+
+  *As implemented:* the stand-in for Qt is native D3D12 in the test: `D3D12CreateDevice` on the RHI's adapter, which returns the same device object as for Qt (12 §3.1), with its own direct queue, command list and fence. 12.3's note asked for a different adapter; that can't work, because a texture shared without the cross-adapter flags opens only on its own adapter. Avis writes each frame by copying an upload into the slot, from `COMMON` back to `COMMON`; Qt waits on `produced`, copies the slot to a readback buffer and signals `consumed`. A stop request ending a waiting gate is checked too. The tests pass on the GPU and on WARP (`AVIS_TEST_ADAPTER=warp`) with the debug layer on and no errors.
+
+## 12.5 Viewport item and Qt-side blit
+12 §3.2 step 5, §3.3 rules 3–7.
+
+- [x] `ui/viewport_item.h/.cpp`: a `QQuickRhiItem` subclass, `QML_NAMED_ELEMENT(Viewport)`, replacing `viewport.h/.cpp`. It reports its pixel size (× device pixel ratio) and forwards input to the camera controller (12.12). `update()` is called from the frame loop's queued wake (rule 5).
+
+  *As implemented:* `avis::workbench::ui::viewport_item`. The controller finds it in the window (`watch_window`) and calls `set_frame_rings` once graphics have started; the item then reports its colour buffer's size (`effectiveColorBufferSize`, which is the item size × device pixel ratio) to `shared_frame_rings::request_resize`: the first size at once, later ones once they've held for 100 ms. `make_wake()` gives the frame chain a function that may be called from any thread and posts `update()` to the GUI thread; it does nothing once the item is gone. Input forwarding comes with the camera controller (12.12). The executable puts `ui/` on its include path, because the QML type registration includes the header by its bare name.
+- [x] `ui/viewport_renderer.h/.cpp`, a `QQuickRhiItemRenderer`:
+  - On a new `generation`, it opens the ring's textures and fences on Qt's device (`OpenSharedHandle`) and wraps the textures with `QRhiTexture::createFrom(…, D3D12_RESOURCE_STATE_COMMON)`.
+  - It takes the ring from `shared_frame_rings::qt_current()` and calls `qt_attach()` before importing it; on `false` the ring was already replaced, so it takes the current one again. When the generation changes, it calls `qt_detach()` on the old ring and signals that use on the old `consumed` after the render (12.4).
+  - In `render()`, it calls `ring_protocol::qt_pick()`, which clears `update_pending` and sets `picked` and `showing`, issues the GPU `Wait(produced, frame)` through `QRhiD3D12NativeHandles::commandQueue`, and draws the fullscreen triangle with the `qt/` shaders. After the pass it transitions the texture back to `COMMON` and calls `setNativeLayout(COMMON)` (12 §3.3 rule 4, from 12.2).
+  - It signals `consumed` with the pick's **use** in `afterFrameEnd` (12.2 confirmed this direct path on Qt 6.11.1).
+  - With no completed frame yet, it draws the clear colour.
+
+  *As implemented:* the class is private to `viewport_renderer.cpp`, behind `make_viewport_renderer()`, so that only that file sees D3D12. On top of the steps above:
+  - **No flash on resize.** A new ring is attached and opened as soon as `qt_current()` returns it, but the previous ring stays on screen until the new one has a published frame. Only then does Qt detach from the old ring. A ring replaced before it had a frame is detached at once.
+  - **Opened objects outlive their last use.** A detached ring keeps the D3D12 objects Qt opened, until its `consumed` fence reaches the detach's use. `createFrom` doesn't take ownership of the resource, so releasing it earlier could free a texture that a frame still in flight samples.
+  - **Destruction detaches.** The renderer is destroyed with the scene graph. It then signals its pending uses and detaches from every ring it holds. It waits up to 5 s for Qt's queue to finish with them before releasing what it opened, so a ring retired later is released without Qt rendering again.
+  - **A ring that fails to open isn't retried.** The error is logged on the `ui` logger and Qt detaches at once, so Avis can still release the ring.
+  - One pipeline per opened ring serves its three slots, whose bindings share a layout. The pipeline is recreated when the render target's pass descriptor changes.
+  - The clear colour is `viewport_clear_colour`, a dark grey.
+- [x] The Qt blit shaders move to `data/shaders/workbench/qt/` (done in task 11.1). `qt6_add_shaders` keeps them under the `/avis/workbench` prefix.
+
+  *As implemented:* `fullscreen_triangle.vert` drew frames upside down. It mapped texture row 0 to the bottom of the target, but on D3D12 clip-space y points up while texture v = 0 is the top row. Until now, only solid colours had gone through it. It now maps v = 0 to the top, and a test checks that the top and bottom halves land in place.
+
+**Tests:**
+- [x] `AVIS_WORKBENCH_UI_TESTS`, `tests/workbench_ui/test_viewport_renderer.cpp` (not in the original list): the real `viewport_item` and its renderer, on Qt's D3D12 device with the threaded render loop and Qt's debug layer. A stand-in for the 12.7 frame loop runs the Avis side on Qt's adapter. Each frame it calls `shared_frame_rings::update`, takes a slot from the gate, copies an upload into the slot, signals `produced`, publishes, and calls the item's wake. Four tests:
+  - Qt shows the newest frame upright (the window grab has the top half on top), and 60 frames in a row get slots from the gate.
+  - Three quick resizes make one new ring (generation 2) at the item's new pixel size. Qt moves to it, and the old ring is released and destroyed.
+  - With the window hidden, Avis produces 30 frames on the two slots Qt doesn't show, and the newest is shown once the window is back.
+  - Closing the window detaches the renderer: a ring retired afterwards is released, and the item's wake does nothing.
+
+  Every test also checks that neither the RHI's log nor the `ui` log has errors. The RHI's info queue covers Qt's objects too, since both share the device (12 §3.1). Two mutation checks: with the old vertex shader, the frame grabs failed on the halves, and with the `consumed` signal removed, every test failed waiting for Qt to show its first frame.
+- [x] Manual checklist: these need the frame loop's output and pacing, so they move to 12.7. Until then the Workbench creates the rings, and its viewport shows the clear colour. *Done with 12.7* (see its manual checklist).
+  - the viewport shows the frame loop's output, with no tearing
+  - resizing and maximising work without a `wait_idle`
+  - minimising drops Avis to 5 fps (12.7), and restoring brings the rate back
+  - a debugger break on the Qt render thread doesn't stall the Avis frame loop (frames continue on two slots). The hidden-window test already checks the same rule.
+
+## 12.6 Simulation thread (presentation path) and the demo scene
+12 §4, §4.1, 03 §4.4, D-42.
+
+- [x] `simulation/simulation_thread.h/.cpp` is an application thread from the runtime's pool (task 4). It owns the `scene` and the representation, and runs the loop of 03 §4.2 **without steps** in Part A:
+  - It drains `command_queue<simulation_command>` (MPSC with a condition variable).
+  - It applies presentation commands (12 §4.1).
+  - It republishes when the snapshot is dirty, coalesced to one republish per 16 ms (03 §4.4). The tick sequence of 08 §9.6 runs steps 4–6 only.
+  - It sends to the `gui_sink`:
+    - `take_tree_changes` after structural changes
+    - the selected entity's `reflect` at up to 20 Hz
+    - `statistics` at 2 Hz
+    - the follow target's bounds when the target or its extent changes
+
+  Part B adds the step handling (12.19).
+
+  *As implemented:* two classes in `simulation_thread.h`:
+  - **`simulation_loop`** does the work for a time it's given: `handle(command, now)`, `update(now)` and `next_due()`. It's a plain object on the thread that constructed it, so the tests drive it on the test thread with a made-up clock. It creates the scene (whose owner-thread check needs that) and a `helpers` group for the Workbench's helpers (08 §4.2), then publishes the first snapshot.
+  - **`simulation_thread`** starts a pool thread named `simulation` that creates the loop, then alternates `update` and `command_queue::wait_and_drain` until the next due time, a command or a stop request. `simulation/command_queue.h` is a mutex, a vector and a `condition_variable_any` that waits on the stop token too. The controller owns the thread and stops it first at shutdown, and the scene goes with it. `post()` is safe from any thread.
+
+  On top of that:
+  - **The scene moved out of the controller.** It's created on the simulation thread, so `workbench_root` keeps only the asset cache and the snapshot buffer.
+  - **The representation is a hook until 12.8.** `representation/scene_representation.h` is the interface that step 4 calls on every tick and republish. `representation/presentation_state.h` holds what the presentation commands set. The loop takes no representation yet, so semantic components get no meshes.
+  - **Selection and visibility flags.** The loop applies them after step 4, so 12.8 needs no extra pass. `selected` goes on the selected entity's `render_options` and on each helper that `represents` it. Selecting a helper selects its owner. `visibility.visible` is the entity's own toggle and its category's. A helper follows its owner, and ancestors don't hide their children. Visibility is recomputed after a structural change or a visibility command, and written only where it changes. A selection whose entity is destroyed clears.
+  - **The coalescing window opens at the first change.** A dirty snapshot is republished 16 ms after the command that dirtied it, so a burst shorter than 16 ms gives one republish. A tick's publish clears the flag (03 §4.4).
+  - **Step 7 runs at the start of the next tick.** `end_tick` sets `previous_world = world`. Run straight after the publish, as 08 §9.6 orders it, it made a republish between two ticks show `world_previous == world_current`, which breaks 03 §4.4. Deferred, the next tick sees the same state, and republishes in between keep the tick's values. Republishes also update the transforms before step 4, so the representation reads current worlds after a command changed the scene (*Reset*).
+  - **What the GUI gets** (`simulation/gui_sink.h`):
+    - `tree_changed` after each publish that had structural changes.
+    - `selected_entity_changed` at most every 50 ms: after the selection changes, and after each publish while something is selected. `nullopt` once it's cleared.
+    - `statistics_changed` every 500 ms.
+    - `follow_target_changed` when the target changes or its `display_shape` extent does. The target is the selected vehicle, otherwise the primary one. The world bounds go with the post but don't trigger it, since they change whenever the target turns.
+
+    `ui/simulation_bridge.h/.cpp` is the Qt side. It queues each call to the GUI thread, keeps the latest values and emits a signal. `workbench_root::simulation_updates()` exposes it for 12.12–12.14. The status line (clock state, effective speed) comes with the clock in 12.19.
+  - ***Reset*** destroys every entity with `driver_entity`, then every helper whose owner is gone (trails live under `helpers`, 08 §8.2). It also clears the per-entity visibility and trail toggles.
+- [x] `simulation_command`: a variant of the simulation commands (start, pause, resume, single step, stop, set speed, placeholders until 12.19) and the presentation commands of 12 §4.1 (select, clear, entity and category visibility, helper toggles, representation settings, labels, trails, staleness, `visualization` edits, *Reset*).
+
+  *As implemented:* `simulation/simulation_command.h`. The simulation commands are logged ("needs a connected Driver") and ignored. `set_visualization` carries `scene::environment_settings` and calls `scene::set_environment`. `workbench_root::post()` sends a command from the GUI.
+- [x] The time anchor is set to `{ t, now, 0 }` in Part A; `step` is 0.
+
+  *As implemented:* without a scene source the snapshots carry step 0 and the anchor `{ 0, start time, 0 }`. Demo-scene ticks are steps committed while running: step `k`, times `t_{k−1}` and `t_k` at 100 ms per step, and the anchor `{ t_{k−1}, tick time, 1 }` (03 §5.2), so interpolation runs between ticks.
+- [x] `simulation/demo_scene.h/.cpp`, a scene source that is used with `--demo-scene` and by tests, and that Part B keeps for offline UI work:
+  - Each tick (a timer at 10 Hz, on the simulation thread) it writes the components that `scene_stream` writes in Part B (08 §3.1), through the same `scene` calls: `driver_entity`, `display_shape`, `vehicle`, `sensor`, `properties`, `belief_geometry` and `lidar_points`.
+  - It creates a primary vehicle with two camera sensors and a lidar driving a circle, a shadow vehicle with a trajectory line, 30 boxes moving and appearing and disappearing, a drivable-area triangle chunk and a synthetic lidar sweep each tick.
+  - It runs the full tick sequence (08 §9.6) with a fake step counter, so interpolation, trails and stamps work.
+  - Ids use a Driver source byte of 1, never the helper range.
+
+  *As implemented:* the hierarchy follows 08 §4.2:
+  - `ego_vehicle` drives a 25 m circle at 8 m/s, with `image_00`, `image_01` (frustums) and `velodyne` (axes, `lidar_points` keeping 3 sweeps).
+  - `shadow_vehicle` is a ghost (opacity 0.4) that drifts across the ego's path. Its child `trajectory` is a line strip of its next 3 s.
+  - `perception` holds the boxes: cars, pedestrians and cyclists, in three colours. Each lives 2–8 s, and up to two new ones appear per tick while there are fewer than 30.
+  - `belief/drivable_area` is a ring of triangles around the track.
+
+  The lidar sweep has 16 rings × 256 azimuths of ground and a wavy wall. The update stamps follow 08 §3.1. The loop's timer runs one tick per `update` at most: a late loop skips ticks rather than bursting (03 §4.2). The demo keeps running after *Reset* and recreates its entities on the next tick. Randomness comes from a seeded `std::mt19937`.
+- [x] `--demo-scene` (not in the original list): `parse_command_line` sets `command_line_options::demo_scene`, and `main()` passes it to the controller, which starts the simulation thread with it. Manual check: the Workbench started with `--demo-scene` logs "the demo scene stands in for the Driver", runs, and exits with code 0 and no warnings. Nothing is drawn yet: the meshes come with the representation (12.8) and the frames with the frame loop (12.7).
+
+**Tests** (`test_simulation_thread.cpp`, `[workbench][unit]`):
+
+*As implemented:* the tests drive a `simulation_loop` with a made-up clock and a recording `gui_sink`. A fake representation gives every entity with a display shape a shared triangle mesh, so the snapshots have instances.
+- [x] 100 presentation commands within 16 ms give one republish, and the republish keeps the step fields and `world_previous`.
+
+  *As implemented:* after two demo ticks, 100 commands in 10 ms (the loop updating between them) give no republish until 16 ms after the first, then exactly one. The republished snapshot has the same step, times, anchor, and the ego's `world_previous` and `world_current`, which differ from each other. Run with `end_tick` straight after the publish, this test failed.
+- [x] *Reset* leaves only the helpers.
+
+  *As implemented:* only helper-category entities are left after the republish. A trail-like helper under `helpers` that represents the ego goes too, and the snapshot has no instances. The demo recreates its entities on the next tick.
+- [x] Select and clear move the `selected` flag in the next snapshot.
+
+  *As implemented:* selecting a helper that represents the shadow vehicle flags both. Selecting the ego moves the flag, and clearing removes it.
+- [x] The `gui_sink` (a recording fake) gets tree changes after a structural change, the selected entity at no more than 20 Hz, and statistics at 2 Hz.
+
+  *As implemented:* four sections:
+  - **Tree changes:** `added` for the helpers group at startup, `added` for the ego after the first tick, `removed` after *Reset*, and nothing but box changes on ticks that only move things.
+  - **Selected entity:** over one simulated second of 1 ms updates, with a command every 5 ms, the selected entity arrives 10–21 times, at least 50 ms apart, with its components and properties. After a clear comes `nullopt`, then nothing.
+  - **Statistics:** exactly 5 posts in 2 s, 500 ms apart.
+  - **Follow target:** the primary vehicle, not re-posted while it moves and turns but re-posted when its extent changes. A selected vehicle takes over, and a selected box doesn't.
+- [x] The demo scene runs 1,000 ticks with no debug check firing, and its entity count stays bounded.
+
+  *As implemented:* recorded assertions and the `scene` and `workbench` error logs stay empty. At most 39 Driver entities (9 fixed and 30 boxes) exist at once, and over 100 boxes were removed along the way. Every Driver id has source byte 1, the lidar keeps 3 sweeps, the stamps are at step 1000, and the ego is primary.
+- [x] Not in the original list:
+  - Visibility toggles reach the snapshot. Hiding the ego, then the object category, clears `visible` on their instances, and boxes created later in a hidden category are hidden too.
+  - The time fields: step 0 with an anchor at rest without a scene source, and a tick's step, times and anchor with the demo.
+  - Simulation commands log and don't republish.
+  - The real thread: the demo ticks, statistics and tree changes arrive, a posted selection reaches the sink, a second thread doesn't fit a one-thread pool, and destroying the thread joins it.
+  - `test_workbench_configuration.cpp`: `--demo-scene` on the command line.
+
+## 12.7 Frame loop
+12 §3.4, 17 §4, D-98, D-102.
+
+- [x] `rendering/frame_loop.h/.cpp` runs the chain of 12 §3.4 in an `async_scope`:
+  1. `when_all(begin_frame(), next_frame_tick(), shared_slot_free())`
+  2. `continues_on(parallel)`, then the prepare stage: `prepare_frame`, then `snapshot_buffer::acquire`, then `scene_renderer::render` with the main view (camera from the latest-value state, the ring slot as output) and any screenshot view
+  3. `present_to_shared`, then signal `produced` with `n`, then `end_frame`
+  4. re-arm the next frame
+
+  In parallel, per frame, `when_reached(produced, n)` publishes `latest_completed` and posts `viewport_item::update()` once (`update_pending`).
+
+  *As implemented:* `avis::workbench::rendering::frame_loop`, free of Qt. The controller creates it once the completion notifier exists, and starts it.
+  - **One frame at a time on the CPU.** The GPU still has up to F frames in flight, because `begin_frame` only waits for frame N − F. The tail of each frame spawns the next one into the scope, so there's no loop and no thread.
+  - **The prepare stage** runs on a parallel worker after the `when_all`. It calls `prepare_frame` and `retire(completed_index)`, reads the GUI's state, then calls `scene_renderer::render` with one view named `main`. The view has the ring's size and the reserved slot as its output.
+  - **The snapshot is held until the frame is submitted,** since the passes read its data while they record. Before the simulation thread's first publish, an empty snapshot is rendered.
+  - **Ending a frame:** `end_frame` with the frame's submissions comes first, then `signal_produced` on the graphics queue, which follows `present_to_shared`. Then comes the publish sender.
+  - **Without a ring** (the viewport hasn't reported a size yet), the chain only ticks and looks again on the next tick.
+  - **Retired rings** (12 §3.3 rule 8) are destroyed with `destroy_released()` at the start of a frame, instead of through a spawned `when_released()`. The chain ticks at least 5 times a second, so this check is enough. It runs only while no publish is in flight, because a publish completes on the completion driver's thread and uses its ring.
+- [x] `next_frame_tick()` is an `asio::steady_timer` sender on the IO context. Its rate is the screen's refresh rate (from the window, posted on change), or `render.maximum_fps`, or 5 fps when the window is minimised or occluded.
+
+  *As implemented:* the period is set by `frame_loop::tick_interval`:
+  - `render.maximum_fps` replaces the refresh rate when it's set (0 means "match the display", as 11 §14 says);
+  - 60 Hz until the window reports a rate;
+  - 5 fps while the window isn't visible.
+
+  Ticks are timed from the previous tick, so a frame's own work doesn't stretch the period. A chain that falls behind ticks at once, without a catch-up burst. The controller reports `QScreen::refreshRate` (following `screenChanged` and `refreshRateChanged`). It also reports visibility: a minimised or hidden window, or one Qt doesn't expose (from the window's `Expose` events), counts as not visible.
+- [x] GUI → renderer state goes into a latest-value block written by the GUI and read once per frame at prepare: camera, viewport size, debug selection, render settings, picking request and screenshot request (12 §4).
+
+  *As implemented:* setters on `frame_loop`, any thread, behind one mutex: `set_camera` (with the device pixel ratio), `set_debug_blits`, `set_render_options`, `set_display`, and the one-shot `request_pick`, `request_inspection` and `request_screenshot`.
+  - `render_options` holds the run-time renderer settings: AO, exposure, tonemapper, TAA and the outline colour. The renderer's setters are called only when they change.
+  - The viewport size isn't in the block: it already reaches the rings through `request_resize` (12.5).
+  - Until the camera controller (12.12), the controller sets a fixed camera above the demo scene's track. `rendering::look_at` builds it.
+- [x] Renderer → GUI: `scene_renderer::debug_information()` at about 4 Hz, plus pick results (task 11.19), pixel-inspector values and screenshot results, through a queued signal.
+
+  *As implemented:* through a `rendering::frame_sink` interface, which the Qt side implements as `ui::renderer_bridge` with queued calls, the same way `ui::simulation_bridge` does for the simulation thread. `frame_debug_information` copies the graph's passes and resources into owned strings, since `graph_debug_information` points into the graph's arena, and adds the loop's counters. The results are polled after each frame and posted only when there are some.
+- [x] Errors:
+  - A `set_error` from device removal goes to the fatal path (12.16).
+  - `transient_memory_exhausted` ends the frame with no submissions and re-arms, with a warning that names the budget (D-98).
+  - A stop finishes the current frame. A dropped token ends itself (D-102).
+
+  *As implemented:*
+  - **Device loss** calls `frame_sink::fatal_error` once and stops re-arming. Until 12.16, the controller shows it in the startup-error dialog and exits.
+  - **A skipped frame** is counted, and at most one warning a second names `upload_memory_per_frame` and `descriptors_per_frame`. The scheduler's own warning has the high-water mark.
+  - **Any other error** (a frame that can't be built) is counted and logged at most once a second, and the chain goes on.
+  - **`stop()`** requests stop on the scope and waits for it to drain. It polls the RHI's completions itself while it waits, because the GUI thread that normally drives them is the one waiting. It then logs the counters (frames rendered, published, skipped, failed, ticks).
+- [x] `retire` on the renderer is called when `begin_frame` recycles a context (task 11.2).
+
+**Tests** (`test_frame_loop.cpp`, `[workbench]` on WARP, with a fake Qt side driving `ring_protocol` from a test thread):
+- [x] 100 frames render with a demo-scene snapshot, and the ring sees increasing `latest_completed` values.
+- [x] The tick rate follows a configured `maximum_fps` within 10%.
+- [x] A fake Qt side that stops picking doesn't stall the loop.
+- [x] An injected `transient_memory_exhausted` (a tiny frame budget) skips frames and recovers.
+- [x] Stopping drains the scope with no leaked tokens.
+- [x] 12.5's manual checklist, now that the viewport shows the frame loop's output.
+
+*As implemented:*
+- **The test setup.** The tests run the real `render_system` on WARP, the demo scene on the real simulation thread, and a `gpu_completion_thread` in place of the Qt notifier. The fake Qt side is a test thread. On each wake it attaches to the current ring, picks the newest frame and signals `consumed` from the CPU. Five `[workbench]` cases and one `[workbench][unit]` case (`tick_interval`):
+  - 100 frames are published. `latest_completed` never goes back, and every pick is a newer frame. The debug information arrives with the passes and resources copied.
+  - The tick rate at `maximum_fps` 20 is measured over 2 s.
+  - **A debugger break on Qt's render thread:** Qt picks a frame and never signals its `consumed`. The loop renders 30 more frames on the other two slots, and Qt gets a new frame when it resumes. A Qt that holds *two* unconsumed picks while Avis's latest frame is in the third slot does stall the gate. That's the limit 12 §3.3 already gives (rule 6 holds for one Qt render that hasn't finished), and a stopped render thread can't cause it, since its earlier render's signal is already queued.
+  - **The tiny budget:** `render_system_configuration::upload_memory_per_frame`, a new field, set to 16 KiB. On WARP a frame of one view needs 12–14 KiB of constants, and with 64 debug blits it needs more than 20 KiB. Setting the blits skips every frame, each ending with no submissions; clearing them brings frames back. The warning names the budget.
+  - **Stopping**, both while frames render and while the gate waits on a Qt that holds every slot. Nothing re-arms afterwards, and `try_begin_frame` gets a frame, so no token was left open.
+- **An RHI fix these tests found.** About one run in seven stalled: GPU waits whose fence had already been reached stayed pending until something else woke the completion driver. `completion_tracker::process` gives up when it can't take its lock and leaves the work to the holder (`again_`), but the holder can be `add` or `remove`, which never look at `again_`. A `process` call that gives up now signals the completion event again ([09 §23.4](../design/09-rhi.md#234-d3d12completion_trackerh), step 4).
+- **The manual checklist,** run with `--demo-scene` on an RX 7800 XT:
+  - The viewport shows the frame loop's output, not Qt's clear colour. The frame is an empty sky until the representation (12.8) gives the demo scene meshes.
+  - About 59 frames a second on a 60 Hz display, all published.
+  - Four resizes, then maximise and restore: no warnings, no gap in the frames.
+  - Minimised for 10 s: 327 frames over about 16 s, against about 900 at full rate, so about 5 fps while minimised. The rate comes back on restore.
+  - The app closes in under 200 ms with exit code 0.
+  - A debugger break on the Qt render thread wasn't tried by hand. The stall test above covers the same rule.
+
+## 12.8 Representation: system, shared meshes, display shapes, helpers
+12 §9, 08 §4.3, §9.2, §9.6 step 4.
+
+- [x] `representation/representation_system.h/.cpp` runs at step 4 of the tick sequence (08 §9.6) and on presentation commands:
+  - It visits entities with changed semantic components. It tracks them with EnTT `on_construct`/`on_update` observers on `display_shape`, `belief_geometry`, `lidar_points`, `label`, `trail` and `visibility`, and in the meantime re-runs everything when a setting changes.
+  - It creates or updates helper child entities with `mesh`, `material`, `render_options` and `represents { owner }` (task 10). Helpers are created with `represents` up front (task 10's Open points recommend an `entity_description::represents` field).
+  - It applies the selection and visibility flags to every instance the entity owns, its helpers included.
+
+  *As implemented:*
+  - **Change tracking.** EnTT 4 has no `observer`, so the system connects to the registry's `on_construct`, `on_update` and `on_destroy` signals for `display_shape` and records the entities, deduplicated at the next update. It attaches to the scene on its first `update` and visits every entity that already has a shape. Only `display_shape` is tracked for now; 12.9–12.11 add their components the same way. Writes must go through `emplace`, `replace` or `patch`. A change of `representation.boxes` clears the material cache and re-runs every shape.
+  - **`entity_description::represents`** was added (task 10's Open point): `create_entity` emplaces `represents` with the `added` change, so the scene tree never shows the helper.
+  - **The flags stay with the simulation loop.** 12.6's loop already sets `selected` and `visible` after step 4 on every helper that represents an entity, so the representation sets neither. It keeps a part's `selected` bit when it rewrites the part's `render_options`.
+  - **Detach.** `scene_representation` gained `detach(scene)`, which the loop's destructor calls before its scene goes, so the signal connections never outlive the registry. `simulation_thread` creates a `representation_system` on its thread before the loop; if it can't, it logs an error and runs without one.
+  - **`helpers_group_name`** moved to `representation/scene_representation.h`. The loop's `helpers_name` is that constant, and the representation finds the group by it.
+- [x] A shared library, created once through the asset cache:
+  - the unit cube
+  - the unit-cube edge lines
+  - the axes lines
+  - the grid, a large line mesh, fading by distance through vertex alpha
+  - the vehicle proxy from `data/assets/vehicle_proxy.glb`, via task 10's `load_gltf`; the asset is added here (see Open points)
+  - the base materials
+
+  The shared meshes are excluded from the budget (12 §9.1).
+
+  *As implemented:* `representation/shared_assets.h/.cpp`. The meshes are procedural (`meshes::unit_cube`, `cube_edges`, `axes`, `grid`, `vehicle_proxy`, `frustum`), so tests can build them without a cache.
+  - **The vehicle proxy is procedural**, as the Open point recommends: a body box and a cabin narrowing to the roof (primitive 0), and four wheels (primitive 1, with a shared dark material). It spans [-0.5, 0.5] × [-0.5, 0.5] × [0, 1] and stands on the ground. The part sits 0.3 × length forward of the entity's origin, which is the rear axle (00 §4.1). No glTF asset was added.
+  - **The grid** has 1 m lines out to 50 m and 10 m lines out to 200 m on z = 0. Each line is split at every crossing, so the vertex alpha fades smoothly with the distance from the origin. Unlit, vertex colours, blended.
+  - **Base materials:** the axes (unlit vertex colours, 2 px), the grid and the wheels. The per-colour materials are in the material cache.
+- [x] `shape_representation` follows 12 §9's table:
+  - `box`: faces in `world` with a translucent material (blend) in the entity's colour and opacity, plus edges in `overlay` with an unlit material and `boxes.edge_width`
+  - `vehicle`: the proxy, with a ghost material when its opacity is below 1
+  - `axes` and `frustum` in `overlay`, the frustum built from the angles and range
+
+  The extent is applied to a representation-owned child node, never to the entity's node (08 §4.3).
+
+  *As implemented:* `representation/shape_representation.h/.cpp`.
+  - Each part is a helper child named `<owner> · faces` (or edges, body, axes, frustum), with the extent as its scale, clamped to 1 mm.
+  - Unchanged parts aren't written, so they raise no update signals. Another shape kind replaces the parts, and `none` or a removed `display_shape` destroys them.
+  - A frustum has its own mesh, held only by its part. A change of its angles or range is an `update_mesh`: a new version of the same handle. It looks along +X.
+  - Lines, translucent boxes and the ghost don't cast shadows. Boxes are centred on the entity's origin, as the demo places them.
+- [x] `helper_geometry`: the grid and the axes gizmo as Workbench helpers under `helpers`. The sun light comes from `visualization.environment`, through `scene::set_environment` (task 10).
+
+  *As implemented:* `representation/helper_geometry.h/.cpp`. The grid (`overlay`) and a 2 m axes gizmo at the origin (`overlay_on_top`) are created and destroyed with `presentation_state::grid` and `axes_gizmo`. Neither is pickable. *Reset* keeps them, since they don't represent anything. 12.6's loop already sets the sun through `scene::set_environment`.
+- [x] Materials per colour and opacity are cached by value, so 30 boxes of three colours make three materials.
+
+  *As implemented:* `representation/material_cache.h/.cpp`, keyed by role (box faces, box edges, vehicle, ghost vehicle, lines), linear colour, the opacity where the material is blended, and the line width where it draws lines. The cache keeps one reference per material. It only shrinks when the box settings change.
+
+**Tests** (`test_representation_shapes.cpp`, `[workbench][unit]` on a `scene` and `asset_cache`):
+- [x] A box entity gets a face instance and an edge instance, both with `represents`. The face is in `world` with `alpha_mode = blend`, and the edges are in `overlay`.
+
+  *As implemented:* also, both parts are hidden in the tree changes, are helpers whose selection target is the box, and are the snapshot's only instances.
+- [x] Changing the extent changes the child node's scale, never the entity's (unit-scale check from task 10).
+
+  *As implemented:* the same parts are rescaled, and the box's world bounds follow.
+- [x] A vehicle with opacity 0.5 uses the ghost material.
+
+  *As implemented:* the body and wheels are both ghost, blended at 0.5 and casting no shadows; the solid vehicle keeps its wheel material. Also in this test: axes scale with the extent; a frustum's range change bumps its mesh version on the same handle, and an update with no change doesn't; another kind replaces the parts; removing the shape removes them.
+- [x] Hiding an entity clears `visible` on all its instances. Selecting it sets `selected` on all of them.
+
+  *As implemented:* through a `simulation_loop` with the real representation, as the Workbench runs it. Selecting a box flags both its instances. Selecting a vehicle's part selects the vehicle (both its instances) and unflags the box. Hiding the box clears `visible` on its two instances only.
+- [x] Destroying the entity destroys its helpers.
+- [x] The material cache gives three materials for three colours.
+
+  *As implemented:* 30 boxes give three face and three edge materials. Another opacity adds one face material, and a new edge width rebuilds the edges with it.
+- [x] Not in the original list:
+  - The grid and the gizmo follow their toggles and sit in their layers, and the grid's vertex alpha fades from the centre to the edge.
+  - The demo scene runs 200 ticks with the representation. Every display shape has its parts, every part's owner has a shape, there are 9 materials, *Reset* keeps the grid and the gizmo, and no debug check, scene error or Workbench warning fires.
+- [x] Manual (not in the original list): `--demo-scene` shows the grid, the gizmo, the boxes with their edges, the ego, the ghost and the camera frustums, and closes with exit code 0. With the default automatic exposure, lit surfaces look dark: the sky fills most of the frame, as there's no ground yet. With `render.exposure: {mode: manual, ev100: 14.5}` they show their colours.
+
+## 12.9 Representation: belief geometry, lidar, geometry budget
+12 §9, §9.1, D-41.
+
+- [x] `geometry_representation`:
+  - one mesh per `belief_geometry` chunk, created or updated with `create_mesh` / `update_mesh` (topology, vertex colours, normals)
+  - a material from the chunk `style` (colour, opacity, lit or unlit, line width, point size)
+  - `points` chunks are progressive, so their vertices are shuffled once when the mesh is built (a fixed-seed shuffle, for reproducibility)
+  - a removed chunk releases its mesh
+
+  *As implemented:* `representation/geometry_representation.h/.cpp`.
+  - **Each chunk is a helper child** of the entity at the chunk's origin, named `<owner> · chunk <id>`, in the style's layer (`world` or `overlay`), not casting shadows.
+  - **Changes are found by an XXH3 hash** of each chunk, since `belief_geometry`'s signals cover the whole component: a `geometry_update` that rewrites one chunk rebuilds only that one, and the same content again rebuilds nothing.
+  - **Topologies:** a line strip becomes a line list. Lit triangles without normals get smooth, area-weighted ones. Indexed points draw the vertices their indices name.
+  - **Vertex colours replace the style's colour** (its alpha still applies), so a Driver doesn't have to send white to get them.
+  - **The shuffle** is a Fisher–Yates on splitmix64 with a fixed seed (`dynamic_mesh.h`), the same on every platform, unlike `std::shuffle`.
+  - A chunk whose streams don't match (colours or normals of another count, an index out of range, an incomplete triangle) is logged and not drawn until it changes.
+  - The material cache gained a `geometry` role: lit or unlit, blended below full opacity, double-sided, vertex colours, line width and point size.
+- [x] `lidar_representation`:
+  - one progressive point mesh per kept sweep, at the sweep's sensor pose (a helper node per sweep)
+  - colour by `visualization.lidar.color_mode` (intensity, height, ring, uniform)
+  - `lidar.maximum_points_per_sweep`, enforced by keeping a random prefix
+  - a recolour on a mode change produces new mesh versions (presentation command)
+
+  *As implemented:* `representation/lidar_representation.h/.cpp`.
+  - **Sweep helpers live under the `helpers` group**, not under the lidar, so a sweep stays where it was captured while the vehicle moves on. They still represent the lidar: picking a point selects it, hiding the lidar hides its sweeps, and *Reset* removes them.
+  - **Points are lit, face the camera and cast no shadows** (point shadows are the renderer's costliest pass, task 11.23).
+  - **Colours:** intensity and height (world z, −1 to 4 m) through a turbo-like map without its near-black ends, ring through an eight-colour palette. A sweep without the mode's channel is uniform.
+  - **`presentation_state::lidar`** (`lidar_view`: colour mode and point size) holds the scenario's `visualization.lidar`, and the new presentation command `set_lidar_view` changes it in any clock state. A new mode or maximum rebuilds every kept sweep (new versions of the same meshes); a new point size only swaps the material. `simulation_settings::lidar` sets it at startup, until a scenario does (12.20).
+- [x] A `geometry_budget` counts the current-version bytes of every dynamic mesh the representation owns (trails included, labels excluded). Before a create or update that would exceed `geometry.budget_mib`, it frees space in the order of 12 §9.1:
+  1. drop the oldest sweeps per sensor, down to one
+  2. truncate progressive meshes to a prefix, largest first, down to 25%
+  3. skip the new geometry, with a rate-limited warning
+
+  When room returns, the reduction is undone in reverse order. The current reduction level (sweeps dropped, prefix fraction, chunks skipped) is reported with the statistics.
+
+  *As implemented:* `representation/geometry_budget.h/.cpp`, a pure planner, and `dynamic_mesh.h/.cpp`.
+  - **Every change replans everything.** `representation_system` collects every chunk and sweep (full size, current version, changed or not), and `plan_geometry` says what to build, keep or release. Each plan starts from the full sizes, so the smallest reduction that fits is chosen, and undoing it in reverse order comes for free.
+  - **Step 1** drops the globally oldest sweep, keeping each lidar's newest. **Step 2** applies one vertex cap to every progressive mesh, so the largest shrink first; the cap moves in steps of 1024 vertices, so steady pressure doesn't re-version every mesh each tick.
+  - **Step 3 is decided first:** only when steps 1 and 2 taken all the way still don't fit, new versions are skipped (chunks newest first, then sweeps oldest first). Steps 1 and 2 then go only as far as the rest needs, rather than leaving everything at its minimum next to a skipped chunk. A skipped mesh that exists keeps its previous version; one that doesn't isn't created.
+  - **The order of execution** is releases, then builds that shrink, then builds that grow, so the bytes stay within the budget at every step. If the budget shrinks below what's there, previous versions are released too (counted as skipped).
+  - **Prefixes are rebuilt from the components**, which still hold the full data, so no second copy is kept. A new chunk or sweep is built once, and its data is used by the plan that follows.
+  - **The reduction level** (`geometry_reduction`) goes out through `scene_representation::statistics()` and a second argument of `gui_sink::statistics_changed`, which `simulation_bridge` keeps for the statistics overlay (12.14). A skip logs a warning at most every 5 s, naming `representation.geometry.budget_mib`.
+  - Trails (12.11) join as `budget_kind::trail`. Labels and frustum meshes stay outside.
+
+**Tests** (`test_representation_geometry.cpp`, `test_representation_budget.cpp`, `[workbench][unit]`):
+- [x] A triangle chunk becomes a mesh with its colours. A second update of the same chunk bumps the version, and removing the chunk releases the mesh.
+
+  *As implemented:* also, the same content again makes no version, another chunk's change leaves this one alone, and removing the component or destroying the entity releases the meshes. A second case covers a line strip in `overlay` and a chunk with mismatched colours, which isn't drawn.
+- [x] A points chunk is progressive, and its shuffle is identical across two runs.
+
+  *As implemented:* both through `build_chunk_mesh` and through two separate scenes; the result is a permutation of the chunk's points.
+- [x] Lidar: `retention` sweeps are kept, each at its own pose, and a colour-mode change creates new versions.
+
+  *As implemented:* also, uniform drops the vertex colours, a point size change swaps only the material, `maximum_points_per_sweep` cuts the kept sweeps, a sweep without intensity is uniform, and destroying the lidar destroys its sweeps. A separate case checks the height map's ends against world z.
+- [x] Budget, with a 10 MiB budget fed by sweeps and chunks:
+  - steps 1, 2 and 3 happen in order, and the budget is never exceeded
+  - the reduction level is reported
+  - freeing room restores the sweeps and the full prefixes
+  - the asset cache's current geometry bytes match the budget's count
+
+  *As implemented:* two lidars of three 1.6 MB sweeps, then a 3.2 MB points chunk (the two globally oldest sweeps go), a 5 MB triangle chunk (down to one sweep per lidar, then the points chunk is cut to a prefix while the sweeps stay whole) and a 4 MB triangle chunk (skipped, and nothing else changes). Removing the chunks one by one brings the skipped chunk in, the full prefix back, then the sweeps. Every stage checks the bytes. Also: a budget lowered under what's there releases meshes, and raising it brings them back; and the planner alone executes releases, then shrinks, then growth.
+- [x] Not in the original list: 12.8's demo-scene test now also checks that the demo's sweeps and belief geometry are drawn, within the budget, with 12 materials.
+- [x] Manual (not in the original list): `--demo-scene` shows the drivable-area ring, the trajectory ahead of the shadow vehicle and the lidar's sweeps around the ego, with 12.8's shapes, and closes with exit code 0. The first colour map's near-black ends made the demo's points (all near or far) look black, so its ends were brightened. The points still look darker than their colours: they're lit and mostly below a pixel at that distance, so the renderer's shading and TAA decide what's left. Worth a look with the camera (12.12).
+
+## 12.10 Representation: labels and the font atlas
+08 §8.1, §8.6, 12 §9, 13 §5.
+
+- [x] Choose the font (08 §8.6, open): a licence that allows redistribution (OFL) and Latin-1 plus `·`, `±`, `°`, `–`.
+
+  *As implemented:* **Noto Sans** (SIL OFL 1.1, no reserved font name), the variable font from `google/fonts` (`ofl/notosans`, commit `8b0a1d0f`) at its default instance, Regular. The source is `tools/data-trace/resources/fonts/NotoSans-VF.ttf` with its `OFL.txt`, so the atlas can be baked again.
+- [x] `dt font-atlas` in `tools/data-trace` (13 §5). It bakes the font to `data/assets/fonts/labels.png`, `labels@2x.png` and `labels.json` (glyph metrics: advance, bearing, uv rectangle, plus kerning pairs for the glyph set). The output is checked in, with the font's licence next to it.
+
+  *As implemented:* `data_trace/fonts/atlas.py`, run as `uv run --group fonts dt font-atlas` from the repository root. Its dependencies, Pillow and uharfbuzz, are in a `fonts` dependency group, so the build's `dt shader-manifest` doesn't need them.
+  - **Both scales share one layout.** Glyphs are rasterised at 2× on cells aligned to even pixels, and the 1× bitmap is the 2× one reduced by 2, so the uv rectangles in the JSON hold for both. The bitmaps are white with the coverage in alpha.
+  - **Metrics** are in 1× pixels at the em size (14 px, the default `pixel_height`), y up from the baseline. Advances and kerning come from HarfBuzz, unhinted: Pillow's Windows wheels have no Raqm, so without it the font's GPOS kerning would be lost. 192 glyphs and 1212 kerning pairs, in a 256 × 128 atlas at 1×.
+  - **The glyph set** is printable ASCII, U+00A0 to U+00FF (which holds `·`, `±` and `°`) and `–`. A glyph missing from the font fails the bake.
+  - A 4 × 4 opaque block in the atlas gives the background quads their texels, so one material draws a whole label.
+  - Tests: `tests/fonts/test_atlas.py` (the metrics, kerning from the font, both bitmaps against the JSON, a missing glyph).
+- [x] Load the atlas at startup into the asset cache as a texture with an unlit, alpha-blended material, choosing 1× or 2× by the screen's device pixel ratio.
+
+  *As implemented:* `representation/font_atlas.h/.cpp`.
+  - **The controller loads it** (`workbench_root::load_label_font`): `representation.labels.font` found under the working directory or next to the executable, 2× above a device pixel ratio of 1.25 on the primary screen. It goes to the simulation thread in `simulation_settings::label_font`, and `representation_system::create` makes the texture (RGBA8 sRGB, one mip: mips would bleed between glyphs) and the material. A missing or broken atlas is logged, and labels aren't drawn.
+  - **`parse_font_metrics`** is strict, like the shader manifest's parser: positions and key paths, a repeated glyph, a uv rectangle outside [0, 1] and kerning for unknown glyphs are errors. JSON is read with yaml-cpp.
+  - **PNG decoding** goes through a new public `scene::decode_image` (`avis/scene/assets/image.h`), a thin wrapper over the glTF import's WIC decoder, which stays private.
+  - The build copies the atlas and `OFL.txt` to `<bin>/data/assets/fonts/` (target `AVIS_WORKBENCH_FONTS`).
+- [x] `label_representation`:
+  - adds `label` components per category from `representation.labels.templates`, when labels are enabled for the category (*View* menu)
+  - formats the text with `scene::format_label` (task 10)
+  - lays out glyph quads in pixels relative to the anchor, plus a background quad
+  - caches the mesh by text and style, rebuilding it only when the text changes and at most every 250 ms per label
+  - creates a child helper at `anchor_offset` (default: the top of the display shape plus 0.3 m), in `overlay_on_top`, `screen_aligned`, not pickable, with the style's `maximum_view_distance` and a `layer_priority` above the box edges
+
+  *As implemented:* `representation/label_representation.h/.cpp`.
+  - **The representation owns the `label` components of Driver entities:** each update gives one to every Driver entity whose category is on in `presentation_state::labels` and has a template, and removes it otherwise. A `label` on another entity is drawn but left alone.
+  - **Layout:** the text is centred on the anchor, with the background's bottom edge on it, so the label sits above its entity. The background spans the descender to the cap height (the `H` glyph), not the ascender, which Noto Sans makes tall for accents, plus 4 × 2 px of padding at 14 px. A space advances without a quad, and a codepoint the atlas lacks draws `?`. Text and background colours are vertex colours (sRGB), under one shared material: unlit, blended, double-sided, the atlas times the vertex colours.
+  - **Throttling** applies to text changes only: a new label or a new style is built at once. A deferred text is reported by `scene_representation::next_due()`, which the simulation loop folds into its own due time and answers with a republish, so the last value shows even while paused. The time comes from `representation_options::clock` (the steady clock), which tests make up.
+  - **Anchor:** the top of the display shape is half the extent's height for a box (centred), the full height for the vehicle proxy and the axes (standing on the origin), and 0 for a frustum or no shape.
+  - `part_specification` gained `layer_priority` and `maximum_view_distance`. Labels have priority 1, above the box edges' 0.
+- [x] `labels.maximum_count`: only the nearest labels to the primary vehicle are kept; the others' helpers are hidden.
+
+  *As implemented:* by the owner's world position, against the entity with `vehicle::primary` (the origin without one); ties go to the lower id, so the choice doesn't depend on map order. Hidden helpers keep their meshes and lose `instance_flags::visible`; the simulation loop's `visibility` stays its own.
+
+**Tests** (`test_representation_labels.cpp`, `[workbench][unit]`, plus a `[workbench]` render check):
+- [x] Layout: `"car 1042"` has eight glyph quads plus a background, advancing by the metrics, with the kerning applied.
+
+  *As implemented:* **seven** glyph quads plus the background: the space advances but has no ink, so it gets no quad. Checked with hand-made metrics (positions, kerning, the background, colours, the pixel offset, the `?` fallback) and with the checked-in atlas (widths from its advances and kerning, quad sizes from its glyphs).
+- [x] Rebuild throttling: a speed changing every 100 ms rebuilds the mesh at most every 250 ms, and an unchanged text never rebuilds it (08 §10).
+
+  *As implemented:* over 2 s, rebuilds are at least 250 ms apart; the last value waits, `next_due` names when, and an update then shows it.
+- [x] With 300 labelled objects and `maximum_count` 200, the 200 nearest are visible.
+
+  *As implemented:* also, moving the primary vehicle moves the kept set.
+- [x] An empty template adds no label.
+
+  *As implemented:* with the anchor, layer, flags and material of a label; the *View* toggle per category; and a destroyed entity releasing its label mesh. Also: the checked-in atlas parses and loads at 1× and 2× with the whole glyph set, parse errors carry their position and path, UTF-8 decoding replaces invalid sequences, and without a font nothing is labelled.
+- [x] `[workbench]`: a label renders at a constant pixel height at 5 m and 50 m and isn't drawn beyond `maximum_view_distance` (through task 11's fixture).
+
+## 12.11 Representation: trails and staleness
+08 §8.2, §8.4, 12 §9.
+
+- [x] `trail_representation`:
+  - adds `trail` components per category from `representation.trails`, and per entity from the tree's context menu (presentation command)
+  - gives each trailed entity a helper at the world root under `helpers`, named `<name> trail`, hidden from the tree, holding world-space line meshes in the `overlay` layer
+  - blocks of 128 samples: completed blocks are immutable, the newest block is rewritten each tick, the oldest when samples expire from it, and consecutive blocks share their boundary sample
+  - a `starts_segment` sample breaks the line
+  - trail bytes count against the budget and are thinned with belief geometry in step 3 (12 §9.1)
+
+  *As implemented:* `representation/trail_representation.h/.cpp`.
+  - **The representation owns Driver entities' `trail` components**, as it does their labels: each update gives one to every Driver entity whose trail is on (`presentation_state::trail`: its own entry, otherwise its category) and removes it otherwise. An entity switched on from the tree in a category without a duration (`object: 0`) gets `trail_settings`' default of 10 s. A changed duration or spacing is patched in, and the samples stay.
+  - **The `<name> trail` helper holds no mesh.** Each block is a child helper of it with its own mesh (a `dynamic_mesh`), since a helper draws one mesh. All of them represent the entity, so picking a trail selects it and hiding the entity hides its trail.
+  - **Blocks are aligned to the trail's sample sequence:** block k holds samples k × 127 to k × 127 + 127, so 128 with the shared boundary. `scene::update_trails` writes the samples without signals, so every trail is visited at each update; the samples newer than the last one seen are the new ones, and the rest of the count change is what expired. A block is rebuilt only when the samples it holds change, which per tick is the newest and the oldest. A block left with one sample, or only discontinuities, has no mesh.
+  - **Line lists, indexed:** one vertex per sample and a pair of indices per segment, with none into a `starts_segment` sample. Unlit, opaque, in the trail's `line_color` and `line_width` (`material_role::lines`); a new colour or width only swaps the blocks' material.
+  - **The budget** plans blocks as `budget_kind::trail` after the chunks and sweeps. A skipped block keeps its previous version, as a chunk does.
+  - Vehicles have trails by default (`vehicle: 30 s`), so the demo scene now draws the ego's and the ghost's.
+- [x] `stale_representation`, when `representation.stale.enabled` is set:
+  - evaluated once per tick over the listed categories
+  - an entity whose `update_stamp::latest()` is older than `after_seconds` switches its instances to dimmed material variants (opacity × 0.4, desaturated, one variant per material, cached), and switches back on the next update
+  - the tree marker comes through the tree's model (12.14), from a stale flag in the selected-entity and tree data
+
+  *As implemented:* `representation/stale_representation.h/.cpp`.
+  - **The simulation time comes with the update:** `scene_representation::update` gained a `time` argument, the time of the snapshot that follows (the tick's, or the last tick's for a republish). Staleness is measured against it at every update, so a republish gives the tick's answer, and the *View* toggle (`presentation_state::stale`) or new settings apply at once. "Older than" is strict: at exactly `after_seconds` the entity is still fresh.
+  - **It runs last**, after every other part has written its base materials, and swaps the materials of the entity and of every helper that represents it for their variants; when the entity is fresh again it swaps them back. Labels keep theirs: dimmed text is hard to read, and the label pass rewrites its material each update.
+  - **A variant** keeps the base material's settings, with the alpha × 0.4, blended, and the base colour and emissive kept at 30% of their distance from their luminance (`dim`). The cache holds a reference to each variant and to its base, so a stale instance can always go back.
+  - **The stale flag goes to the GUI as changes:** `scene_representation::take_stale_changes()` and a new `gui_sink::stale_changed`, posted after the tree changes of the same publish. A stale entity that is destroyed is posted as fresh. `simulation_bridge` keeps the set and answers `stale(id)` for the tree's marker and the inspector (12.14), rather than a field in the scene library's `tree_change` or `reflected_entity`, which don't know the Workbench's settings.
+
+**Tests** (`test_representation_trails.cpp`, `[workbench][unit]`):
+- [x] 300 samples make three blocks. Per tick, only the newest and the oldest block get new versions (08 §10).
+
+  *As implemented:* over ten ticks of one sample in and one out, the middle block keeps its version. Also: the helper's name, owner, place under `helpers` and the blocks' layer and parent; world-space positions; a republish rebuilds nothing; the budget's bytes are the blocks'; and the oldest block goes once only its shared sample is left.
+- [x] The block boundaries share a sample, so the line has no gaps.
+
+  *As implemented:* the blocks together draw each pair of consecutive samples once.
+- [x] A discontinuity splits the line.
+- [x] Turning a trail off destroys its helper and meshes.
+
+  *As implemented:* through the category toggle, with an entity trail on an object getting the default duration. Turned on again, the trail starts empty. Destroying the entity destroys its trail.
+- [x] Staleness: an object switches to the dimmed variant after `after_seconds` and back on the next update. One variant is created per material, not per entity.
+
+  *As implemented:* ten boxes of one colour make two variants (faces and edges); a vehicle outside the stale categories keeps its materials; a republish keeps them dimmed; the changes name the entities; turning staleness off restores every material. A second case checks `dim` alone.
+- [x] Not in the original list: 12.8's demo-scene test now also checks that every vehicle has a drawn trail, with 13 materials, and the other shape tests turn trails off.
+
+## 12.12 Camera controller and picking
+12 §5.
+
+- [x] `ui/camera_controller.h/.cpp`. The camera maths sit in a Qt-free `simulation/camera.h` (or `rendering/`) so they can be tested; the Qt part only maps input events.
+  - **Free fly:** RMB with WASD/QE to move, the mouse to look, Shift for 4× speed, the wheel to adjust speed.
+  - **Follow:**
+    - targets the primary vehicle by default, or the selected vehicle
+    - uses `visualization.camera.follow`'s offset and lag, with a critically damped spring on the position
+    - LMB drag orbits, and the orbit offset is kept
+    - the offset is scaled by the target's bounding radius / 2.5 m, clamped to 0.5–4×, from the bounds the simulation thread posts
+    - uses the interpolated target pose at render rate, read by the frame loop from the extracted instance of the target's `object_id`, so the camera matches what's drawn (see Open points)
+  - Switching modes keeps the viewpoint. When the followed entity is deleted, the camera switches to free fly.
+
+  *As implemented:* the maths are `rendering/camera_rig.h/.cpp`, since the frame loop owns and advances the rig. The Qt part is `ui/camera_controller.h/.cpp`, with the Viewport item forwarding its mouse, wheel and key events.
+  - **GUI → rig:** `frame_loop::update_camera(change)` runs `change(camera_rig&)` under the controls' lock. `set_camera` now places the free-fly camera. Each frame advances the rig by the time since the last one, capped at 0.25 s.
+  - **The target's pose:** the target itself usually draws nothing (its shape is drawn by helpers), so `simulation::follow_target` gained `pose_instance` and `target_from_instance`. They name the target's own mesh, or its display shape's first part (`scene_representation::pose_part`), and the frame loop reads that instance's interpolated world (`drawn_target_world`). They're re-posted when the instance changes.
+  - **Follow:** the offset is in the target's heading frame (yaw only) and looks at a point 1 m above the target's origin, scaled like the offset. The eye and that point each have a spring, which is what keeps the viewpoint when following starts. The radius is half the posted bounds' diagonal. The defaults are 04 §2.2's (`[-8, 0, 3]`, 0.3 s) until the scenario arrives in Part B.
+  - **Free fly** starts at 10 m/s, and each wheel notch multiplies the speed by 1.25 (0.5–500 m/s). The pitch stops at ±89°. An RMB drag or a motion key while following switches to free fly.
+  - **Losing the target** (the follow target becomes none) switches to free fly. Following before any target holds the camera. The mode is the default `follow`, and `camera_controller::following` is a property for the View menu (12.13), reached as `WorkbenchRoot.camera`.
+- [x] **Frame selection** (`F`, or a double-click in the tree) switches to free fly and moves the camera along its view direction until the bounding sphere of the selection's world bounds fills the view with a 1.2 margin, in 0.3 s with an ease-out. An entity with nothing drawn is framed as a 2 m sphere.
+
+  *As implemented:* `camera_controller::frame_selection()` (`Q_INVOKABLE`, for the tree's double-click in 12.14). The narrower of the two fields of view decides, and the ease-out is cubic. "A 2 m sphere" is 2 m across. Its centre is the entity's world position, which the scene library's `reflected_entity` now carries (`world_position`, 08 §9.7).
+- [x] **Picking:** a click without a drag posts a picking request with the pixel position (× device pixel ratio). The pick result (`object_id`) is resolved on the simulation thread with `scene::find` and then `selection_target` (task 10), and goes to the selection model. Clicking empty space clears the selection.
+
+  *As implemented:* a click is an LMB press and release that moved less than 4 logical pixels. Until the selection model (12.13), the controller posts `select_entity` or `clear_selection` itself, for the newest pick result.
+
+**Tests** (`test_camera_controller.cpp`, `[workbench][unit]`):
+- [x] The spring converges without overshoot.
+
+  *As implemented:* monotonic on every axis over 3 s, and exact over `dt`: one 0.1 s step is ten 0.01 s steps.
+- [x] The follow offset scales by 0.5–4× with the radius, clamped at both ends.
+
+  *As implemented:* also through a settled rig: the eye sits at the scaled offset in the target's heading frame. A second case checks that the orbit turns the offset, is kept across targets and stops at 85°.
+- [x] Frame selection fits a sphere of radius 5 m at the expected distance for a 60° vertical field of view and a 1.2 margin, and keeps the view direction.
+
+  *As implemented:* 12 m, reached in 0.3 s, at 87.5% of the way half-way in time. Also: a tall view uses the horizontal field of view, and the sphere from bounds or from a position alone.
+- [x] Switching modes keeps the viewpoint.
+
+  *As implemented:* both ways, also when the followed entity is lost, and following without a target holds.
+- [x] A pick on a label helper selects its owner (through `selection_target`).
+
+  *As implemented:* on the simulation loop with the real representation and the demo scene. The same case checks that the follow target names the ego's shape part, and that the pose read from the snapshot is the ego's world. Not in the original list: free fly's motion, look and speed, and `drawn_target_world`'s interpolation.
+- [x] Manual (not in the original list): `--demo-scene` starts in follow mode, runs 10 s with no warnings, and closes with exit code 0. The mouse and keyboard controls haven't been tried by hand yet.
+
+## 12.13 UI shell, selection model, log
+12 §6.
+
+- [x] `qml/main.qml` lays out the window of 12 §6: menus, the scene tree, the viewport, the inspector, the simulation bar and the bottom tabs (Log, Render Debug, Driver). The panels can be shown and hidden from *View*, and their layout persists (12.1).
+
+  *As implemented:* an `ApplicationWindow` with two `SplitView`s; `SimulationBar.qml` and `LogPanel.qml` are their own files. *View → Panels* toggles the scene tree, the inspector, the simulation bar and the bottom tabs. `QSettings` (category `layout`) keeps which panels are shown, both splitters (`saveState`) and the bottom tab, next to 12.1's window geometry. The scene tree and inspector (12.14) and the Render Debug (12.15) and Driver (Part B) tabs are `PanelPlaceholder`s saying when they come; the inspector's shows the selected id meanwhile.
+- [x] The menus of 12 §6's table are wired to commands. Actions without a backend yet (Driver connection, scenario load and save, Start, Pause, Step, Stop) are disabled, with a tooltip saying they come with Part B.
+
+  *As implemented:*
+  - **Working:** *File → Exit*; *Simulation → Reset* (`reset_scene`); *View*: panels, camera mode (follow, free fly, kept in step with the viewport's own switches), *Frame Selection* (`F`, enabled with a selection), grid, axes gizmo, visibility, labels and trails per category, stale entities; *Help → About* and *Open Logs Folder*. The View toggles go through `ui::view_options`, which starts from `presentation_state::from_settings` like the simulation thread.
+  - **Part B:** New, Open, Save, Save As, Recent, Undo, Redo, Scenario Settings, Connect Driver, Start, Pause, Step, Stop, Speed, and the simulation bar's controls and speed box.
+  - **Not available yet** (later Part A tasks): the screenshots (12.15) and the *Render* menu (12.14, 12.15).
+  - A disabled item gets no hover, so the menu's pending entries are `PendingMenuItem`s: enabled for the pointer, drawn at 45% opacity, inert, with the tooltip. The bar's controls are disabled inside an enabled wrapper with a `HoverHandler`.
+- [x] `ui/selection_model`: one selected entity id, shared by the tree, the inspector and picking. It sends select and clear presentation commands, and clears when the selected entity is removed (from the tree changes).
+
+  *As implemented:* picking (`camera_controller`) and frame selection go through it, and the scene tree and inspector will (12.14). It keeps the hierarchy from the tree changes, so removing an ancestor clears too, without sending anything (the simulation thread cleared its own selection). To resolve a picked helper to its owner on the GUI side, `scene::tree_change` gained `owner` for hidden helpers (08 §7); selecting an id the tree doesn't have clears. It doesn't adopt the simulation thread's selected-entity updates, so a late update can't undo a newer choice. `simulation_bridge` now emits each batch of tree changes (`tree_changes_received`) for every receiver, instead of keeping them for one `take_tree_changes`.
+- [x] `ui/log_model`: an spdlog sink (task 1) feeding a ring of the last 10,000 records into the model, with level, logger and text filters. Faults are highlighted. Driver logs join in Part B (02 §5.9).
+
+  *As implemented:* `log_sink` is added to every logger, current and later, with the new `avis::log::add_output` (and `remove_output`), at the configured levels; task 1's `attach_sink` is a test hook that logs every level. The sink keeps up to 10,000 records between two takes, with the thread's name, and posts one queued take per batch. The filters are `log_filter_model`, a `QSortFilterProxyModel` (minimum level, one logger, text ignoring case). Faults are error and critical, drawn bold on a red band. The list follows new records while it's scrolled to the end. What main() logs before the controller exists stays in the file only.
+- [x] The simulation bar shows the time, step and status from the simulation thread's status messages. In Part A it shows "local scene".
+
+  *As implemented:* the status message is new: `gui_sink::status_changed(simulation_status)`, posted at startup and when it changes (each demo tick), with the clock state, `local`, the step, the step count (Part B), the time and the effective speed. `ui::simulation_status_model` formats it: *"t = 7.900 s  step 79  effective 1.00x"* and *"Driver: local scene"*.
+
+**Tests** (`AVIS_WORKBENCH_UI_TESTS`):
+- [x] `selection_model` clears when its entity is removed, and doesn't resend the same selection.
+
+  *As implemented:* `test_selection_model.cpp`: each change sent once, a helper selecting its owner (and not resending), an unknown id clearing, removal of the entity or an ancestor clearing without a command, and moves followed.
+- [x] `log_model` passes `QAbstractItemModelTester`, its filters work, and the ring drops the oldest records.
+
+  *As implemented:* `test_log_model.cpp`, with the tester on the model and on the filter: the ring at 100 and at the default 10,000, a batch larger than the ring, the roles and the logger list, each filter and their combination as records arrive and drop out, and the sink feeding the model through the event loop. Catch2 (`[log]`): `add_output` reaches existing and later loggers at their levels, and goes with `remove_output` and shutdown. `[workbench]`: the simulation loop's status. `[scene]`: the tree change's `owner`.
+- [ ] Manual checklist: every menu entry either works or is disabled with its tooltip.
+
+  *As implemented:* partly checked. `--demo-scene` runs 10 s with no QML warnings and closes with exit code 0, and a screenshot shows the layout: the menus, both placeholders, the viewport, the simulation bar counting steps with "Driver: local scene", and the Log tab with live records. The menus and their tooltips haven't been tried by hand yet.
+- [x] Not in the original list: 12.12 left `AVIS_WORKBENCH_UI_TESTS` failing to link (the viewport item calls the camera controller). The target now compiles `camera_controller` and both bridges too.
+
+## 12.14 Scene tree, inspector, statistics overlay
+12 §6, 08 §7, §8.4, §8.5.
+
+- [x] `ui/scene_tree_model`, a `QAbstractItemModel`, is built from the `tree_change`s the simulation thread posts:
+  - It shows the hierarchy, names, category icons and a visibility toggle (a presentation command).
+  - It hides entities marked `hidden` (helpers with `represents`).
+  - It shows the stale marker and a search filter (a proxy model).
+  - It populates large groups lazily (`canFetchMore`/`fetchMore` past 500 children).
+  - Selecting a row selects the entity, and an outside selection expands the parents and scrolls to the row.
+  - Its context menu has *Frame selection* and *Show trail*.
+
+  *As implemented:* `SceneTree.qml` is a `TreeView` over `scene_tree_filter_model` over `scene_tree_model`. The category icons are coloured letter badges (Gr, V, S, O, Ge, H). What's under a hidden entity is hidden too. A parent shows 500 children, then 500 per `fetchMore`; the last row shown has a `more` role, and its delegate fetches the next page when it's created. The search shows every child while it's active, so it covers the whole scene. The stale marker comes from the bridge's new `stale_changes_received`. The context menu also has *Visible*. A double-click selects and frames; `camera_controller::frame_selection` now waits for the new selection's posted values instead of doing nothing. Entity ids go to QML as decimal strings (`ui/entity_key.h`): the demo scene's ids are above 2^56, which a QML number can't hold, and the tree's clicks selected nothing until then. Children are listed in the order they appeared.
+- [x] `ui/inspector_model` shows the posted `reflected_entity` (task 10): components with fields and units, properties grouped by dotted keys, the update stamps as *"pose: 1.2 s ago (step 1234)"* relative to the current simulation time, and the world bounds. It's read-only and refreshes at the rate posted (≤ 20 Hz) without resetting the view's expansion state (fine-grained `dataChanged`).
+
+  *As implemented:* a tree of sections: *updates* (created, pose, properties, geometry, latest), the components, *properties* and *bounds* (with the world position). The time is the simulation bar's (`simulation_status::time`). An update for the same entity is merged by row keys: changed values are `dataChanged`, new and gone rows are inserted and removed, nothing is reset. Another entity resets the model, and `Inspector.qml` expands it fully. The reflected `update_stamp` component is skipped, since the updates section shows the same thing relative to the time. The header shows the name, the id and a *stale* flag.
+- [x] The statistics overlay (*Render* menu) is a QML overlay on the viewport. It shows `scene_statistics` (2 Hz), the representation's reduction level and the renderer's GPU timings (4 Hz).
+
+  *As implemented:* `StatisticsOverlay.qml` over the viewport's top-left corner, toggled by *Render → Statistics Overlay* and kept with the layout (`QSettings`). `ui::statistics_model` formats three sections: the scene (step, entities per category, instances, assets, geometry bytes, labels and trails, the two timings), the representation (budget use, reduction steps or *none*), and the renderer (frames rendered, skipped and failed, the GPU total of the timed passes and the six slowest). The other *Render* entries stay pending until 12.15.
+
+**Tests** (`AVIS_WORKBENCH_UI_TESTS`):
+- [x] The tree model passes `QAbstractItemModelTester` under 10,000 random added, removed, moved and renamed changes, and matches a reference tree.
+
+  *As implemented:* `test_scene_tree_model.cpp`, seeded, in batches of 1 to 60 changes, with a tester on the model and one on the search proxy, whose text switches on and off every 1,000 changes. At the end every page is fetched and each parent's children (ids and names) are compared with the reference's. The tester found that `canFetchMore` must be false while rows are being inserted or removed: it fetches during the change, which announced the same row twice.
+- [x] Hidden entities never appear.
+
+  *As implemented:* a label helper with something under it, hidden, unhidden, hidden again, the child moved out, and the whole subtree removed with its owner. The random test checks it too.
+- [x] Lazy population: a group of 5,000 children fetches in pages.
+
+  *As implemented:* 500 rows, then nine fetches of 500 (one insertion each), the `more` role on the last row shown, a late child waiting for a fetch, `index_of` fetching up to a deep row, and the search fetching everything. Also: the visibility and trail toggles send their commands once, trails fall back to the category, and the stale marker.
+- [x] The inspector model keeps the row identity across value updates (no `modelReset`), and formats the stamps relative to a given time.
+
+  *As implemented:* `test_inspector_model.cpp`, with the tester: the formatting of stamps and values, the sections, the dotted grouping and the skipped `update_stamp` component; persistent indexes surviving a value update (one `dataChanged`) and a property coming and going (rows inserted and removed); the stamps following `set_time` in place; another entity resetting.
+- [x] Not in the original list: a manual run with `--demo-scene`. The tree lists the scene, a click on a row selects it (outline in the viewport, the inspector filled), a click on the arrow expands, and picking a camera frustum in the viewport expands `ego_vehicle` and highlights `image_01`. The overlay shows live numbers. No QML warnings, exit code 0. The context menu, the search box and the visibility check boxes weren't tried by hand.
+- [x] Not in the original list: `avis_workbench_ui_tests -class <name>` runs one Qt Test class. Each class rewrites the `-o` file, so this is how to read one class's output.
+
+## 12.15 Render debug panel and screenshots
+12 §6, §6.3, 11 §11, §12.1.
+
+- [x] `ui/render_debug_model` and `RenderDebugPanel.qml`:
+  - the passes (queue colour, GPU ms, culled) and resources (qualified name, format, size, aliased) from the renderer's debug information
+  - selecting a resource sets the debug selection (mode, channel, range, mip and slice, fullscreen or picture-in-picture)
+  - memory statistics (aliased vs non-aliased)
+  - Alt+hover sends pixel-inspector requests and shows the value
+
+  *As implemented:* three columns: the passes, the resources, and the selection's controls with the inspector's value. Only the main view's resources the renderer can blit are selectable (`debug_defaults`), and each starts with a mode and range that fit it; a new selection keeps the layout (fullscreen or picture-in-picture). The rows update in place while the graph keeps its names. The inspector also shows its value next to the cursor while Alt is held. *Render → Debug View* shows or hides the selection.
+- [x] The *Render* menu toggles AO, TAA and shadows, and sets the tonemapper and exposure. These are render settings in the latest-value block; no snapshot is needed (12 §4.1).
+
+  *As implemented:* `ui/render_options_model` sends `rendering::render_options`. AO off is an intensity of 0 (GTAO's passes are left out); shadows needed a switch in the renderer, `render_options::shadows` → `scene_renderer::set_shadows_enabled`, which gives every view no cascades. *Exposure…* is a dialog: automatic, or a manual EV100 from −6 to 20. The settings start from `render` and aren't written back (12.16).
+- [x] Screenshots (12 §6.3):
+  - **Viewport (F12):** a request with `include_debug_view`.
+  - **Custom resolution (Shift+F12):** a dialog with the presets and the last used value, saved to `screenshots.custom`.
+  - **Window with UI (Ctrl+F12):** `QQuickWindow::grabWindow()` on the GUI thread, saved as PNG on a parallel worker.
+  - File names follow 11 §12.1 in `screenshots.folder`. The metadata comes from the simulation thread's status (scenario, step, time, Driver id) and the camera.
+  - A toast shows *Open* and *Show in folder*, and errors appear as a toast and in the log.
+
+  *As implemented:* `ui/screenshot_controller`, with `ScreenshotDialog.qml` and `Toast.qml`; also a *Screenshot* menu over the viewport and a checkable *Include Debug View*. Changing the custom size or the tick writes `workbench.yaml` back. Part A's scenario name is `demo` or `local` and there is no Driver id. Names that collide within a second get `-2`, `-3`. The window screenshot reuses the renderer's PNG encoder, so its text chunks match, with the frame loop's camera (`screenshot_camera_text`, made public).
+
+**Tests:**
+- [x] `AVIS_WORKBENCH_UI_TESTS`: the render debug model maps a debug-information value to rows, and a selection produces the right `debug_selection`.
+
+  *As implemented:* `test_render_debug_model.cpp`, with the tester on both lists: the pass and resource rows (queue, GPU time, culled, format, size, aliased, which are selectable), the memory line, rows kept on an update and reset for another graph, each control's `debug_selection` (mode, channels, range, mip and slice clamped, picture-in-picture), hiding and clearing, unselectable names, the inspector's requests and formatted values. Also the Render menu's `render_options_model`. `test_screenshot_controller.cpp`: names, folders, unique paths, the viewport and custom requests, the saved settings, and the toasts for written, failed and refused screenshots. `test_renderer_shadows.cpp` has a case for the shadows switch.
+- [ ] Manual checklist: each screenshot kind writes its file with the expected name, and a custom 3840 × 2160 screenshot completes while the demo scene runs.
+
+  *Partly done:* with `--demo-scene`, F12 wrote `avis-demo-step101-….png` (the viewport, no UI) and Ctrl+F12 `avis-demo-step126-….png` (the 1910 × 1109 window, with the scenario, step, time, camera and render settings as text chunks), each with its toast; Shift+F12 opened the dialog. Enter didn't accept the dialog then and the toast's buttons were hard to read, both fixed after; the rebuilt `workbench.exe` was then blocked by Windows' Smart App Control, so the custom 3840 × 2160 screenshot, the debug view and the Alt inspector are still to be checked in the app.
+
+## 12.16 Error presentation and settings persistence
+12 §7, §8.
+
+- [x] Errors:
+  - **Startup:** capability, shader and configuration failures each get a modal dialog with the message (file, line and key path for manifests) and the log path, then exit. 12.1 and 12.3 report these; this step gives them one dialog component.
+  - **Device lost:** a modal dialog with the log path, then a controlled exit, with an autosave hook for the scenario model (a no-op until 12.20).
+  - **The banner:** a non-modal component over the viewport with actions, used by Part B's lockstep failures (12.19).
+
+  *As implemented:* `ui/fatal_error_dialog` is the one dialog: a native message box with a title per kind (configuration, capability, shaders, other startup failures, device lost). It isn't QML, because Qt Quick shares the renderer's D3D12 device, so after a device loss a QML dialog may not draw. `main()` uses it for the command line, `workbench.yaml` and the runtime; `ui/error_reporter` uses it for the rest. The reporter takes the first fatal error, autosaves for a lost device (logs *"no scenario to autosave"* until 12.20), then shows the dialog and calls `QCoreApplication::exit(1)` from the event loop. `render_system`'s destructor needed to catch `rhi::device_lost` from `wait_idle`: without that, the exit after a device loss aborted (exit code 3). The banner is `Banner.qml` over the viewport, fed by the reporter (`show_banner`, actions that hide it, then run). Debug builds have a *Debug* menu with *Remove Graphics Device* and *Show Test Banner*. The RHI gained `render_hardware_interface::remove_device_for_testing` (09 §20.4).
+- [x] Settings: recent files, the last Driver and UI preferences are written back to `workbench.yaml` on exit and on change. Window geometry goes in `QSettings`.
+
+  *As implemented:* `ui/configuration_store` holds the configuration and writes it 500 ms after a change and on exit. The Render menu goes back into `render`, with new `ao.enabled` and `shadows.enabled` keys. The View menu goes into a new `ui.view` (`representation::view_toggles`), which the View menu and the simulation thread start from. The screenshot settings use the store too. Recent files: `add_recent_file` caps at 10 and de-duplicates (normalised, case-insensitive); *File → Recent* lists them with *Clear Recent Files*. Adding to the list waits for the scenario model (12.20). The last Driver has a setter for Part B. Window geometry and panel layout were already in `QSettings` (12.13).
+- [x] `grep -rn "d3d12\|ID3D12" apps/workbench --include=*.cpp --include=*.h` returns only `ui/viewport_renderer.cpp` (12 §3.2).
+
+  *As implemented:* `main.cpp` and `viewport_renderer.h` matched through the name `enable_d3d12_debugging`, now `enable_graphics_debugging`. The forced removal goes through the RHI, so no D3D12 is needed in the app.
+
+**Tests:**
+- [x] Manual checklist:
+  - starting with the shader directory removed shows the shader dialog
+  - a forced device removal (`ID3D12Device5::RemoveDevice` behind a debug-only menu entry) shows the fatal dialog and exits cleanly
+
+  *As implemented:* with `render.shader_directory` pointing at a missing folder (the same failure as a removed directory, without touching the build): *"The renderer's shaders could not be loaded"*, naming `manifest.yaml`'s folder and the log; exit code 1. *Debug → Remove Graphics Device* with `--demo-scene`: the log has the removal, *"no scenario to autosave"*, then the dialog *"The graphics device was lost"*. After OK, the frame loop stopped, the render system shut down and the exit code was 1. Also checked by hand: a malformed `workbench.yaml` shows *"The configuration could not be loaded"* with `bad.yaml:2:24: render.shadows.cascades: …` and exits with 1; *Show Test Banner* shows the banner; Render → Shadows and View → Grid, turned off, were written to `workbench.yaml` and were still off in the next run.
+- [x] `[workbench][unit]`: recent files are capped at 10, de-duplicated, and survive a save and load.
+
+  *As implemented:* in `test_workbench_configuration.cpp`: the cap, a repeated file moving to the front (matched without case or `.`), a hand-written list capped and de-duplicated on load, and a save and load with a non-ASCII path. Also `ui.view` (absent by default, defaults for missing keys, the category lists, rejected values) and the new `enabled` keys in the round trip. In `AVIS_WORKBENCH_UI_TESTS`, `test_error_presentation.cpp` covers the classification, the dialog's text, the fatal order (autosave, then dialog, then exit 1), the first error winning, the banner, and the store (a burst written once, flush, a failed write kept pending, recent files on disk). `test_render_debug_model.cpp` checks `render_options_model::apply_to` and a restart from what it wrote.
+
+## Part B — Driver connection
+Starts once [task 13](13-network.md) (network), [task 14](14-simulation-core.md) (simulation core) and [task 15](15-scenario.md) (scenario) are done. Each step lists the pieces it uses from them.
+
+## 12.17 Scene stream
+02 §5.8, §6.3, 08 §3.1, §8.4. Uses task 13: the scene stream messages (13.10) and subscribers (13.3).
+
+- [ ] `simulation/scene_stream.h/.cpp`:
+  - stages scene stream messages per step from the network's lock-free queue
+  - checks completeness against the step reply's stream range (02 §6.3)
+  - on commit, applies them in stream-sequence order through a `driver_entity_index` (`entity_id → entt::entity`), following 08 §3.1's table:
+    - creates with `identity`, `driver_entity`, `display_shape`, the local pose and `vehicle` or `sensor`
+    - deletes through `destroy_entity`, then removes every destroyed id
+    - `transform_update` and `vehicle_state` call `set_local` with the discontinuity flag; a non-root vehicle is a `protocol_error` (A-58)
+    - `entity_properties` updates properties, `geometry_update` updates chunks, and `lidar_sweep` pushes sweeps with retention
+  - stamps `update_stamp` for every message (08 §3.1)
+- [ ] At the start of each run, every Driver entity is destroyed (`clear` followed by recreating the helpers, task 10).
+- [ ] The demo scene (12.6) stays as an alternative source, selected by `--demo-scene`.
+
+**Tests** (`test_scene_stream.cpp`, `[workbench][unit]`, on scripted message sequences, 08 §10):
+- [ ] Each message kind produces the expected components and stamps.
+- [ ] Deleting a vehicle removes it, its sensors and their index entries.
+- [ ] Out-of-order sequence numbers within a step are applied in order.
+- [ ] An incomplete step isn't committed.
+- [ ] A discontinuity reaches the scene's jump handling.
+
+## 12.18 Driver discovery and the lockstep coordinator
+02 §2, §5.1–§5.6a, §6, §7, 12 §6.2. Uses task 13: sessions, scouting, the query sender, liveliness and the protocol catalogue; its tests use task 13.11's fake Driver.
+
+- [ ] `simulation/driver_discovery`:
+  - Zenoh scouting started by the Workbench, then `describe` to each peer
+  - results with id, host, version, plug-ins and the bound flag
+  - *Refresh*
+  - a background scout at startup that reconnects the last Driver when it's available and unbound
+- [ ] `simulation/lockstep_coordinator`: `connect`, `load_scenario` (diagnostics to the problems list), `step`, `unload`, `rescan` and `disconnect` as named senders. It applies the timeouts and long-step notices of 02 §6.2 from `lockstep` settings, and the debug-mode rules of 02 §7.1.
+- [ ] `ConnectDriverDialog.qml` lists Drivers, with *Refresh* and *Connect*. The status light covers connected, busy (phase and duration from `driver_status`), unresponsive, faulted and disconnected, plus waiting (debug mode) and suspended?, with a tooltip.
+
+**Tests** (`test_lockstep_coordinator.cpp`, `[workbench]`): these use the network task's in-process Zenoh peer or a fake Driver (see Open points):
+- [ ] connect, load, 100 steps and unload succeed
+- [ ] silence for `communication_timeout` fails the step, but slowness alone never does
+- [ ] a Driver in debug mode never times out
+- [ ] a bound Driver is reported as bound
+
+## 12.19 Tick loop and clock
+03 §3–§5, 12 §4.1, §7. Uses task 14: `tick_controller` (14.5) holds the decisions; this step wires its actions to the coordinator and carries them out.
+
+- [ ] The simulation thread runs the full loop of 03 §4.2:
+  - `T` advances by wall time × `s` and is clamped one step ahead
+  - a step request goes out when one is due, with at most one in flight
+  - on commit, `apply_result` (03 §4.3): the scene stream, the representation, transforms and the snapshot
+  - `s_effective` as an EMA over 8 commits (03 §5.1)
+  - the anchors of 03 §5.2 for commit, pause, single step, resume and stop
+  - `max` speed
+- [ ] The simulation commands drive the clock state machine. *Start* validates the scenario (12.20) and loads it. *Stop* unloads it, so the plug-in DLLs can be rebuilt (12 §6.1).
+- [ ] Lockstep failures pause and show the banner (12.16) with *Retry step*, *Reload plug-ins* and *Stop*. A pinned plug-in adds the Driver-restart note (12 §7).
+- [ ] The simulation bar shows the time, step / `step_count`, `s_effective` and the Driver status.
+
+**Tests** (`test_tick_loop.cpp`, `[workbench][unit]` with a fake coordinator and a controllable clock):
+- [ ] At 1× with a fast Driver, commits follow `Δt`, and `s_effective` converges to 1.
+- [ ] A slow Driver clamps `T`, with no catch-up burst afterwards.
+- [ ] Pause snaps the anchor to `t_k`, resume holds until the next commit, and a single step shows `t_k` at once.
+- [ ] `max` sends the next step on commit.
+- [ ] A failure pauses with the banner state set.
+
+## 12.20 Scenario model and editing
+04, 12 §6, §6.1. Uses task 15: `scenario_document`, YAML load/save, validation, the parameter schema and the catalogue view.
+
+- [ ] `simulation/scenario_model` keeps the in-memory scenario and its dirty flag. *New*, *Open*, *Save*, *Save As* and *Recent* work on it, and the dirty flag shows in the title.
+- [ ] `ui/commands/`: a `QUndoCommand` per edit. Undo and Redo are in *Edit*. Editing is allowed only in `stopped`, and a banner explains why when it's disabled.
+- [ ] `ScenarioSettings.qml`, a form over `simulation`, `dataset`, `driver` and `visualization`:
+  - the data source, frame range and sensors from the connected Driver's catalogue, or free text without a Driver
+  - frame-range fields that show times and accept seconds (converted to the nearest frame)
+  - plug-in parameter forms generated from `parameters_schema` (controls, defaults, ranges, units, live checks), with a raw YAML editor as the fallback
+  - opening the editor sends `rescan`
+- [ ] The problems list holds validation errors and the Driver's `load_scenario` diagnostics. Clicking an entry jumps to the field.
+- [ ] Autosave on a fatal error (12.16's hook).
+
+**Tests** (`test_scenario_commands.cpp`, `AVIS_WORKBENCH_UI_TESTS`):
+- [ ] Undo and redo restore every edited field.
+- [ ] Edits are rejected outside `stopped`.
+- [ ] The seconds → frame conversion rounds to the nearest frame.
+- [ ] A schema with an integer range rejects an out-of-range value as you type.
+
+## 12.21 Driver panel
+12 §6. Uses the protocol's `describe`, `rescan`, `driver_status` and telemetry.
+
+- [ ] The Driver tab shows:
+  - the connection details and the debug-mode indicator
+  - the plug-in catalogue, with rejected and pinned plug-ins and their reasons, and *"plug-ins locked: run loaded"* while a run is loaded
+  - *Rescan plug-ins*
+  - the data sources
+  - the per-step timing breakdown chart (replay, perception, model, physics, publishing)
+  - the scene stream rate
+- [ ] Driver logs (02 §5.9) feed the log model, with their logger names prefixed.
+
+**Tests:** manual checklist against a Driver, recorded in **As implemented**.
+
+## 12.22 End to end, docs
+- [ ] With a Driver (05) and a packed KITTI-360 sequence (04), connect, edit and save a scenario, start, pause, single-step, resume, change the speed, stop and reset. Check the scene, trails, labels, picking, the inspector's stamps and a screenshot. Record the run as a manual checklist.
+- [ ] Update [12](../design/12-workbench.md) wherever the implementation differs:
+  - the library targets and the `gui_sink`
+  - the demo scene
+  - the interop spike's result (§3.3 rule 4)
+  - the follow camera's pose source
+  - the font, and the label atlas files
+  - the vehicle proxy asset
+  - the UI test approach
+- [ ] Update 99's "existing code diverges" note and the [README](README.md).
+- [ ] Add an **As implemented** section here, with the manual checklists' results.
+
+## Acceptance criteria
+- **Part A:**
+  - The Workbench starts on Qt's adapter, renders the demo scene through the shared frame ring, and stays fluid when Qt stops rendering or the window is minimised.
+  - It resizes without stalls and shuts down with no live GPU objects.
+  - The representation turns every semantic component into meshes within the geometry budget, with the reduction order of 12 §9.1.
+  - Labels, trails and staleness behave as 08 §8 specifies.
+  - The tree, inspector, selection, picking, camera modes, frame selection, render debug panel, screenshots and error dialogs work as 12 §5–§7 describe.
+  - Native D3D12 appears only in `viewport_renderer.cpp`.
+- **Part B:** connected to a Driver, the Workbench runs a scenario in lockstep, with the clock, anchors, silent slowdown, failure banner and scenario editing of 03 and 12 §6–§7.
+- All tests pass in Debug, Release and ASan, and the manual checklists are recorded.
+
+## Open points
+- **Prerequisite tasks.** Part B needs tasks 13 (network, including vendoring Zenoh), 14 (simulation core) and 15 (scenario). Part A doesn't need them.
+- **Library targets.** Like task 11's `AVIS_WORKBENCH_RENDERING`, the non-Qt parts (`representation/`, `simulation/`) build as static libraries so Catch2 tests can link them. The alternative is testing them only through the application.
+- **UI tests.** Qt Test with `QAbstractItemModelTester` covers the models. QML and interaction are covered by manual checklists. Qt Quick Test (`qmltestrunner`) or Squish could automate them later; recommended: not in iteration 1.
+- **Interop spike outcome.** Settled by 12.2: on Qt 6.11.1, `afterFrameEnd` follows the submission, so rule 4's direct path is used, and `createFrom` works on a shared texture in `COMMON`, with the hand-back to `COMMON` of rule 4. `test_qt_interop.cpp` re-checks both after a Qt upgrade.
+- **Demo scene.** Settled by 12.6: `simulation/demo_scene` is in 12 §2, and `--demo-scene` turns it on. Part A runs without a Driver, and it stays useful for offline UI work and screenshots in docs.
+- **Follow camera pose.** Settled by 12.12: the frame loop owns the camera rig and advances it each frame from the target's instance in the snapshot it renders, interpolated as extraction does. The GUI sends the mode, the input and the target.
+- **Font.** Settled by 12.10: Noto Sans (OFL), baked by `dt font-atlas`.
+- **Vehicle proxy.** `data/assets/vehicle_proxy.glb` needs a model with a redistributable licence, or a simple procedural mesh built with `mesh_builder`. Recommended: the procedural mesh first (no licence question), with a glTF later.
+- **Representation change tracking.** Re-running the representation for every entity each tick is simplest, but costs O(entities). EnTT observers on the semantic components give the changed set. Recommended: observers from the start, since lidar and geometry updates arrive every tick.
+- **Lockstep tests without a Driver.** Part B's coordinator tests need a Driver-side counterpart. Either the network task provides a fake Driver (a queryable answering the protocol) or the tests use the real Driver binary. Recommended: a fake Driver in `tests/helpers/`, written with the network task.

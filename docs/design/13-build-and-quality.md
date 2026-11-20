@@ -22,7 +22,7 @@ cmake/
   AvisWarnings.cmake
 external/CMakeLists.txt         # vendored dependencies (EXCLUDE_FROM_ALL)
 lib/avis/CMakeLists.txt         # AVIS_LIB: the single Avis library target (all library features)
-apps/visualizer/CMakeLists.txt  # AVIS_VISUALIZER (Qt, AVIS_LIB)
+apps/workbench/CMakeLists.txt  # AVIS_WORKBENCH (Qt, AVIS_LIB)
 apps/driver/CMakeLists.txt      # AVIS_DRIVER (AVIS_LIB, Jolt)
 include/avis/driver_sdk/        # AVIS_DRIVER_SDK: header-only INTERFACE target for plug-ins
 apps/driver/plugins/*/          # example plug-ins (SHARED libraries)
@@ -35,7 +35,7 @@ All Avis library features build into **one CMake target, `AVIS_LIB`** (a static 
 
 `AVIS_LIB` links: stdexec, asio, spdlog, zenoh-cpp/zenoh-c, EnTT, Eigen, fastgltf, yaml-cpp, xxHash, D3D12MemoryAllocator, `d3d12.lib`, `dxgi.lib`, `dxguid.lib`. Public include directory: `include/`. Dependencies no public header includes are `PRIVATE`: D3D12MemoryAllocator (and through it `d3d12.lib`, `dxgi.lib`, `dxguid.lib`), fastgltf, yaml-cpp. A static library's private dependencies still reach the executables as link-only ones. `AVIS_TESTS` links them directly where white-box tests include private headers (`lib/avis/rhi/d3d12/` needs D3D12MemoryAllocator).
 
-spdlog is linked `PUBLIC`, because `include/avis/log.h` exposes `spdlog::logger`. yaml-cpp and fastgltf are linked `PRIVATE`: no public Avis header includes them, so applications and tests don't inherit their include paths. An application that parses its own YAML (`visualizer.yaml`, `driver.yaml`, [01 §7](01-system-architecture.md#7-configuration)) links `yaml-cpp::yaml-cpp` itself. In the Visualizer only the application target does (its `configuration/`, `shaders/` and `fonts/` readers, compiled by the tests too); its Qt-free libraries (rendering, representation, simulation) take loaded settings, and a configure-time check rejects a yaml-cpp link there.
+spdlog is linked `PUBLIC`, because `include/avis/log.h` exposes `spdlog::logger`. yaml-cpp and fastgltf are linked `PRIVATE`: no public Avis header includes them, so applications and tests don't inherit their include paths. An application that parses its own YAML (`workbench.yaml`, `driver.yaml`, [01 §7](01-system-architecture.md#7-configuration)) links `yaml-cpp::yaml-cpp` itself. In the Workbench only the application target does (its `configuration/`, `shaders/` and `fonts/` readers, compiled by the tests too); its Qt-free libraries (rendering, representation, simulation) take loaded settings, and a configure-time check rejects a yaml-cpp link there.
 
 | Feature | Namespace | Location | Document |
 |---|---|---|---|
@@ -55,7 +55,7 @@ Sources mirror the headers under `lib/avis/<feature>/`.
 ### 2.1.1 Other targets
 | Target | Kind | Namespace | Links | Document |
 |---|---|---|---|---|
-| `AVIS_VISUALIZER` | executable | `avis::visualizer` | `AVIS_LIB`, Qt | [12](12-visualizer.md), [11](11-renderer.md) |
+| `AVIS_WORKBENCH` | executable | `avis::workbench` | `AVIS_LIB`, Qt | [12](12-workbench.md), [11](11-renderer.md) |
 | `AVIS_DRIVER` | executable | `avis::driver` | `AVIS_LIB`, Jolt, `AVIS_DRIVER_SDK` | [05](05-driver.md) |
 | `AVIS_STEPPER` | executable (headless test CLI) | `avis::stepper` | `AVIS_LIB` | §6 |
 | `AVIS_DRIVER_SDK` | header-only `INTERFACE` | C ABI (`avis_` prefix), `avis::sdk` (C++ wrapper) | — | [05 §5](05-driver.md#5-plug-in-sdk) |
@@ -69,7 +69,7 @@ Options declared in the root `CMakeLists.txt`. Each component has an *include* s
 
 | Option | Default | Effect |
 |---|---|---|
-| `AVIS_INCLUDE_APPS` | ON | Generates the application targets (`add_subdirectory(apps)`): the subdirectories listed in `apps/CMakeLists.txt`. Today that's only `visualizer`; the Driver, stepper and example plug-ins are added there as they're built. |
+| `AVIS_INCLUDE_APPS` | ON | Generates the application targets (`add_subdirectory(apps)`): the subdirectories listed in `apps/CMakeLists.txt`. Today that's only `workbench`; the Driver, stepper and example plug-ins are added there as they're built. |
 | `AVIS_BUILD_APPS` | ON | Builds the application targets by default. If OFF, the targets are generated but built only on request. **Declared but not wired up yet:** nothing reads it. |
 | `AVIS_INCLUDE_TESTS` | ON | Generates `AVIS_TESTS` (`add_subdirectory(tests)`) |
 | `AVIS_BUILD_TESTS` | **OFF** | Builds the unit tests by default. **Declared but not wired up yet:** nothing reads it, so the tests build whenever `AVIS_INCLUDE_TESTS` is ON. |
@@ -85,10 +85,10 @@ Planned options, not in `CMakeLists.txt` yet:
 | `AVIS_SHADER_DEBUG` | ON in Debug | `-Zi -Qembed_debug -Od` for DXC (§3) |
 | `AVIS_ENABLE_ASAN` | OFF | `/fsanitize=address` on Avis targets |
 
-There are no per-application switches: the Visualizer, Driver, stepper and example plug-ins are all covered by `AVIS_INCLUDE_APPS` / `AVIS_BUILD_APPS`.
+There are no per-application switches: the Workbench, Driver, stepper and example plug-ins are all covered by `AVIS_INCLUDE_APPS` / `AVIS_BUILD_APPS`.
 
 ## 3. Shader build pipeline
-`avis_add_shaders(TARGET <target> SOURCES <files> OUTPUT_DIRECTORY <directory> [DEFINES …] [INCLUDE_DIRECTORIES …])`. Shaders are application data: the Visualizer calls it with `OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/data/shaders/visualizer` and `INCLUDE_DIRECTORIES data/shaders/visualizer/include` ([11 §13](11-renderer.md#13-shaders-location-and-build)). The Avis library contains no shaders.
+`avis_add_shaders(TARGET <target> SOURCES <files> OUTPUT_DIRECTORY <directory> [DEFINES …] [INCLUDE_DIRECTORIES …])`. Shaders are application data: the Workbench calls it with `OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/data/shaders/workbench` and `INCLUDE_DIRECTORIES data/shaders/workbench/include` ([11 §13](11-renderer.md#13-shaders-location-and-build)). The Avis library contains no shaders.
 - Each `.hlsl` file declares its entry points in a header comment, parsed by the CMake function:
   ```hlsl
   // @avis-shader entry=main stage=cs
@@ -96,7 +96,7 @@ There are no per-application switches: the Visualizer, Driver, stepper and examp
   ```
   `stage` belongs to the `entry` before it. `permutations` (comma-separated) applies to every entry of its line: each entry is compiled once without them and once per permutation, with that name defined. A malformed comment, or a source without one, fails the configure step with the file and line.
 - DXC command per entry and permutation:
-  `dxc -T <stage>_6_6 -E <entry> -HV 2021 -enable-16bit-types -WX -O3 -I data/shaders/visualizer/include [-D…] -Fo <directory>/<name>.<entry>[.<permutation>].<stage>.cso -Fre <reflection directory>/<name>.<entry>[.<permutation>].<stage>.ref -Qstrip_reflect`
+  `dxc -T <stage>_6_6 -E <entry> -HV 2021 -enable-16bit-types -WX -O3 -I data/shaders/workbench/include [-D…] -Fo <directory>/<name>.<entry>[.<permutation>].<stage>.cso -Fre <reflection directory>/<name>.<entry>[.<permutation>].<stage>.ref -Qstrip_reflect`
   In debug: `-Zi -Qembed_debug -Od -Fd <directory>/pdb/` instead of `-O3`. `-Fd` is debug-only because DXC rejects it without debug info.
   The permutation appears in lower case in the id and the file name (`gbuffer.vertex_main.alpha_mask.vs`), and its name is the define (`ALPHA_MASK`).
   `-Qstrip_reflect` keeps the deployed `.cso` files small; `-Fre` writes the reflection to a separate file in the build tree (`<current binary dir>/shaders/<target>/reflection/`), which is never deployed.
@@ -112,10 +112,10 @@ There are no per-application switches: the Visualizer, Driver, stepper and examp
   - The reflection is read through `dxcompiler.dll` from `tools/dxc` with `ctypes` (`IDxcUtils::CreateReflection`, `ID3D12ShaderReflection`), so the tool and the shaders always use the same DXC.
   - **Build errors:** a binding no root signature can provide (a texture, typed buffer or array bound by register, an append/consume buffer) fails the build with the shader id, the resource name and its register. So does a duplicate id or a `.cso` outside the manifest's directory.
   - The manifest is only rewritten when its content changes, so an unchanged manifest doesn't trigger the deployment steps that depend on it.
-  - Format `avis_shader_manifest: 2` (version 1 had no `bindings`). YAML rather than JSON, because yaml-cpp is already a dependency. The application reads it at runtime: the Visualizer parses it into a `graphics::shader_manifest` ([12 §10](12-visualizer.md#10-shader-loading)); the library has no parser for this format.
+  - Format `avis_shader_manifest: 2` (version 1 had no `bindings`). YAML rather than JSON, because yaml-cpp is already a dependency. The application reads it at runtime: the Workbench parses it into a `graphics::shader_manifest` ([12 §10](12-workbench.md#10-shader-loading)); the library has no parser for this format.
   - Code: `tools/data-trace/src/data_trace/shaders/` (`manifest.py`, `bindings.py`, `dxc_reflection.py`), tests in `tools/data-trace/tests/shaders/`, including probe shaders compiled with `tools/dxc`.
-- The Qt-side shaders (`data/shaders/visualizer/qt/*.vert|frag`) keep using `qt_add_shaders`. Qt compiles them to `.qsb`.
-- Deployment: the compiled `data/shaders/visualizer/` directory (from the build output) is copied next to the executable by the install/deploy step, together with the other runtime data (`data/assets/`).
+- The Qt-side shaders (`data/shaders/workbench/qt/*.vert|frag`) keep using `qt_add_shaders`. Qt compiles them to `.qsb`.
+- Deployment: the compiled `data/shaders/workbench/` directory (from the build output) is copied next to the executable by the install/deploy step, together with the other runtime data (`data/assets/`).
 
 ## 4. Dependency management
 - Vendored sources live in `external/<name>-<version>/` with pinned versions. Each gets an entry in `external/README.md` with its version, licence and upstream URL.
@@ -150,19 +150,19 @@ Tools follow the existing `data-trace` layout (`pyproject.toml`, `src/<package>`
 | GPU integration | RHI resource and barrier smoke tests, small render-graph executions with readback, GTAO/TAA shader unit tests on synthetic inputs | Catch2 tag `[gpu]`, skipped when the capability gate fails |
 | Golden image | Render a fixed scenario frame (fixed camera, TAA off, fixed exposure) and compare to a reference PNG with a perceptual threshold (FLIP/PSNR). The golden images are produced with the renderer's own screenshot capture (11 §12.1), so that path is exercised too. | `[gpu][golden]`, references in `tests/data/golden/` |
 | Screenshot | The viewport capture equals a direct readback of `ldr_color` byte for byte; a custom-resolution capture has the requested size, its 8-sample accumulation is stable across runs, and its mean luminance matches the viewport capture within a tolerance; the PNG text chunks hold the expected metadata; requests over the size or VRAM limit are refused with a message | `[gpu]` |
-| Protocol | Visualizer lockstep coordinator and scene stream ↔ a mock Driver in-process, over a Zenoh loopback session: scouting and `describe`, `connect` (including `busy`), retries with stream re-publication, out-of-order, stream messages arriving before the reply or missing (`stream_incomplete`), liveliness loss. **Inactivity timeout:** a mock step that computes for 20 s while sending heartbeats doesn't pause (busy notice shown); a mock publish that trickles a 30 MB step over 10 s doesn't pause; a mock Driver that goes silent mid-step pauses with `unresponsive` after `communication_timeout`; a late result after that pause is committed by *Retry* without re-executing the step. | Catch2 |
-| Determinism | Run a scenario headless twice (Driver + a headless "stepper" CLI that speaks the Visualizer protocol) and compare `--record-hashes` output | CTest script + `avis-hashdiff` |
-| Plug-in fault | A test plug-in that throws, returns errors, dereferences null, returns malformed outputs, or sleeps, to confirm Driver fault reporting and Visualizer pause behaviour. After an SEH fault the module is reported in `pinned_plugins[]` and its file stays locked. | CTest |
+| Protocol | Workbench lockstep coordinator and scene stream ↔ a mock Driver in-process, over a Zenoh loopback session: scouting and `describe`, `connect` (including `busy`), retries with stream re-publication, out-of-order, stream messages arriving before the reply or missing (`stream_incomplete`), liveliness loss. **Inactivity timeout:** a mock step that computes for 20 s while sending heartbeats doesn't pause (busy notice shown); a mock publish that trickles a 30 MB step over 10 s doesn't pause; a mock Driver that goes silent mid-step pauses with `unresponsive` after `communication_timeout`; a late result after that pause is committed by *Retry* without re-executing the step. | Catch2 |
+| Determinism | Run a scenario headless twice (Driver + a headless "stepper" CLI that speaks the Workbench protocol) and compare `--record-hashes` output | CTest script + `avis-hashdiff` |
+| Plug-in fault | A test plug-in that throws, returns errors, dereferences null, returns malformed outputs, or sleeps, to confirm Driver fault reporting and Workbench pause behaviour. After an SEH fault the module is reported in `pinned_plugins[]` and its file stays locked. | CTest |
 | Plug-in workflow | (1) **Unload before rebuild:** with no run loaded, a plug-in DLL can be overwritten; after `load` it's locked; after `unload` it can be overwritten again; the next `load` runs the new build. (2) **Rescan:** a DLL added, changed or removed under the search path shows up in `rescan` and in the next `load` reply. (3) **Parameter schema:** valid parameters load with defaults merged; type, range and enum errors give `invalid_parameters` with the right paths; unknown keys give warnings; a malformed schema rejects the plug-in. (4) **Debug mode:** with `--debug`, a step that freezes the whole process (no heartbeats) for longer than `communication_timeout` and Zenoh's default lease completes without a pause or a disconnect. | CTest + stepper |
 | Plug-in ABI | `avis_plugin.h` compiled as C11 with MSVC and clang-cl (the `_Static_assert` layout checks must pass), the pure-C example plug-in loaded and stepped by the Driver, `AVIS_PLUGIN_ABI_FINGERPRINT` identical under MSVC and clang-cl, and test plug-ins with a different `api_version` (major or minor) or a different fingerprint rejected at scan time with the expected `rejected_plugins[]` reason | CTest |
 | Python | Packer on two synthetic mini-sequence fixtures, a **training** one (boxes and semantics) and a **test-split** one (sensor data and poses only), and a format round trip with the C++ reader (via a small C++ test executable). Checks: the reference timeline (`frames.avs`, per-stream timestamps relative to it, `step_count`, step 0 covering `(−Δt, 0]`); capabilities in the manifest; ground tiles (median per cell, hole filling up to 2 m, no-ground beyond, shared tile edges); `calibration.yaml` for pinhole and MEI cameras; and MEI `project` / `unproject` round trips against reference values computed with the KITTI-360 devkit formulas. | pytest + Catch2 |
 | Dataset capabilities | Loading `ground_truth_oracle` or `jolt_wheeled` on the test-split fixture fails with the expected diagnostic; `kinematic_bicycle` loads with a warning and follows the recorded height | CTest + stepper |
 
-A small **headless stepper** (`apps/stepper`, a CLI) implements the Visualizer side of the lockstep protocol without UI or rendering. It's used for determinism tests and CI.
+A small **headless stepper** (`apps/stepper`, a CLI) implements the Workbench side of the lockstep protocol without UI or rendering. It's used for determinism tests and CI.
 
 ## 7. Logging
 - **spdlog**, with named loggers per component: `core`, `io`, `network`, `rhi`, `graph`, `render`, `scene`, `simulation`, `ui`, `driver`, `plugin.<name>`.
-- Sinks: a rotating file (`logs/<application>-<date>.log`, 5 × 10 MiB), an MSVC debug output sink, a console sink (Driver), and a UI ring-buffer sink (Visualizer log panel), which the application adds to every logger with `avis::log::add_output` at the configured levels.
+- Sinks: a rotating file (`logs/<application>-<date>.log`, 5 × 10 MiB), an MSVC debug output sink, a console sink (Driver), and a UI ring-buffer sink (Workbench log panel), which the application adds to every logger with `avis::log::add_output` at the configured levels.
 - The Driver additionally forwards `info` and above to Zenoh (`…/log`).
 - Format: `[2026-10-16 14:03:22.123] [rhi] [warn] [t:avis-worker-3] message`.
 - Levels are configurable per logger in the app configuration.

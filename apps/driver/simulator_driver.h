@@ -1,5 +1,5 @@
-﻿#ifndef VISUALIZER_SIMULATOR_DRIVER_H
-#define VISUALIZER_SIMULATOR_DRIVER_H
+﻿#ifndef AVIS_DRIVER_SIMULATOR_DRIVER_H
+#define AVIS_DRIVER_SIMULATOR_DRIVER_H
 
 #include "field_reader.h"
 #include "sensor_injector.h"

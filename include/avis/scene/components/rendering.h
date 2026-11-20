@@ -3,7 +3,7 @@
 
 // What an entity draws and how (docs/design/08-scene-management.md §3, §6.3, §9.2): the mesh and its materials, render
 // settings, visibility toggles and lights. Only these reach the snapshot; the semantic components (driver.h) are
-// turned into them by the Visualizer's scene representation.
+// turned into them by the Workbench's scene representation.
 
 #include "avis/enum_flags.h"
 #include "avis/scene/assets/mesh_data.h"

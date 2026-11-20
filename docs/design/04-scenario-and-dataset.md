@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Scenario model, YAML load/save, validation | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/scenario*.h`, `lib/avis/simulation/` |
 | Sequence-pack readers (`stream_reader`, `box_reader`, `tile_reader`, manifest), used only by the Driver | `avis::dataset` | `AVIS_LIB` | `include/avis/dataset/`, `lib/avis/dataset/` |
-| Scenario editing (undo commands, editor UI) | `avis::visualizer` | `AVIS_VISUALIZER` | `apps/visualizer/ui/commands/`, `apps/visualizer/simulation/scenario_model.*` |
+| Scenario editing (undo commands, editor UI) | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/ui/commands/`, `apps/workbench/simulation/scenario_model.*` |
 | Packer tool | Python package `kitti360_pack` | — (uv project, not CMake) | `tools/kitti360-pack/` |
 
 ## 1. Overview
@@ -16,18 +16,18 @@ A **scenario** is a YAML file that fully describes one simulation run:
 - which input sensors to feed into the Driver
 - which perception module and vehicle model to load, with their parameters
 - the simulation timestep and random seed
-- Visualizer-only display settings (lidar point display, environment lighting, camera)
+- Workbench-only display settings (lidar point display, environment lighting, camera)
 
 Editing a simulation run means **selecting the input sensors and the data** they come from, plus the plug-ins and parameters. The scene itself isn't authored: it starts empty and is built by the Driver during the run ([02 §5.8](02-communication.md#58-scene-stream)).
 
 KITTI-360 is used in **open-loop replay**: the ego vehicle follows its recorded trajectory, and the Driver's vehicle model drives a separate **shadow vehicle** (see [05](05-driver.md)).
 
-Raw KITTI-360 is converted once by a Python tool into **sequence packs**. These are compact, random-access, timestamp-indexed files that **only the Driver** reads. The Visualizer learns what's available from the Driver's `describe` reply ([02 §5.2](02-communication.md#52-describe)).
+Raw KITTI-360 is converted once by a Python tool into **sequence packs**. These are compact, random-access, timestamp-indexed files that **only the Driver** reads. The Workbench learns what's available from the Driver's `describe` reply ([02 §5.2](02-communication.md#52-describe)).
 
 ## 2. Scenario file
 
 ### 2.1 Location and naming
-- The extension is `*.avis.yaml`. Scenarios can live anywhere. The Visualizer remembers recent files.
+- The extension is `*.avis.yaml`. Scenarios can live anywhere. The Workbench remembers recent files.
 - Scenarios contain **no absolute dataset paths**. They name a dataset kind and a sequence, and the Driver resolves these through its own configuration ([01 §7](01-system-architecture.md#7-configuration)). That keeps scenarios portable between machines and users.
 
 ### 2.2 Schema (version 1)
@@ -43,7 +43,7 @@ simulation:
   random_seed: 42                      # u64
   time_scale: 1.0                      # initial speed; UI can change it
                                        # the run always ends in `stopped` at end of data (03 §3);
-                                       # failure detection is per machine (visualizer.yaml → lockstep, 02 §6.2)
+                                       # failure detection is per machine (workbench.yaml → lockstep, 02 §6.2)
 
 dataset:                               # picked from the Driver's data catalogue (02 §5.2)
   kind: kitti360
@@ -74,7 +74,7 @@ driver:
     resync_interval: 10s               # 0 = never re-synchronization to recorded pose
     parameters: { wheelbase: 2.71, maximum_steer: 0.61, length: 4.6, width: 1.8, height: 1.5 }
 
-visualization:                         # Visualizer only, never sent to the Driver
+visualization:                         # Workbench only, never sent to the Driver
   lidar:
     color_mode: intensity              # intensity | height | ring | uniform
     point_size: 0.05                   # metres (min 1 px on screen)
@@ -92,9 +92,9 @@ The scenario holds **no entities**. The ego vehicle, its sensor rig, perceived o
 - Parsing uses yaml-cpp into strongly typed structs (`avis::simulation::scenario`). Every error reports `file:line:column` and a path such as `driver.shadow_vehicle.parameters.wheelbase`.
 - Unknown keys produce **warnings**, not errors, for forward compatibility.
 - Local checks (always): `timestep` is a whole number of ns within range, required sections are present, and the frame range is ordered.
-- The data range is always `dataset.frames`: frame indices are the exact key into the dataset. Seconds are only a display and input aid in the editor ([12 §6](12-visualizer.md#6-panels-and-controls)). A `time:` range, an `end_behaviour` or a `step_timeout` key from an older draft is reported as an unknown key (a warning) and ignored.
+- The data range is always `dataset.frames`: frame indices are the exact key into the dataset. Seconds are only a display and input aid in the editor ([12 §6](12-workbench.md#6-panels-and-controls)). A `time:` range, an `end_behaviour` or a `step_timeout` key from an older draft is reported as an unknown key (a warning) and ignored.
 - Catalogue checks (when a Driver is connected): the sequence exists, the frame range lies within it, the selected sensors exist, the plug-ins are available, and the sequence has the **capabilities** the selected modules need (`boxes` for `ground_truth_oracle`, `semantics` for `jolt_wheeled`, a warning for `kinematic_bicycle` without `semantics`, §3.1), all against the `describe` reply ([02 §5.2](02-communication.md#52-describe)).
-- Parameter checks (when the module publishes a `parameters_schema`): the Visualizer checks `driver.perception.parameters`, `driver.vehicle_model.parameters` and `driver.shadow_vehicle.parameters` against their module's schema with the same rules as the Driver ([05 §5.8](05-driver.md#58-parameter-schema)): type and range errors are errors, unknown keys are warnings.
+- Parameter checks (when the module publishes a `parameters_schema`): the Workbench checks `driver.perception.parameters`, `driver.vehicle_model.parameters` and `driver.shadow_vehicle.parameters` against their module's schema with the same rules as the Driver ([05 §5.8](05-driver.md#58-parameter-schema)): type and range errors are errors, unknown keys are warnings.
 - The Driver re-validates on `load_scenario` and is the final authority (for example, missing poses in the frame range, or a plug-in rebuilt with a changed schema since the editor last rescanned). Its diagnostics join the same problems list.
 - Validation returns `result<scenario, std::vector<diagnostic>>`. All problems are collected and reported, not just the first.
 
@@ -132,7 +132,7 @@ KITTI-360 doesn't annotate animals. The `animal` class exists in the Avis class 
 
 ### 3.2 Class mapping
 
-Classes are used inside the Driver and in the plug-in ABI. The Visualizer receives them only as text properties (for example `perception.classification`).
+Classes are used inside the Driver and in the plug-in ABI. The Workbench receives them only as text properties (for example `perception.classification`).
 
 | Avis class | KITTI-360 labels |
 |---|---|
@@ -223,7 +223,7 @@ KITTI-360's synchronised data shares a **frame index** across sensors, but each 
 
 ### 4.4 Coordinate frames and precision
 - KITTI-360 world coordinates are large (hundreds of metres to kilometres). Packs store them in `f64`.
-- At scenario load, the Driver picks the **scenario origin** `O`, the ego position at `frames.start`, and returns it in the `load_scenario` reply ([02 §5.4](02-communication.md#54-load_scenario)). The Driver works in `f64` world coordinates, and messages carry `f64` world positions ([02 §5.7](02-communication.md#57-common-types)). Every Visualizer-side position is `f32(p − O)`, and so is every position inside the Driver's Jolt world ([05 §3.3](05-driver.md#33-shadow-vehicle)).
+- At scenario load, the Driver picks the **scenario origin** `O`, the ego position at `frames.start`, and returns it in the `load_scenario` reply ([02 §5.4](02-communication.md#54-load_scenario)). The Driver works in `f64` world coordinates, and messages carry `f64` world positions ([02 §5.7](02-communication.md#57-common-types)). Every Workbench-side position is `f32(p − O)`, and so is every position inside the Driver's Jolt world ([05 §3.3](05-driver.md#33-shadow-vehicle)).
 - Calibration is re-expressed in the Avis vehicle frame (ISO 8855, origin at the rear axle on the ground). The fixed vehicle-to-IMU offset is a pack constant derived from the KITTI-360 sensor layout.
 
 ### 4.5 Ego pose at simulation time
@@ -233,7 +233,7 @@ The Driver publishes the ego vehicle at `pose(t_k)` (open loop: the vehicle is w
 - The accumulated static `.ply` windows are merged and deduplicated on a 2 cm voxel grid, then split into **25.6 m × 25.6 m XY tiles**.
 - Each point is 12 bytes: `u16x3` position quantised within the tile's AABB (about 0.4 mm on XY), `u8x3` RGB, `u8` semantic label, `u8x2` octahedral normal (estimated offline from 16 nearest neighbours, oriented upward or towards the sensor trajectory).
 - The points in a tile are written in **random (progressive) order**, so any prefix is a uniform subsample.
-- The packer derives the ground tiles (§4.6a) from these points. The Driver doesn't read the point tiles at run time, and they aren't sent to the Visualizer: what the Visualizer shows of the world is what the vehicle model publishes as belief geometry. They're kept in the pack for plug-ins and tools (for example `avis-pack-inspect`), and for a future world-rendering option.
+- The packer derives the ground tiles (§4.6a) from these points. The Driver doesn't read the point tiles at run time, and they aren't sent to the Workbench: what the Workbench shows of the world is what the vehicle model publishes as belief geometry. They're kept in the pack for plug-ins and tools (for example `avis-pack-inspect`), and for a future world-rendering option.
 - `tiles.avt` holds, per tile, the AABB, point count, file name and xxh3 hash.
 
 ### 4.6a Ground tiles (`.avt`, `.avg`)

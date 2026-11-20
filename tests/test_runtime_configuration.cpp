@@ -52,7 +52,7 @@ zenoh:
   listen: []
   scouting:
     multicast: true                         # answer scouting requests
-    autoconnect: []                         # never initiate; the Visualizer scouts and connects
+    autoconnect: []                         # never initiate; the Workbench scouts and connects
 runtime:
   io_threads: 2                             # the Driver issues many prefetch reads
   parallel_workers: 0                       # 0 = max(1, hardware_concurrency - 2)

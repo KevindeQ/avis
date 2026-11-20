@@ -1,4 +1,4 @@
-# Implementation tasks: library runtime, thread pool, parallel scheduler, IO layer, RHI, graphics layer, render graph, scene management, scene renderer, the Visualizer, networking, the simulation core and scenarios
+# Implementation tasks: library runtime, thread pool, parallel scheduler, IO layer, RHI, graphics layer, render graph, scene management, scene renderer, the Workbench, networking, the simulation core and scenarios
 
 These documents break the designs in [`docs/design`](../design) into ordered, reviewable implementation steps. They cover:
 
@@ -11,8 +11,8 @@ These documents break the designs in [`docs/design`](../design) into ordered, re
 - [18 — Graphics layer: shaders and pipelines](../design/18-graphics-shaders-and-pipelines.md)
 - [10 — Render Graph](../design/10-render-graph.md)
 - [08 — Scene Management](../design/08-scene-management.md)
-- [11 — Scene Renderer](../design/11-renderer.md), with the shader manifest parser of [12 §10](../design/12-visualizer.md#10-shader-loading) (designed as 12a, folded into 12 and 11 by task 11.23)
-- [12 — Visualizer Application](../design/12-visualizer.md)
+- [11 — Scene Renderer](../design/11-renderer.md), with the shader manifest parser of [12 §10](../design/12-workbench.md#10-shader-loading) (designed as 12a, folded into 12 and 11 by task 11.23)
+- [12 — Workbench Application](../design/12-workbench.md)
 - [02 — Communication & Lockstep](../design/02-communication.md) (§1–§5: the network layer and message catalogue)
 - [03 — Simulation Core](../design/03-simulation-core.md)
 - [04 — Scenarios & KITTI-360 Data](../design/04-scenario-and-dataset.md) (§1–§3: the scenario model)
@@ -31,9 +31,9 @@ plus integrating the newly vendored external libraries (spdlog, yaml-cpp, fastgl
 | 7 | [07-graphics-frames-and-transfers.md](07-graphics-frames-and-transfers.md) | `avis::graphics`: error domain, `frame_scheduler` and `frame_token`, `gpu_profiler`, `upload_queue`, `readback_queue`, `gpu_completion_thread` | 2, 6 |
 | 8 | [08-graphics-shaders-and-pipelines.md](08-graphics-shaders-and-pipelines.md) | xxHash, `shader_library`, `load_shader_library`, `binding_layout`, `root_signature_registry`, `pipeline_cache`, `avis_add_shaders` | 5, 6, 7.1 |
 | 9 | [09-render-graph.md](09-render-graph.md) | `linear_arena`, `render_graph` (build, compile, execute), `resource_bag`, pass contexts, `transient_resource_pool`; replaces the render pass prototype and brings `scene_renderer` back | 6, 7 (8 for the GPU tests' helpers) |
-| 10 | [10-scene-management.md](10-scene-management.md) | `avis::simulation` time types, `avis::scene`: types and bounds, `scene_graph`, mesh data and `mesh_builder`, `asset_cache`, glTF import, components, reflection, `scene`, snapshots and `snapshot_buffer`, label formatting, trails, world bounds, statistics; replaces the scene prototype, and the Visualizer uses it with an IO-backed asset cache | 1, 3, 5, 8.1 |
-| 11 | [11-renderer.md](11-renderer.md) | `AVIS_VISUALIZER_RENDERING`: render settings, the shader manifest parser (format 2), residency, extraction, sort keys, draw lists, pipeline variants, every pass of 11 §2.3, picking, debug blit, screenshots; tested headless | 6, 7, 8, 9, 10 |
-| 12 | [12-visualizer.md](12-visualizer.md) | Part A: configuration, device setup and completions, the shared frame ring and Qt blit, the frame loop, the simulation thread's presentation path with a demo scene, the scene representation (shapes, geometry, lidar, budget, labels, trails, staleness), camera, picking, panels, screenshots, errors. Part B: scene stream, discovery, lockstep, tick loop, scenario editing, Driver panel | A: 6, 7, 9, 10, 11. B: 13, 14, 15 |
+| 10 | [10-scene-management.md](10-scene-management.md) | `avis::simulation` time types, `avis::scene`: types and bounds, `scene_graph`, mesh data and `mesh_builder`, `asset_cache`, glTF import, components, reflection, `scene`, snapshots and `snapshot_buffer`, label formatting, trails, world bounds, statistics; replaces the scene prototype, and the Workbench uses it with an IO-backed asset cache | 1, 3, 5, 8.1 |
+| 11 | [11-renderer.md](11-renderer.md) | `AVIS_WORKBENCH_RENDERING`: render settings, the shader manifest parser (format 2), residency, extraction, sort keys, draw lists, pipeline variants, every pass of 11 §2.3, picking, debug blit, screenshots; tested headless | 6, 7, 8, 9, 10 |
+| 12 | [12-workbench.md](12-workbench.md) | Part A: configuration, device setup and completions, the shared frame ring and Qt blit, the frame loop, the simulation thread's presentation path with a demo scene, the scene representation (shapes, geometry, lidar, budget, labels, trails, staleness), camera, picking, panels, screenshots, errors. Part B: scene stream, discovery, lockstep, tick loop, scenario editing, Driver panel | A: 6, 7, 9, 10, 11. B: 13, 14, 15 |
 | 13 | [13-network.md](13-network.md) | zenoh-c / zenoh-cpp vendored, `avis::network` (sessions, pub/sub, liveliness, queryables, the query and scout senders), the serializer and framing, key expressions, the full message catalogue, a fake Driver for tests | 1, 3, 4, 5, 10.1 |
 | 14 | [14-simulation-core.md](14-simulation-core.md) | The clock state machine, step pacer with silent slowdown, effective speed, time anchors and `render_time`, `tick_controller`, the committed-tick clock facade, seeded random streams | 1, 10.1 |
 | 15 | [15-scenario.md](15-scenario.md) | Scenario structs, YAML load and canonical save with diagnostics, local, catalogue and parameter-schema validation, `scenario_document`, the protocol mapping | 0, 1, 5, 14.1 (13 for 15.8) |
@@ -61,7 +61,7 @@ flowchart LR
     rg --> rr[11. Scene renderer<br/>residency, draw lists,<br/>passes, picking, screenshots]
     sh --> rr
     sc --> rr
-    rr --> vz[12. Visualizer<br/>A: local, B: Driver]
+    rr --> vz[12. Workbench<br/>A: local, B: Driver]
     iol --> net[13. Network<br/>Zenoh, framing, protocol]
     f --> simc[14. Simulation core<br/>clock, pacing, anchors]
     iol --> scn[15. Scenario<br/>YAML, validation, schema]
@@ -73,9 +73,9 @@ flowchart LR
 
 Task 6 needs task 5 only for `avis::sender_of` and the sender helpers it moves to `avis/detail/`. The RHI doesn't use the IO layer.
 
-**Parked for the render graph task: done.** Task 6 took the render pass prototype (`include/avis/graphics/`, `lib/avis/graphics/`) and the Visualizer's `rendering/scene_renderer` out of the build, because they used the old RHI's command contexts. Task 9 (design [10](../design/10-render-graph.md)) replaced the prototype with `render_graph` and put `scene_renderer` back in the build on it (9.12), where the Visualizer builds and compiles a graph every frame. Executing frames in the Visualizer needs its frame chain and completion driver (design 12), which come after task 9.
+**Parked for the render graph task: done.** Task 6 took the render pass prototype (`include/avis/graphics/`, `lib/avis/graphics/`) and the Workbench's `rendering/scene_renderer` out of the build, because they used the old RHI's command contexts. Task 9 (design [10](../design/10-render-graph.md)) replaced the prototype with `render_graph` and put `scene_renderer` back in the build on it (9.12), where the Workbench builds and compiles a graph every frame. Executing frames in the Workbench needs its frame chain and completion driver (design 12), which come after task 9.
 
-Tasks 7 and 8 are independent apart from 8 needing 7.1 (the graphics error domain and header check). Task 9 needs task 7 (frame scheduler, profiler) and uses task 8 only in its GPU tests. Task 10 needs no GPU and is independent of tasks 6–9, apart from xxHash (8.1) for glTF deduplication. Task 11 needs tasks 6–10; it renders headless, and the Visualizer's frame chain and Qt ring (design 12) come after it. Task 12's Part A needs only tasks 6–11; Part B needs tasks 13–15. Tasks 13, 14 and 15 need no GPU and are independent of each other, apart from 15.8 using task 13's protocol types.
+Tasks 7 and 8 are independent apart from 8 needing 7.1 (the graphics error domain and header check). Task 9 needs task 7 (frame scheduler, profiler) and uses task 8 only in its GPU tests. Task 10 needs no GPU and is independent of tasks 6–9, apart from xxHash (8.1) for glTF deduplication. Task 11 needs tasks 6–10; it renders headless, and the Workbench's frame chain and Qt ring (design 12) come after it. Task 12's Part A needs only tasks 6–11; Part B needs tasks 13–15. Tasks 13, 14 and 15 need no GPU and are independent of each other, apart from 15.8 using task 13's protocol types.
 
 Tasks 2 and 3 are independent: the parallel workers belong to `exec::static_thread_pool`, not to the thread pool. Task 3 replaces an earlier task 3 that built a custom task system (design decision D-60); that version is in the git history.
 
@@ -120,7 +120,7 @@ Each task document has an **Open points** section. They are collected here so th
 | 09 | *(Resolved: `render_pass_builder::read_for_debug`)* The builder call for the debug blit selection (10 §9) |
 | 09 | *(Resolved: in debug builds)* A frame serial in handles (debug builds) to catch handles from an earlier frame |
 | 09 | *(Resolved: on the RHI fixture)* Build and compile tests on the RHI fixture or a test-only constructor |
-| 09 | *(Resolved: the Visualizer task)* Executing frames in the Visualizer: this task or the Visualizer task |
+| 09 | *(Resolved: the Workbench task)* Executing frames in the Workbench: this task or the Workbench task |
 | 09 | The executor clearing textures written with `write_flags::needs_clear` before their pass |
 | 09 | *(Resolved: `begin_view(name, view_size)` and `set_view_size`)* The view size `view_relative` textures resolve against |
 | 10 | *(Resolved: `simulation/time.h` holds the types only)* Simulation time types: task 10 adds only `simulation/time.h`; the clock stays with the simulation core task |
@@ -132,11 +132,11 @@ Each task document has an **Open points** section. They are collected here so th
 | 10 | *(Resolved: a `thread_local` COM guard)* WIC on parallel workers: a `thread_local` COM guard (recommended) |
 | 10 | DDS/KTX2 BCn images and `KHR_texture_transform` beyond baking into uvs |
 | 10 | *(Resolved: checked in, with their licence files)* Checking the Khronos sample models into `tests/data/gltf/` or downloading them |
-| 10 | `data/assets/vehicle_proxy.glb` and its licence (the representation task); the Visualizer already loads it when it exists |
+| 10 | `data/assets/vehicle_proxy.glb` and its licence (the representation task); the Workbench already loads it when it exists |
 | 10 | An `entity_description::represents` field, so a helper is hidden from its `added` change on, without the in-place patch or the follow-up `renamed` change |
 | 10 | 11's residency (§3.6) resolving a material's textures through the snapshot's flat `textures` table, which replaced the textures inside each material entry |
 | 10 | The snapshot buffer's 5 s stress test runs with every `[scene]` run; move it behind a `[stress]` tag if the suite gets slow |
-| 11 | *(Resolved: `AVIS_VISUALIZER_RENDERING`, task 11.1)* A static library `AVIS_VISUALIZER_RENDERING` so the tests can link the renderer |
+| 11 | *(Resolved: `AVIS_WORKBENCH_RENDERING`, task 11.1)* A static library `AVIS_WORKBENCH_RENDERING` so the tests can link the renderer |
 | 11 | *(Resolved: unknown keys are errors; `xxh3` is required)* 12a Q1 (unknown keys) and Q2 (`xxh3` required) before the parser is written |
 | 11 | *(Resolved: `render(frame_token&, snapshot, views, wall_now)` returns the sender, and builds eagerly as the prepare stage; 11 §2.4)* The renderer interface without a frame chain: `render(frame_token&, snapshot, views)` or split prepare/record stages |
 | 11 | *(Resolved: no reference images. The tests measure properties on any adapter, and GTAO's reference is its estimator run on the CPU)* Image tests: WARP-only reference images (recommended) or hardware references too |
@@ -160,12 +160,12 @@ Each task document has an **Open points** section. They are collected here so th
 | 13 | Senders complete with values and errors on `set_error`, instead of 02 §1's `sender_of<result<T>>` |
 | 13 | Strict rejection of unknown status values (recommended) or an "unknown" mapping |
 | 13 | Scouting tests need multicast on loopback; skipped where it's blocked |
-| 14 | `tick_controller` in `AVIS_LIB` (proposed) or in the Visualizer's simulation library |
+| 14 | `tick_controller` in `AVIS_LIB` (proposed) or in the Workbench's simulation library |
 | 14 | Rational time scales from the fixed list of 12 §6 (recommended) or per-mille scales |
 | 14 | Removing `virtual_clock_state`'s wall-clock mode, which the Driver prototype uses |
 | 14 | PCG32 for plug-in streams, `mt19937_64` where a standard engine is required |
 | 15 | `scenario_load_result` (proposed) or a general result type with diagnostics |
 | 15 | Keeping unknown keys on save (proposed) |
 | 15 | Bare-number angles: radians with a warning (proposed) or a required suffix |
-| 15 | The parameter schema in `avis::simulation`, shared by Driver and Visualizer |
+| 15 | The parameter schema in `avis::simulation`, shared by Driver and Workbench |
 | 15 | `visualization` edits allowed in every clock state (proposed) or only in `stopped` |

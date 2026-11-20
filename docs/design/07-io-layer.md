@@ -363,7 +363,7 @@ namespace avis::io
 - There are no free `read_at` / `write_at` functions; use the `async_file` members.
 
 ### 4.6 `use_sender` and `scheduler`
-`use_sender` stays public for asio operations outside files, such as timers ([12](12-visualizer.md)). The RHI doesn't use it: GPU waits complete through the RHI's own `rhi::completion_driver::poll_completions()` ([09 §5.2](09-rhi.md#52-driving-completions)), and a driver may wait on its completion event however it likes. Its sender follows the same rules as the file senders:
+`use_sender` stays public for asio operations outside files, such as timers ([12](12-workbench.md)). The RHI doesn't use it: GPU waits complete through the RHI's own `rhi::completion_driver::poll_completions()` ([09 §5.2](09-rhi.md#52-driving-completions)), and a driver may wait on its completion event however it likes. Its sender follows the same rules as the file senders:
 
 | Before | Now |
 |---|---|

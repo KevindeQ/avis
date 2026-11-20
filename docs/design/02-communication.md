@@ -1,6 +1,6 @@
 # 02 — Communication & Lockstep
 
-> This document fixes the **transport, discovery, framing, topology, protocol state machine and failure behaviour** between the Visualizer and the Driver, and the **message catalogue**. The owner confirmed the catalogue ([99](99-decisions-and-open-questions.md), D-36 to D-39), so it's no longer provisional. Field lists can still grow through backward-compatible appends (§4).
+> This document fixes the **transport, discovery, framing, topology, protocol state machine and failure behaviour** between the Workbench and the Driver, and the **message catalogue**. The owner confirmed the catalogue ([99](99-decisions-and-open-questions.md), D-36 to D-39), so it's no longer provisional. Field lists can still grow through backward-compatible appends (§4).
 
 ## Code placement
 
@@ -9,9 +9,9 @@
 | Zenoh wrapper (`session`, `scout`, publishers, subscribers, queryables, liveliness) | `avis::network` | `AVIS_LIB` | `include/avis/network/`, `lib/avis/network/` |
 | Message framing and `serializer` | `avis::network` | `AVIS_LIB` | `include/avis/network/serializer.h`, `framing.h` |
 | Message catalogue (`describe`, `connect`, `load_scenario`, `step`, scene stream messages, …) | `avis::network::protocol` | `AVIS_LIB` | `include/avis/network/protocol/` |
-| Driver discovery (scouting, `describe`) | `avis::visualizer` | `AVIS_VISUALIZER` | `apps/visualizer/simulation/driver_discovery.*` |
-| Lockstep coordinator (Visualizer side) | `avis::visualizer` | `AVIS_VISUALIZER` | `apps/visualizer/simulation/lockstep_coordinator.*` |
-| Scene stream receiver (staging per step, completeness check) | `avis::visualizer` | `AVIS_VISUALIZER` | `apps/visualizer/simulation/scene_stream.*` |
+| Driver discovery (scouting, `describe`) | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/simulation/driver_discovery.*` |
+| Lockstep coordinator (Workbench side) | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/simulation/lockstep_coordinator.*` |
+| Scene stream receiver (staging per step, completeness check) | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/simulation/scene_stream.*` |
 | Driver service / state machine (Driver side) | `avis::driver` | `AVIS_DRIVER` | `apps/driver/driver_service.*` |
 | Scene publisher (world state diff → stream messages) | `avis::driver` | `AVIS_DRIVER` | `apps/driver/scene_publisher.*` |
 
@@ -54,17 +54,17 @@ namespace avis::network
 }
 ```
 
-`scout` and `query` return stdexec senders, so the Visualizer composes discovery and request → timeout → continuation in the same style as the IO layer.
+`scout` and `query` return stdexec senders, so the Workbench composes discovery and request → timeout → continuation in the same style as the IO layer.
 
 ## 2. Zenoh topology and discovery
 
 - **Mode:** peer by default. Client mode with an explicit router or endpoint is supported for networks that block multicast. Everything is configured per application ([01 §7](01-system-architecture.md#7-configuration)).
-- **Discovery uses Zenoh scouting**, and the Visualizer is the side that initiates it:
+- **Discovery uses Zenoh scouting**, and the Workbench is the side that initiates it:
   - The **Driver** enables multicast scouting replies (`scouting.multicast.enabled: true`, listening on its configured endpoints) but does **not** auto-connect to peers it hears (`autoconnect: []`). It just answers scouting requests and waits.
-  - The **Visualizer** runs `network::scout` (default timeout 1 s) when the user opens *Connect Driver* or presses *Refresh*. It connects to the locators of each replying peer, then sends `describe` (§5.2) to `avis/driver/*/rpc/describe` to find out which of them are Avis Drivers and what they offer.
+  - The **Workbench** runs `network::scout` (default timeout 1 s) when the user opens *Connect Driver* or presses *Refresh*. It connects to the locators of each replying peer, then sends `describe` (§5.2) to `avis/driver/*/rpc/describe` to find out which of them are Avis Drivers and what they offer.
   - Zenoh's scouting reply carries only the node id, kind and locators, so `describe` supplies the Avis-level information (driver id, plug-ins, data catalogue).
-  - In client mode, scouting goes through the router: the Visualizer scouts for the router and queries `describe` through it.
-- **Session binding:** the Visualizer generates a **session id** when it starts (8 random hex characters). `connect` (§5.3) binds one Driver to that session exclusively; a bound Driver answers other Visualizers with `busy`. Session-scoped keys (§3) carry the session id.
+  - In client mode, scouting goes through the router: the Workbench scouts for the router and queries `describe` through it.
+- **Session binding:** the Workbench generates a **session id** when it starts (8 random hex characters). `connect` (§5.3) binds one Driver to that session exclusively; a bound Driver answers other Workbenches with `busy`. Session-scoped keys (§3) carry the session id.
 - **Transport payload:** Zenoh carries opaque bytes. Avis frames them itself (§4).
 
 ## 3. Key expressions
@@ -74,7 +74,7 @@ namespace avis::network
 | `avis/driver/{driver_id}` | liveliness | D | Driver presence, bound or not |
 | `avis/driver/{driver_id}/rpc/describe` | queryable on D | V → D | Identity, plug-ins and data catalogue, before connecting |
 | `avis/driver/{driver_id}/rpc/connect` | queryable on D | V → D | Bind the Driver to a session |
-| `avis/{session}/visualizer` | liveliness | V | Visualizer presence; the bound Driver unbinds when it disappears |
+| `avis/{session}/workbench` | liveliness | V | Workbench presence; the bound Driver unbinds when it disappears |
 | `avis/{session}/driver/{driver_id}/rpc/disconnect` | queryable on D | V → D | Unbind |
 | `avis/{session}/driver/{driver_id}/rpc/load` | queryable on D | V → D | Load the scenario's Driver section |
 | `avis/{session}/driver/{driver_id}/rpc/step` | queryable on D | V → D | Lockstep pulse and step status |
@@ -87,11 +87,11 @@ namespace avis::network
 | `avis/{session}/driver/{driver_id}/scene/geometry` | pub/sub, reliable | D → V | `geometry_update` (world belief geometry) |
 | `avis/{session}/driver/{driver_id}/scene/sensor/lidar` | pub/sub, reliable | D → V | `lidar_sweep` (sensor state) |
 | `avis/{session}/driver/{driver_id}/status` | pub/sub, best effort | D → V | `driver_status` heartbeat while a load or a step is in progress (§5.11). Drives the inactivity timeout (§6.2) and the busy notice. |
-| `avis/{session}/driver/{driver_id}/log` | pub/sub, best effort | D → V | Log records (Visualizer log panel) |
+| `avis/{session}/driver/{driver_id}/log` | pub/sub, best effort | D → V | Log records (Workbench log panel) |
 | `avis/{session}/driver/{driver_id}/telemetry` | pub/sub, best effort | D → V | Non-lockstep diagnostics (prefetch fill level, plug-in memory, cumulative timings) |
 
 - **Requests** use Zenoh queries (`get` → queryable reply), which gives timeouts and correlation without a custom RPC layer.
-- **Scene updates** use pub/sub. They're part of the lockstep result, so their publishers are declared **reliable with blocking congestion control**: the Driver's step executor waits rather than drops when the network is slow, and the Visualizer's silent slowdown absorbs the delay ([03 §4](03-simulation-core.md#4-tick-loop)). Zenoh fragments large payloads such as lidar sweeps.
+- **Scene updates** use pub/sub. They're part of the lockstep result, so their publishers are declared **reliable with blocking congestion control**: the Driver's step executor waits rather than drops when the network is slow, and the Workbench's silent slowdown absorbs the delay ([03 §4](03-simulation-core.md#4-tick-loop)). Zenoh fragments large payloads such as lidar sweeps.
 - **Logs, telemetry and status heartbeats** are best effort with drop congestion control. They never affect determinism. A lost heartbeat doesn't matter, because the next one follows 500 ms later.
 
 ## 4. Message framing
@@ -127,7 +127,7 @@ Size limits: request and reply messages ≤ 1 MiB. Scene stream messages ≤ 32 
 | Group | Message | Transport | Purpose |
 |---|---|---|---|
 | Discovery and session | `describe` | query | Driver identity, plug-ins and data catalogue (§5.2) |
-| | `connect`, `disconnect` | query | Bind and unbind a Driver to a Visualizer session (§5.3) |
+| | `connect`, `disconnect` | query | Bind and unbind a Driver to a Workbench session (§5.3) |
 | Simulation control | `load_scenario` | query | Configure a run (§5.4) |
 | | `step` | query | Advance time by one step; returns the status and the step's stream range (§5.5) |
 | | `unload` | query | Release the run (§5.6) |
@@ -141,7 +141,7 @@ Size limits: request and reply messages ≤ 1 MiB. Scene stream messages ≤ 32 
 | Diagnostics | `log_record`, `telemetry` | pub/sub | §5.9 |
 | | `driver_status` | pub/sub | Heartbeat while loading or stepping (§5.11) |
 
-All Driver → Visualizer content describes **what the Driver knows**. The Visualizer doesn't interpret it beyond displaying it (§5.8).
+All Driver → Workbench content describes **what the Driver knows**. The Workbench doesn't interpret it beyond displaying it (§5.8).
 
 ### 5.2 `describe`
 - **Request**: `protocol_major/minor`.
@@ -155,36 +155,36 @@ All Driver → Visualizer content describes **what the Driver knows**. The Visua
 | `binding` | enum + string | `unbound`, or `bound` with the owning session id |
 | `plugins` | `plugin_catalogue` | From the latest plug-in scan (below) |
 | `data_sources[]` | `data_source` | What the Driver can replay: `kind` (e.g. `kitti360`), `sequence`, `split` (`train`, `test`), `capabilities[]` (`boxes`, `semantics`, [04 §3.1](04-scenario-and-dataset.md#31-what-is-used)), `frame_first/last`, `duration_ns`, `sensors[]` {`name`, `kind` (camera, lidar, gnss_imu), `rate_hz`, `default_enabled`} |
-| `debug_mode` | `{enabled u8, lease_ms u32}` | The Driver runs in debug mode, with its Zenoh lease ([05 §8](05-driver.md#8-debug-mode)). The Visualizer adapts its timeouts (§7.1). |
+| `debug_mode` | `{enabled u8, lease_ms u32}` | The Driver runs in debug mode, with its Zenoh lease ([05 §8](05-driver.md#8-debug-mode)). The Workbench adapts its timeouts (§7.1). |
 
 `plugin_catalogue`, shared by `describe` and `rescan` (§5.6a):
 
 | Field | Type | Notes |
 |---|---|---|
-| `vehicle_models[]`, `perception_modules[]` | `{name, version, file, parameters_schema (YAML text, may be empty)}` | Loadable modules. The schema drives the Visualizer's parameter form and the Driver's validation ([05 §5.8](05-driver.md#58-parameter-schema)). |
+| `vehicle_models[]`, `perception_modules[]` | `{name, version, file, parameters_schema (YAML text, may be empty)}` | Loadable modules. The schema drives the Workbench's parameter form and the Driver's validation ([05 §5.8](05-driver.md#58-parameter-schema)). |
 | `rejected_plugins[]` | `{file, reason}` | DLLs found but not loadable, for example a plug-in API version or ABI fingerprint mismatch ([05 §5.4](05-driver.md#54-host-side)). Shown in the Driver panel so the user knows to rebuild. |
 | `pinned_plugins[]` | `{file, reason}` | Modules kept loaded after a fault abandoned an instance; they can't be rebuilt until the Driver restarts ([05 §5.4](05-driver.md#54-host-side)) |
 | `files_locked` | u8 | `1` while a run is loaded, so plug-in DLLs are locked and can't be rebuilt |
 
-The Visualizer **doesn't read datasets**. Scenario editing picks the data source and sensors from this catalogue ([04 §2](04-scenario-and-dataset.md#2-scenario-file)).
+The Workbench **doesn't read datasets**. Scenario editing picks the data source and sensors from this catalogue ([04 §2](04-scenario-and-dataset.md#2-scenario-file)).
 
 ### 5.3 `connect` / `disconnect`
-- **`connect` request**: `protocol_major/minor`, `visualizer_version`, `session_id`.
-- **`connect` reply**: `status (ok | busy | version_mismatch)`, `driver_id`. On `ok` the Driver declares the session-scoped queryables and publishers and watches `avis/{session}/visualizer`.
+- **`connect` request**: `protocol_major/minor`, `workbench_version`, `session_id`.
+- **`connect` reply**: `status (ok | busy | version_mismatch)`, `driver_id`. On `ok` the Driver declares the session-scoped queryables and publishers and watches `avis/{session}/workbench`.
 - **`disconnect` request**: empty. **Reply**: `status`. The Driver unloads any run and returns to `unbound`.
-- The Visualizer refuses a Driver with a different `protocol_major`.
+- The Workbench refuses a Driver with a different `protocol_major`.
 
 ### 5.4 `load_scenario`
-- **Request**: `scenario_name`, `data_source{kind, sequence, frame_start, frame_end}`, `enabled_sensors[]`, `timestep_ns`, `random_seed (u64)`, `vehicle_model{name, parameters (YAML text)}`, `perception{name, parameters (YAML text)}`, `shadow_vehicle{enabled, dynamics, resync_interval_ns, parameters (YAML text)}`. There's no timeout in the request: failure detection is the Visualizer's inactivity rule (§6.2), configured per machine.
-- The load can take long (plug-in `create`, ground tiles). The Driver sends `driver_status` heartbeats with `phase = loading` meanwhile (§5.11), and the Visualizer's Zenoh query uses a long backstop timeout (10 min).
+- **Request**: `scenario_name`, `data_source{kind, sequence, frame_start, frame_end}`, `enabled_sensors[]`, `timestep_ns`, `random_seed (u64)`, `vehicle_model{name, parameters (YAML text)}`, `perception{name, parameters (YAML text)}`, `shadow_vehicle{enabled, dynamics, resync_interval_ns, parameters (YAML text)}`. There's no timeout in the request: failure detection is the Workbench's inactivity rule (§6.2), configured per machine.
+- The load can take long (plug-in `create`, ground tiles). The Driver sends `driver_status` heartbeats with `phase = loading` meanwhile (§5.11), and the Workbench's Zenoh query uses a long backstop timeout (10 min).
 - **Reply**: `status (ok | data_not_found | sensor_not_found | plugin_not_found | plugin_load_failed | invalid_parameters)`, `message`, `diagnostics[]` {`severity` (error, warning), `path`, `message`}, `effective_parameters (YAML text)`, `world_origin (f64x3)`, `step_count (u64)`, `plugins (plugin_catalogue)`.
   - The Driver **rescans plug-ins** before loading ([05 §5.4](05-driver.md#54-host-side)), so a plug-in rebuilt while stopped is picked up. The refreshed catalogue comes back in `plugins`.
   - `diagnostics` reports parameter-schema problems with a path such as `driver.vehicle_model.parameters.target_speed` ([05 §5.8](05-driver.md#58-parameter-schema)). Errors give `invalid_parameters`. Warnings (unknown keys) don't stop the load.
-  - `world_origin` is the run's origin in world coordinates (for KITTI-360, the ego position at `frame_start`). The Visualizer stores scene positions relative to it ([04 §4.4](04-scenario-and-dataset.md#44-coordinate-frames-and-precision)).
+  - `world_origin` is the run's origin in world coordinates (for KITTI-360, the ego position at `frame_start`). The Workbench stores scene positions relative to it ([04 §4.4](04-scenario-and-dataset.md#44-coordinate-frames-and-precision)).
   - `step_count` is the number of steps the selected data covers: `ceil(t_end / Δt) + 1`, where `t_end` is the reference time of `frames.end` relative to `frames.start` ([04 §4.2a](04-scenario-and-dataset.md#42a-reference-timeline-framesavs)). Steps run from 0 to `step_count − 1`. The simulation bar uses it, and the run ends there.
   - A selected module whose required capability the sequence lacks fails the load with `data_not_found` and a diagnostic (for example *"ground_truth_oracle needs 3D boxes; sequence … is a test sequence"*).
 - Plug-in parameters travel as YAML text, and each module's schema travels as YAML text too, so plug-ins define their own parameters without protocol changes.
-- A successful load starts with an **empty scene** on both sides: the Visualizer clears its Driver-owned entities, and the Driver resets its stream sequence and world state.
+- A successful load starts with an **empty scene** on both sides: the Workbench clears its Driver-owned entities, and the Driver resets its stream sequence and world state.
 
 ### 5.5 `step`
 - **Request** (`step_request`): `step_index (u64)`, `simulation_time_ns (i64)` = time at the *end* of the step, `delta_time_ns (i64)`.
@@ -203,7 +203,7 @@ The Visualizer **doesn't read datasets**. Scenario editing picks the data source
 
 ### 5.6a `rescan`
 - **Request**: empty. **Reply**: `status`, `plugins (plugin_catalogue)`.
-- The Driver rescans `plugins.search_paths` ([05 §5.4](05-driver.md#54-host-side)). It's allowed in every bound state, and it doesn't touch the loaded run: modules in use stay loaded. The Visualizer calls it from the Driver panel's *Rescan plug-ins* button and when the scenario editor opens ([12 §6](12-visualizer.md#6-panels-and-controls)).
+- The Driver rescans `plugins.search_paths` ([05 §5.4](05-driver.md#54-host-side)). It's allowed in every bound state, and it doesn't touch the loaded run: modules in use stay loaded. The Workbench calls it from the Driver panel's *Rescan plug-ins* button and when the scenario editor opens ([12 §6](12-workbench.md#6-panels-and-controls)).
 
 ### 5.7 Common types
 
@@ -216,7 +216,7 @@ The Visualizer **doesn't read datasets**. Scenario editing picks the data source
 
 ### 5.8 Scene stream
 
-Every scene stream message starts with `step_index (u64)` and carries the stream sequence in its header. Within a step, the Driver publishes in a fixed order: `entity_update`, then `transform_update`, `vehicle_state`, `entity_properties`, `geometry_update`, `lidar_sweep`. The Visualizer still applies them strictly by sequence (§6.3), so delivery order across topics doesn't matter.
+Every scene stream message starts with `step_index (u64)` and carries the stream sequence in its header. Within a step, the Driver publishes in a fixed order: `entity_update`, then `transform_update`, `vehicle_state`, `entity_properties`, `geometry_update`, `lidar_sweep`. The Workbench still applies them strictly by sequence (§6.3), so delivery order across topics doesn't matter.
 
 #### 5.8.1 `entity_update`
 
@@ -235,7 +235,7 @@ One message per step that creates or deletes entities. It holds an ordered list 
 | ↳ `local_pose` | `pose` | `create` only. Relative to the parent (world pose when the parent is the root). |
 
 - `delete` removes the entity **and its subtree**.
-- **Vehicles are root entities:** a `create` with category `vehicle` must have `parent = 0`. That makes the world pose in `vehicle_state` (§5.8.3) equal to the local pose. The Driver enforces it when it builds the world state, and the Visualizer treats a violation as `protocol_error` (§7). A vehicle's children (sensors, its trajectory) are unrestricted.
+- **Vehicles are root entities:** a `create` with category `vehicle` must have `parent = 0`. That makes the world pose in `vehicle_state` (§5.8.3) equal to the local pose. The Driver enforces it when it builds the world state, and the Workbench treats a violation as `protocol_error` (§7). A vehicle's children (sensors, its trajectory) are unrestricted.
 - Entity creation is how the scene builds up: at step 0 the scene is empty, and the Driver creates entities as its knowledge grows (the ego vehicle and its sensors first, then perceived objects, belief geometry, …).
 
 #### 5.8.2 `transform_update`
@@ -244,7 +244,7 @@ One message per step that creates or deletes entities. It holds an ordered list 
 | `transforms[]` | `{entity, local_pose, extent optional<f32x3>}` | Only entities whose pose or size changed this step. `extent` updates a `box` display, for example when the estimated size of an object changes. |
 | `discontinuous[]` | `entity_id[]` | Entities in `transforms[]` whose new pose is a jump, not motion since the previous step. Usually empty. Each id must also appear in `transforms[]`; an id that doesn't is a `protocol_error` (§7). |
 
-**Discontinuities.** The Visualizer interpolates every entity between its previous and current pose and derives motion vectors from the pair ([03 §5](03-simulation-core.md#5-render-interpolation)). A pose that jumps (a re-synchronised shadow vehicle, [05 §3.3](05-driver.md#33-shadow-vehicle); a reset; a large correction of an estimate) would slide across the gap and smear. A discontinuity tells the Visualizer to show the new pose without interpolating, for the entity and its whole subtree ([08 §4.1](08-scene-management.md#41-transform-propagation)). The Driver sets it whenever a pose is replaced rather than integrated. A child's pose is local, so a jump of its parent needs no entry for the child.
+**Discontinuities.** The Workbench interpolates every entity between its previous and current pose and derives motion vectors from the pair ([03 §5](03-simulation-core.md#5-render-interpolation)). A pose that jumps (a re-synchronised shadow vehicle, [05 §3.3](05-driver.md#33-shadow-vehicle); a reset; a large correction of an estimate) would slide across the gap and smear. A discontinuity tells the Workbench to show the new pose without interpolating, for the entity and its whole subtree ([08 §4.1](08-scene-management.md#41-transform-propagation)). The Driver sets it whenever a pose is replaced rather than integrated. A child's pose is local, so a jump of its parent needs no entry for the child.
 
 #### 5.8.3 `vehicle_state`
 One message per vehicle entity per step (it replaces the old `ego_estimate` and `shadow_state` reply fields).
@@ -259,10 +259,10 @@ One message per vehicle entity per step (it replaces the old `ego_estimate` and 
 | `steering_angle` | f32 | rad, road-wheel angle |
 | `discontinuity` | u8 | `1` when `pose` is a jump, not motion since the previous step (§5.8.2), for example the shadow vehicle's re-synchronisation to the recorded pose |
 
-Vehicles are always root entities (§5.8.1), so the Visualizer applies this world pose as the entity's local pose (after subtracting the run origin, [04 §4.4](04-scenario-and-dataset.md#44-coordinate-frames-and-precision)), like a `transform_update`, with the discontinuity when it's set. It keeps the rest for the inspector and the follow camera.
+Vehicles are always root entities (§5.8.1), so the Workbench applies this world pose as the entity's local pose (after subtracting the run origin, [04 §4.4](04-scenario-and-dataset.md#44-coordinate-frames-and-precision)), like a `transform_update`, with the discontinuity when it's set. It keeps the rest for the inspector and the follow camera.
 
 #### 5.8.4 `entity_properties`
-Generic key/value properties for the inspector. The Visualizer shows them without knowing what they mean.
+Generic key/value properties for the inspector. The Workbench shows them without knowing what they mean.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -306,12 +306,12 @@ Sensor state: one sweep of one lidar, published in the step whose interval conta
 | `positions` | block | Sensor frame |
 | `channels` | u8 bitmask | `intensity` (`u8[]`), `ring` (`u8[]`), `color` (`color[]`) |
 | `channel data` | blocks | One block per channel in bit order |
-| `retention` | u8 | How many sweeps of this sensor the Visualizer keeps on screen (default 1: each sweep replaces the previous one) |
+| `retention` | u8 | How many sweeps of this sensor the Workbench keeps on screen (default 1: each sweep replaces the previous one) |
 
 An HDL-64E sweep has about 120k points: about 0.85 MB with `quantized16` and intensity, which is about 8.5 MB/s at 10 Hz. That fits a wired LAN comfortably. On slower links the silent slowdown takes over.
 
 ### 5.9 Log record and telemetry (pub/sub, best effort)
-- `log_record`: `timestamp_ns (wall)`, `level`, `logger`, `message`. The Visualizer shows these in its log panel, tagged with the driver id.
+- `log_record`: `timestamp_ns (wall)`, `level`, `logger`, `message`. The Workbench shows these in its log panel, tagged with the driver id.
 - `telemetry`: prefetch fill level, plug-in memory, cumulative timings. It carries no scene or sensor data.
 
 ### 5.10 Not yet in the catalogue
@@ -319,7 +319,7 @@ Deliberately left out of iteration 1, but expected later:
 
 | Message | Why it's deferred |
 |---|---|
-| `scene_state` query (full scene at the current step) | Needed for a Visualizer that reconnects mid-run. Re-synchronisation is out of scope (A-16). |
+| `scene_state` query (full scene at the current step) | Needed for a Workbench that reconnects mid-run. Re-synchronisation is out of scope (A-16). |
 | `camera_frame` (sensor state) | Live camera images are out of scope (D-08). |
 | Ground-truth stream for side-by-side comparison | Close to evaluation, which is postponed. The Driver could publish ground truth as its own entity group later without protocol changes. |
 | Interactive requests to the vehicle model (for example "explain this object") | No use case yet |
@@ -345,7 +345,7 @@ The service thread reads `phase` and the counters from atomics that the step exe
 stateDiagram-v2
     [*] --> unbound
     unbound --> connected: connect
-    connected --> unbound: disconnect / Visualizer gone
+    connected --> unbound: disconnect / Workbench gone
     connected --> loading: load
     loading --> connected: load failed
     loading --> run: load ok
@@ -358,19 +358,19 @@ stateDiagram-v2
     }
     run --> loading: load (restart or plug-in reload, step 0, empty scene)
     run --> connected: unload
-    run --> unbound: disconnect / Visualizer gone (implicit unload)
+    run --> unbound: disconnect / Workbench gone (implicit unload)
 ```
 
 `describe` is answered in every state. In every bound state, `connect` from another session is answered with `busy`.
 
 **Requests per state:**
 
-| State | `step k` | `load` | `unload` | `disconnect` / Visualizer gone |
+| State | `step k` | `load` | `unload` | `disconnect` / Workbench gone |
 |---|---|---|---|---|
 | `unbound`, `connected` | `out_of_order` (no run) | `connected` only | `ok` (no-op) | → `unbound` |
 | `loading` | `out_of_order` | deferred until the load finishes, then applied | deferred, then applied | deferred: the load finishes, is unloaded, then → `unbound` |
 | `ready` | executes if `k == next_step`; cached retry if `k == next_step − 1` (§6.2); else `out_of_order` | restarts the run | → `connected` | implicit unload, → `unbound` |
-| `stepping` | if `k` is the step being executed (a retry after a Visualizer timeout), the query is **held** and answered with the same result when the step finishes; the step runs and publishes once. Any other `k`: `out_of_order` | deferred until the step finishes | deferred until the step finishes | deferred until the step finishes, then implicit unload, → `unbound` |
+| `stepping` | if `k` is the step being executed (a retry after a Workbench timeout), the query is **held** and answered with the same result when the step finishes; the step runs and publishes once. Any other `k`: `out_of_order` | deferred until the step finishes | deferred until the step finishes | deferred until the step finishes, then implicit unload, → `unbound` |
 | `faulted` | the failed step's cached fault result for its own `k`, else `out_of_order` | plug-in reload (new instances), restarts at step 0 | → `connected` | implicit unload, → `unbound` |
 | `ended` | `end_of_data` (cached result) for every `k ≥ step_count` | restarts the run | → `connected` | implicit unload, → `unbound` |
 
@@ -380,19 +380,19 @@ stateDiagram-v2
 
 ### 6.2 Rules
 
-1. **One step in flight.** The Visualizer sends `step k` only after it has **committed** step `k−1`: its `step_result` arrived and its stream range is complete (§6.3). This is what makes the protocol lockstep.
+1. **One step in flight.** The Workbench sends `step k` only after it has **committed** step `k−1`: its `step_result` arrived and its stream range is complete (§6.3). This is what makes the protocol lockstep.
 2. **Strict ordering.** The Driver keeps `next_step`. A request with `k == next_step` executes. A request with `k == next_step − 1` returns the **cached** last result and **re-publishes** that step's cached stream messages with their original sequences (an idempotent retry). Any other `k` is answered with `out_of_order`.
-3. **The Visualizer owns time.** The Driver never reads wall-clock time for simulation logic. All time comes from `simulation_time_ns` and `delta_time_ns`, and the Visualizer alone decides when and by how much time advances, including the speed of a running simulation.
+3. **The Workbench owns time.** The Driver never reads wall-clock time for simulation logic. All time comes from `simulation_time_ns` and `delta_time_ns`, and the Workbench alone decides when and by how much time advances, including the speed of a running simulation.
 4. **Step 0** is sent right after a successful `load`. It covers `(−Δt, 0]`, so it delivers the samples at exactly `t = 0` ([04 §4.2a](04-scenario-and-dataset.md#42a-reference-timeline-framesavs)). Its stream creates the first entities (typically the ego vehicle and its sensors).
-5. **Inactivity timeout, not a step timeout.** A slow Driver, whether it's computing or publishing over a slow link, is a **silent slowdown**, never a failure (idea.md). The Visualizer's timer for the in-flight `load` or `step` measures **silence**: it restarts whenever anything arrives for that request (a `driver_status` heartbeat, §5.11; a scene stream message of the step; the reply). Only when **nothing** has arrived for `communication_timeout` (default 5 s, `visualizer.yaml` → `lockstep`, [01 §7](01-system-architecture.md#7-configuration)) is it a communication failure (§7).
+5. **Inactivity timeout, not a step timeout.** A slow Driver, whether it's computing or publishing over a slow link, is a **silent slowdown**, never a failure (idea.md). The Workbench's timer for the in-flight `load` or `step` measures **silence**: it restarts whenever anything arrives for that request (a `driver_status` heartbeat, §5.11; a scene stream message of the step; the reply). Only when **nothing** has arrived for `communication_timeout` (default 5 s, `workbench.yaml` → `lockstep`, [01 §7](01-system-architecture.md#7-configuration)) is it a communication failure (§7).
    - A long step is shown, not punished. After `long_step_notice` (default 2 s) the status bar shows what the Driver reports, for example *"Driver busy: vehicle_model.step, 12 s"* or *"publishing 18 MB"*. The simulation stays `running`.
    - There's no special grace period for the first step after a load: warm-up sends heartbeats like any other phase.
    - Zenoh query timeouts are only a backstop (10 min for `load`, 60 s for `step`). The inactivity timer cancels the query earlier when the Driver goes silent.
-6. **End of data:** the last step, `step_count − 1`, returns `end_of_data` after its stream is complete. It has full content (it covers the last frame) and is committed like any other step. The Visualizer stops the clock.
+6. **End of data:** the last step, `step_count − 1`, returns `end_of_data` after its stream is complete. It has full content (it covers the last frame) and is committed like any other step. The Workbench stops the clock.
 
 ### 6.3 Scene stream sequencing and commit
 - The Driver numbers every scene stream message with a **stream sequence** that starts at 0 after each `load` and increases by one per message, across all scene topics.
-- `step_result k` carries `[stream_first, stream_end)`. Zenoh doesn't order messages across topics, or replies against publications, so the Visualizer's `scene_stream` stages incoming messages by sequence and commits step `k` only when the reply **and** every sequence in the range have arrived. It then applies them in sequence order ([03 §4.3](03-simulation-core.md#43-apply_resultk)).
+- `step_result k` carries `[stream_first, stream_end)`. Zenoh doesn't order messages across topics, or replies against publications, so the Workbench's `scene_stream` stages incoming messages by sequence and commits step `k` only when the reply **and** every sequence in the range have arrived. It then applies them in sequence order ([03 §4.3](03-simulation-core.md#43-apply_resultk)).
 - Messages for future steps (a fast Driver) stay staged. Duplicates from a retry are dropped by sequence.
 - Stream messages that keep arriving count as activity (§6.2). If the reply is in but sequences of the range are still missing and **nothing** has arrived for `communication_timeout`, it's a communication failure, `stream_incomplete` (§7).
 
@@ -413,19 +413,19 @@ The clock ([03](03-simulation-core.md)) tells the coordinator when a tick is *du
 | Driver reappears (new liveliness) | Liveliness watch | Status = `available (stale)`. The user must **reconnect and restart the scenario**, because mid-run re-synchronisation is out of scope. |
 | `model_fault` / `perception_fault` | `step_result.status` | Pause and show the fault message. The user can **reload the plug-in** (re-sends `load`, which restarts from step 0 with an empty scene) or stop. |
 | `data_error` (corrupt pack chunk, oversized message) | `step_result.status` | Pause and show the error |
-| Visualizer disappears | Driver watches the Visualizer liveliness | Driver unloads the run and returns to `unbound` |
+| Workbench disappears | Driver watches the Workbench liveliness | Driver unloads the run and returns to `unbound` |
 
-**Late results after a pause on silence:** when the Visualizer pauses because the Driver went silent, it keeps staging the reply and stream messages of the in-flight step `k`. If step `k` completes before the user acts, *Retry* commits it without re-sending, and *Resume* continues from there. A retry sent while the Driver is still executing `k` is held and answered once (§6.1), so a slow step never runs twice. Replies and stream messages for any other step index are dropped.
+**Late results after a pause on silence:** when the Workbench pauses because the Driver went silent, it keeps staging the reply and stream messages of the in-flight step `k`. If step `k` completes before the user acts, *Retry* commits it without re-sending, and *Resume* continues from there. A retry sent while the Driver is still executing `k` is held and answered once (§6.1), so a slow step never runs twice. Replies and stream messages for any other step index are dropped.
 
 A paused simulation keeps rendering. The user can still move the camera and inspect entities while the simulation is paused.
 
 ### 7.1 With a Driver in debug mode
-When `describe` reports `debug_mode.enabled` ([05 §8](05-driver.md#8-debug-mode)), silence usually means a breakpoint: it freezes the whole process, heartbeats included. The Visualizer then changes two rows of the table above:
+When `describe` reports `debug_mode.enabled` ([05 §8](05-driver.md#8-debug-mode)), silence usually means a breakpoint: it freezes the whole process, heartbeats included. The Workbench then changes two rows of the table above:
 
 | Failure | Normal Driver | Driver in debug mode |
 |---|---|---|
 | Driver silent / stream incomplete | Pause after `communication_timeout` of silence | **No pause.** The status bar shows *"Waiting for Driver (debug mode), 42 s"*. The simulation stays `running` and resumes on its own when the step completes. *Stop* is still available. |
-| Driver liveliness lost | Pause, status `disconnected` | Status *"Driver suspended?"*, and the Visualizer keeps waiting. If the liveliness token reappears, the pending step completes normally. If the Driver process really died, the user presses *Stop*. |
+| Driver liveliness lost | Pause, status `disconnected` | Status *"Driver suspended?"*, and the Workbench keeps waiting. If the liveliness token reappears, the pending step completes normally. If the Driver process really died, the user presses *Stop*. |
 
 On the Driver side, debug mode opens Zenoh with a long lease (`debug_mode.lease_ms`, default 1 h), so a process frozen at a breakpoint doesn't drop the connection. Neither side declares the other gone while the other side is frozen.
 

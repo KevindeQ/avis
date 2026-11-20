@@ -1,6 +1,6 @@
 # 03 — Simulation Core
 
-Covers the virtual clock, the fixed-timestep tick loop in the Visualizer, time scaling, silent slowdown, render interpolation, and the determinism rules that apply to both applications.
+Covers the virtual clock, the fixed-timestep tick loop in the Workbench, time scaling, silent slowdown, render interpolation, and the determinism rules that apply to both applications.
 
 ## Code placement
 
@@ -9,17 +9,17 @@ Covers the virtual clock, the fixed-timestep tick loop in the Visualizer, time s
 | Virtual clock facade (`basic_virtual_clock`, `virtual_clock_state`) | `avis` | `AVIS_LIB` | `include/avis/virtual_clock*.h` (existing) |
 | Finite state machine | `avis` | `AVIS_LIB` | `include/avis/finite_state_machine.h` (existing) |
 | Simulation time types (`simulation_duration`, `step_index`), clock state machine | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/time.h`, `clock.h` |
-| Tick loop, `apply_result`, interpolation anchor publishing | `avis::visualizer` | `AVIS_VISUALIZER` | `apps/visualizer/simulation/simulation_thread.*` |
-| Render interpolation | `avis::visualizer` | `AVIS_VISUALIZER` | `apps/visualizer/rendering/` |
+| Tick loop, `apply_result`, interpolation anchor publishing | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/simulation/simulation_thread.*` |
+| Render interpolation | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/rendering/` |
 
 ## 1. Requirements (from idea.md)
 
-- The Visualizer main loop is based on a **virtual clock**, for determinism across runs.
+- The Workbench main loop is based on a **virtual clock**, for determinism across runs.
 - **Fixed timestep** with a configurable `delta_time`.
 - Runs at wall-clock speed, or **slower/faster** on request. **No rewind.**
 - Frame rendering and simulation ticks are **independent**. Poses are **interpolated** for frames between ticks.
 - If the Driver can't keep up, the clock **silently slows down** to stay deterministic.
-- The Visualizer can **start and pause** the simulation.
+- The Workbench can **start and pause** the simulation.
 
 ## 2. Time representation
 
@@ -115,14 +115,14 @@ loop:
 ### 4.3 `apply_result(k)`
 On the simulation thread, in a fixed order:
 1. Apply the step's scene stream messages **in stream-sequence order** ([02 §6.3](02-communication.md#63-scene-stream-sequencing-and-commit)): entity creations and deletions, transforms and vehicle states, properties, belief geometry chunks and lidar sweeps ([08 §3.1](08-scene-management.md#31-driver-entities)). Driver entity ids map to scene entities through the `driver_entity` index.
-2. Run the scene representation, which updates the mesh and material components for display shapes, belief geometry and lidar sweeps ([12 §9](12-visualizer.md#9-scene-representation)).
+2. Run the scene representation, which updates the mesh and material components for display shapes, belief geometry and lidar sweeps ([12 §9](12-workbench.md#9-scene-representation)).
 3. Update the scene graph's world transforms.
 4. Publish the snapshot ([08 §6](08-scene-management.md#6-simulation--render-synchronisation-snapshots)).
 
-The Visualizer adds no simulation content of its own: everything in the scene except its helpers (grid, axes, sun) comes from the Driver.
+The Workbench adds no simulation content of its own: everything in the scene except its helpers (grid, axes, sun) comes from the Driver.
 
 ### 4.4 Presentation-only republish
-Some UI commands change only what is shown, not the simulation: selection, visibility, helper toggles, representation settings, `visualization` edits and *Reset* (the full list is in [12 §4.1](12-visualizer.md#41-presentation-commands)). They work in **every** clock state, including `paused` and `stopped`, and must not wait for the next step.
+Some UI commands change only what is shown, not the simulation: selection, visibility, helper toggles, representation settings, `visualization` edits and *Reset* (the full list is in [12 §4.1](12-workbench.md#41-presentation-commands)). They work in **every** clock state, including `paused` and `stopped`, and must not wait for the next step.
 - The simulation thread applies the command and re-runs the scene representation for the affected entities only. A lidar recolour, for example, produces new mesh versions ([08 §5.2](08-scene-management.md#52-cpu-ownership-and-versions)). It then marks the snapshot dirty.
 - After draining the queue, a dirty snapshot is rebuilt with `make_snapshot` and republished. The rebuild is **coalesced**: at most one presentation republish per 16 ms (about 60 Hz), so dragging a slider doesn't rebuild on every event.
 - A republish keeps the step fields **unchanged**: `step`, `time_previous`, `time_current`, the time anchor, and every `world_previous` / `world_current`. (Pause, single step and resume use the same republish path but change the anchor, §5.2.) The `previous_world` cache isn't rewritten, because no tick happened. Interpolation is therefore unaffected: nothing moves and nothing jumps.
@@ -179,7 +179,7 @@ Interpolation per entity:
 | Sensor samples selected by integer timestamp intervals `(t_{k-1}, t_k]` | Driver replay |
 | Results must not depend on thread timing. Parallel work (Driver work on the parallel scheduler, threads a plug-in creates itself) combines results in a fixed order, for example by index | Driver, plug-ins |
 | Jolt Physics: built with `JPH_CROSS_PLATFORM_DETERMINISTIC`, fixed step = `delta_time` (substeps fixed), bodies added in deterministic order | Shadow vehicle |
-| World-state diffs are published in a stable order (entities sorted by `entity_id`), and the Visualizer applies them in stream-sequence order | Driver scene publisher, Visualizer `apply_result` |
+| World-state diffs are published in a stable order (entities sorted by `entity_id`), and the Workbench applies them in stream-sequence order | Driver scene publisher, Workbench `apply_result` |
 | Floating-point environment: default rounding, `/fp:precise` | Both |
 | Containers iterated for simulation logic must have deterministic order (no iteration over `unordered_map` for logic) | Both |
 

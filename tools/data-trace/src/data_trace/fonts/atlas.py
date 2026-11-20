@@ -1,5 +1,5 @@
 """
-Bakes a font into the label atlas of the Visualizer (design doc 08 §8.1, 13 §5): two bitmaps, at 1x and 2x, of white
+Bakes a font into the label atlas of the Workbench (design doc 08 §8.1, 13 §5): two bitmaps, at 1x and 2x, of white
 glyphs whose alpha is their coverage, and one JSON file of glyph metrics shared by both.
 
 Everything is rasterised at 2x on cells aligned to even pixels, and the 1x bitmap is the 2x one reduced by 2, so the

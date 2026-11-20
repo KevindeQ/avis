@@ -2,7 +2,7 @@
 #define AVIS_SCENE_COMPONENTS_VIEWING_H
 
 // Viewing aids (docs/design/08-scene-management.md §8): labels, trails and update stamps. The scene library keeps the
-// data; the Visualizer's scene representation turns labels and trails into meshes.
+// data; the Workbench's scene representation turns labels and trails into meshes.
 
 #include "avis/scene/types.h"
 #include "avis/simulation/time.h"
@@ -70,7 +70,7 @@ namespace avis::scene::components
         friend bool operator==(const update_time&, const update_time&) = default;
     };
 
-    // When the Driver last created or changed the entity, per kind of change. Written by the Visualizer's scene_stream.
+    // When the Driver last created or changed the entity, per kind of change. Written by the Workbench's scene_stream.
     struct update_stamp
     {
         update_time created;

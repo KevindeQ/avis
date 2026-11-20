@@ -180,7 +180,7 @@ namespace avis::scene
 
         // ---- environment ----
 
-        // Copied into every snapshot. A presentation setting: the Visualizer sets it from the scenario (D-42).
+        // Copied into every snapshot. A presentation setting: the Workbench sets it from the scenario (D-42).
         void set_environment(const environment_settings& environment);
         const environment_settings& environment() const noexcept;
 

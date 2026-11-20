@@ -6,51 +6,51 @@
 |---|---|---|---|
 | Error type `avis::error`, `avis::result<T>` | `avis` | `AVIS_LIB` | `include/avis/error.h` |
 | Logging facade | `avis::log` | `AVIS_LIB` | `include/avis/log.h` |
-| Visualizer process (controller, threads, configuration loading, scene stream receiver) | `avis::visualizer` | `AVIS_VISUALIZER` | `apps/visualizer/` |
+| Workbench process (controller, threads, configuration loading, scene stream receiver) | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/` |
 | Driver process (service, step executor, world state, scene publisher, configuration loading) | `avis::driver` | `AVIS_DRIVER` | `apps/driver/` |
 
 ## 1. Context
 
 ```mermaid
 flowchart LR
-    user(["Developer"]) -- "opens, edits, saves runs; controls simulation; inspects" --> visualizer
+    user(["Developer"]) -- "opens, edits, saves runs; controls simulation; inspects" --> workbench
     subgraph host_a["Workstation with GPU"]
-        visualizer["Visualizer<br/>Qt Quick + D3D12"]
+        workbench["Workbench<br/>Qt Quick + D3D12"]
     end
     subgraph host_b["Compute server or same workstation"]
         driver["Driver<br/>vehicle-model host"]
         pack[("Sequence pack<br/>sensor streams, poses, boxes")]
         plugins[["User plug-ins<br/>vehicle model, perception"]]
     end
-    visualizer -->|"Zenoh queries: describe, connect, load, step"| driver
-    driver -->|"Zenoh pub/sub: scene stream"| visualizer
+    workbench -->|"Zenoh queries: describe, connect, load, step"| driver
+    driver -->|"Zenoh pub/sub: scene stream"| workbench
     driver --- pack
     driver --- plugins
     raw[("Raw KITTI-360")] -- "tools/kitti360-pack" --> pack
 ```
 
-The Visualizer controls the run and time, and the Driver tells the Visualizer what the scene looks like. **Only the Driver reads datasets.** Everything the Visualizer shows arrives as scene stream messages ([02 §5.8](02-communication.md#58-scene-stream)).
+The Workbench controls the run and time, and the Driver tells the Workbench what the scene looks like. **Only the Driver reads datasets.** Everything the Workbench shows arrives as scene stream messages ([02 §5.8](02-communication.md#58-scene-stream)).
 
 ## 2. Responsibilities
 
-### 2.1 Visualizer: purpose and tasks
-The Visualizer is the application a user works in to **open, edit and save a simulation run, connect to a Driver, control the simulation and view the results**. It is **agnostic to the vehicle model**: it doesn't interpret lidar data into a world, doesn't know where a vehicle can drive, and can't read KITTI-360 data. It renders an internal scene that the Driver fills through messages.
+### 2.1 Workbench: purpose and tasks
+The Workbench is the application a user works in to **open, edit and save a simulation run, connect to a Driver, control the simulation and view the results**. It is **agnostic to the vehicle model**: it doesn't interpret lidar data into a world, doesn't know where a vehicle can drive, and can't read KITTI-360 data. It renders an internal scene that the Driver fills through messages.
 
 | Task | How |
 |---|---|
 | Open, edit and save a simulation run | A scenario file ([04 §2](04-scenario-and-dataset.md#2-scenario-file)). Editing means selecting the data source and input sensors (from the Driver's catalogue, [02 §5.2](02-communication.md#52-describe)), the plug-ins and their parameters, and the timestep. Editing is possible only while the simulation isn't running. |
-| Find and connect to a Driver | Zenoh scouting started by the Visualizer, then `describe` and `connect` ([02 §2](02-communication.md#2-zenoh-topology-and-discovery)) |
-| Own the virtual clock and control the simulation | Start, pause, single-step, stop and speed. The Visualizer tells the Driver when and by how much time advances with `step` messages ([03](03-simulation-core.md)). |
+| Find and connect to a Driver | Zenoh scouting started by the Workbench, then `describe` and `connect` ([02 §2](02-communication.md#2-zenoh-topology-and-discovery)) |
+| Own the virtual clock and control the simulation | Start, pause, single-step, stop and speed. The Workbench tells the Driver when and by how much time advances with `step` messages ([03](03-simulation-core.md)). |
 | Keep the active scene | The scene starts **empty** at the start of a run. Scene stream messages create and delete entities, move them and update their properties, geometry and sensor state ([02 §5.8](02-communication.md#58-scene-stream)). |
-| Render the scene | The scene-agnostic renderer ([11](11-renderer.md)) draws the meshes that the scene representation derives from the streamed content ([12 §9](12-visualizer.md#9-scene-representation)) |
-| Inspect the scene | A tree view of all entities, an entity inspector (selection synchronised with the tree), and a free-fly and a follow camera ([12 §5](12-visualizer.md#5-camera), [12 §6](12-visualizer.md#6-panels-and-controls)) |
+| Render the scene | The scene-agnostic renderer ([11](11-renderer.md)) draws the meshes that the scene representation derives from the streamed content ([12 §9](12-workbench.md#9-scene-representation)) |
+| Inspect the scene | A tree view of all entities, an entity inspector (selection synchronised with the tree), and a free-fly and a follow camera ([12 §5](12-workbench.md#5-camera), [12 §6](12-workbench.md#6-panels-and-controls)) |
 
 ### 2.2 Driver: purpose and tasks
-The Driver hosts the user's autonomous-driving code. It replays the selected sensor data, runs perception and the vehicle model, simulates the shadow vehicle, keeps the **world state** it knows about (vehicles, sensors, perceived objects, the vehicle model's belief), and streams the changes to the Visualizer ([05](05-driver.md)).
+The Driver hosts the user's autonomous-driving code. It replays the selected sensor data, runs perception and the vehicle model, simulates the shadow vehicle, keeps the **world state** it knows about (vehicles, sensors, perceived objects, the vehicle model's belief), and streams the changes to the Workbench ([05](05-driver.md)).
 
 ### 2.3 Split of concerns
 
-| Concern | Visualizer | Driver |
+| Concern | Workbench | Driver |
 |---|---|---|
 | Simulation clock, step authority and speed | **Owner** | Follower (steps only on request) |
 | Scenario file (YAML) | **Owner**: opens, edits, saves, sends the Driver section with `load_scenario` | Receives its configuration |
@@ -67,17 +67,17 @@ The Driver hosts the user's autonomous-driving code. It replays the selected sen
 Supported topologies:
 
 1. **Single machine.** Both processes are on one Windows 11 PC. Zenoh runs in peer mode over loopback.
-2. **Distributed.** The Visualizer runs on a GPU workstation and the Driver on a compute server, on the same LAN. Zenoh uses peer mode with multicast scouting, or client/router mode with explicit endpoints when multicast is blocked.
+2. **Distributed.** The Workbench runs on a GPU workstation and the Driver on a compute server, on the same LAN. Zenoh uses peer mode with multicast scouting, or client/router mode with explicit endpoints when multicast is blocked.
 
-Only the Driver's host needs the sequence packs (a local copy or a network share). The Visualizer needs no dataset at all.
+Only the Driver's host needs the sequence packs (a local copy or a network share). The Workbench needs no dataset at all.
 
-Multiple independent simulations can share a network. Each Visualizer instance generates a **session id**, binds one Driver to it, and every session-scoped key expression is prefixed with it ([02 §3](02-communication.md#3-key-expressions)).
+Multiple independent simulations can share a network. Each Workbench instance generates a **session id**, binds one Driver to it, and every session-scoped key expression is prefixed with it ([02 §3](02-communication.md#3-key-expressions)).
 
 > Iteration 1 supports exactly **one Driver per session**, hosting one shadow vehicle. The protocol carries a `driver_id` so that more drivers can be added later.
 
 ## 4. Process internals
 
-### 4.1 Visualizer
+### 4.1 Workbench
 
 ```mermaid
 flowchart TB
@@ -123,8 +123,8 @@ flowchart TB
 |---|---|---|
 | Qt GUI thread | Qt | QML, input events, UI models. It never blocks on simulation or GPU work. |
 | Qt render thread | Qt | Renders the Qt Quick scene with Qt's own D3D12 device. The `QQuickRhiItem` renderer displays the latest Avis frame. |
-| Simulation thread (pool) | Visualizer | Owns the EnTT registry, scenario state and virtual clock. Runs the tick loop, talks to the Driver through the lockstep coordinator, and applies committed scene stream steps. |
-| Avis frame chain (no thread of its own) | Visualizer | A sender chain, re-armed every frame, that runs its stages on parallel workers and resumes on GPU completions, which the Visualizer delivers by calling the RHI's `rhi::completion_driver::poll_completions()` from Qt's event loop ([09 §5.2](09-rhi.md#52-driving-completions), frame pacing in [17](17-graphics-frames-and-transfers.md)). It uses the Avis D3D12 device (`render_hardware_interface`), extracts the latest snapshot, interpolates, builds and executes the render graph, and writes into the shared texture ring. Nothing ever blocks waiting for the GPU. |
+| Simulation thread (pool) | Workbench | Owns the EnTT registry, scenario state and virtual clock. Runs the tick loop, talks to the Driver through the lockstep coordinator, and applies committed scene stream steps. |
+| Avis frame chain (no thread of its own) | Workbench | A sender chain, re-armed every frame, that runs its stages on parallel workers and resumes on GPU completions, which the Workbench delivers by calling the RHI's `rhi::completion_driver::poll_completions()` from Qt's event loop ([09 §5.2](09-rhi.md#52-driving-completions), frame pacing in [17](17-graphics-frames-and-transfers.md)). It uses the Avis D3D12 device (`render_hardware_interface`), extracts the latest snapshot, interpolates, builds and executes the render graph, and writes into the shared texture ring. Nothing ever blocks waiting for the GPU. |
 | Parallel workers (`exec::static_thread_pool`, owned by the runtime) | Avis library | Short parallel work: command recording, PSO creation, asset decode ([15](15-parallel-scheduler.md), [10 §7](10-render-graph.md#7-execution-phase)) |
 | IO threads (pool) | Avis library | `io_context::run()`: async IO completions ([07](07-io-layer.md)) |
 | Zenoh threads | zenoh-c | Network IO. Callbacks only enqueue into lock-free queues that the simulation thread drains. |
@@ -175,7 +175,7 @@ sequenceDiagram
 
 ## 6. Error handling policy
 
-The idea document asks for robustness: the Visualizer must **never crash** because of the Driver or a user plug-in.
+The idea document asks for robustness: the Workbench must **never crash** because of the Driver or a user plug-in.
 
 ### 6.1 Rules
 
@@ -183,7 +183,7 @@ The idea document asks for robustness: the Visualizer must **never crash** becau
 2. **Exceptions** are reserved for unrecoverable conditions where continuing is unsafe or meaningless: GPU device removal, out of memory, invariant violations, failed startup capability checks. They are caught at thread boundaries (top of each thread's loop). There they're logged and turned into a controlled shutdown or a fatal error dialog. They never cause an unhandled termination.
 3. In **sender/receiver** pipelines, errors travel on the `set_error` channel ([07 §5](07-io-layer.md#5-error-propagation)). At the boundary where a sender is consumed, the error becomes a `std::expected` or an exception, following rules 1 and 2.
 4. **Plug-in boundaries** are exception- and SEH-firewalled in the Driver ([05 §6](05-driver.md#6-fault-isolation)).
-5. **Process boundary**: a Driver crash shows up as lost liveliness or as silence (no heartbeat, stream message or reply for `communication_timeout`). A slow Driver is never a failure: it slows the clock down silently. The Visualizer pauses the simulation ([02 §7](02-communication.md#7-failure-handling)).
+5. **Process boundary**: a Driver crash shows up as lost liveliness or as silence (no heartbeat, stream message or reply for `communication_timeout`). A slow Driver is never a failure: it slows the clock down silently. The Workbench pauses the simulation ([02 §7](02-communication.md#7-failure-handling)).
 6. **Programming errors** (a caller breaking a documented precondition, such as a stale handle passed to a recording call) are checked with `AVIS_CHECK(logger, condition, message)` from the private header `lib/avis/detail/check.h`. It yields the condition, so the caller can skip the call. Debug builds log at `critical` and call the assertion handler, which breaks into the debugger or aborts. Release builds log at `error` and carry on where the design allows it. Tests install a recording handler with `avis::detail::set_assertion_handler` to check an assertion without a death test. Layers may wrap it with their logger name, for example `AVIS_RHI_CHECK` ([09 §19.5](09-rhi.md#195-testing-hooks)).
 
 ### 6.2 Error type
@@ -210,7 +210,7 @@ namespace avis
 
 ### 6.3 Severity mapping
 
-| Situation | Mechanism | Visualizer reaction |
+| Situation | Mechanism | Workbench reaction |
 |---|---|---|
 | Scenario YAML invalid | `expected` | Error panel with line/column, scenario not loaded |
 | Data source or sensor not available on the Driver | `load_scenario` status | Load refused, message shown |
@@ -227,7 +227,7 @@ Configuration is separate from scenarios. Scenarios are portable and shared betw
 
 | File | Location | Contents |
 |---|---|---|
-| `visualizer.yaml` | Next to the executable, deployed by the build from `data/visualizer.yaml` (overridable with `--configuration`) | Zenoh configuration (including the scouting timeout), lockstep settings (`lockstep: { communication_timeout: 5s, long_step_notice: 2s }`, [02 §6.2](02-communication.md#62-rules)), render settings (frames in flight, debug layer, GBV), runtime settings (IO threads, parallel workers, pool capacity), UI preferences, recent scenarios |
+| `workbench.yaml` | Next to the executable, deployed by the build from `data/workbench.yaml` (overridable with `--configuration`) | Zenoh configuration (including the scouting timeout), lockstep settings (`lockstep: { communication_timeout: 5s, long_step_notice: 2s }`, [02 §6.2](02-communication.md#62-rules)), render settings (frames in flight, debug layer, GBV), runtime settings (IO threads, parallel workers, pool capacity), UI preferences, recent scenarios |
 | `driver.yaml` | Next to the executable or `--configuration` | Dataset roots, Zenoh configuration, `driver_id`, plug-in search paths, runtime settings (IO threads, parallel workers), log level |
 
 Example `driver.yaml`:
@@ -244,7 +244,7 @@ zenoh:
   listen: []
   scouting:
     multicast: true                         # answer scouting requests
-    autoconnect: []                         # never initiate; the Visualizer scouts and connects
+    autoconnect: []                         # never initiate; the Workbench scouts and connects
 runtime:
   io_threads: 2                             # the Driver issues many prefetch reads (07 §3.1)
   parallel_workers: 0                       # 0 = max(1, hardware_concurrency - 2)
@@ -259,16 +259,16 @@ watchdog:
   hang_dump_after: 60s                      # minidump when one plug-in call runs this long (05 §6); off in debug mode
 ```
 
-Command-line flags override configuration values (`--configuration`, `--driver-id`, `--log-level` for both; `--debug-layer`, `--gpu-validation` for the Visualizer; `--debug` for the Driver). The Driver has no session flag: it waits to be discovered and connected ([02 §2](02-communication.md#2-zenoh-topology-and-discovery)).
+Command-line flags override configuration values (`--configuration`, `--driver-id`, `--log-level` for both; `--debug-layer`, `--gpu-validation` for the Workbench; `--debug` for the Driver). The Driver has no session flag: it waits to be discovered and connected ([02 §2](02-communication.md#2-zenoh-topology-and-discovery)).
 
 ## 8. Startup and shutdown
 
-**Visualizer startup:**
-1. Parse the command line and load `visualizer.yaml`.
+**Workbench startup:**
+1. Parse the command line and load `workbench.yaml`.
 2. `avis::runtime` initialises logging, the default thread pool, the IO context and the parallel pool behind `stdexec::get_parallel_scheduler()` ([14](14-library-runtime.md), [06](06-thread-pool.md), [15](15-parallel-scheduler.md)).
 3. Force Qt Quick onto the D3D12 backend (`QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D12)`) and create the QML engine.
-4. When the Qt scene graph is initialised, read Qt's adapter LUID and create the Avis RHI device **on the same adapter** ([12 §3](12-visualizer.md#3-viewport-integration-qquickrhiitem--shared-handles)). Run the capability checks, and fail with a dialog if they don't pass.
+4. When the Qt scene graph is initialised, read Qt's adapter LUID and create the Avis RHI device **on the same adapter** ([12 §3](12-workbench.md#3-viewport-integration-qquickrhiitem--shared-handles)). Run the capability checks, and fail with a dialog if they don't pass.
 5. Load shaders (async IO) and create pipelines (in parallel on the parallel scheduler), then start the renderer's frame chain.
-6. Start the simulation thread on the pool and open the Zenoh session, declaring the Visualizer liveliness token. Driver discovery (scouting) runs when the user opens *Connect Driver*, or automatically at startup to reconnect the last used Driver.
+6. Start the simulation thread on the pool and open the Zenoh session, declaring the Workbench liveliness token. Driver discovery (scouting) runs when the user opens *Connect Driver*, or automatically at startup to reconnect the last used Driver.
 
 **Shutdown** happens in reverse: stop the simulation (sending `unload` and `disconnect` to the Driver), stop the frame chain (request stop on its async scope and wait until it has drained), wait for the GPU to idle (`wait_idle`), destroy the RHI, close Zenoh, then destroy `avis::runtime`. Each component stops its own pool threads and async work first (simulation thread, frame chain). The runtime then stops the parallel pool and IO, and runs the pool's signal-all-then-join-all backstop ([14 §4.2](14-library-runtime.md#42-destruction)).

@@ -1,6 +1,6 @@
 # 08 — Scene Management
 
-> **Status:** implemented in [task 10](../tasks/10-scene-management.md) (2026-11-01), apart from the Visualizer's parts (the scene stream, the representation, the UI models; [12](12-visualizer.md)). The sections below describe the code, with **As implemented** notes where it departs from the first draft.
+> **Status:** implemented in [task 10](../tasks/10-scene-management.md) (2026-11-01), apart from the Workbench's parts (the scene stream, the representation, the UI models; [12](12-workbench.md)). The sections below describe the code, with **As implemented** notes where it departs from the first draft.
 
 ## Code placement
 
@@ -12,8 +12,8 @@
 | Snapshots (`snapshot`, `snapshot_buffer`) | `avis::scene` | `AVIS_LIB` | `include/avis/scene/snapshot.h` |
 | Viewing aids: `aabb`, world bounds, label formatting, trail sampling, update stamps, statistics (§8) | `avis::scene` | `AVIS_LIB` | `include/avis/scene/bounds.h`, `statistics.h`, components in `include/avis/scene/components/`; `lib/avis/scene/labels.cpp`, `trails.cpp` |
 | Simulation time types the scene uses (`simulation_duration`, `step_index`, `time_anchor`) | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/time.h`: the types only; the clock's state machine belongs to the simulation core ([03 §2](03-simulation-core.md)) |
-| Label and trail meshes, staleness (§8.1, §8.2, §8.4) | `avis::visualizer::representation` | `AVIS_VISUALIZER` | `apps/visualizer/representation/` |
-| UI models for tree and inspector | `avis::visualizer` | `AVIS_VISUALIZER` | `apps/visualizer/ui/` |
+| Label and trail meshes, staleness (§8.1, §8.2, §8.4) | `avis::workbench::representation` | `AVIS_WORKBENCH` | `apps/workbench/representation/` |
+| UI models for tree and inspector | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/ui/` |
 
 ## 1. Requirements (from idea.md)
 - Hold and track all entities in a scene, based on an **ECS**, using **EnTT 4.0.0**.
@@ -22,7 +22,7 @@
 - A **separate scene graph** for positional relations and **world-transform propagation**.
 - Simulation → renderer synchronisation through a **snapshot with double-buffering semantics**.
 
-Namespace `avis::scene`. It's generic: no KITTI-360 or Driver knowledge. In the Visualizer, almost every entity is created from the Driver's scene stream ([02 §5.8](02-communication.md#58-scene-stream)), and the Visualizer layer maps those messages onto the components below (§3.1).
+Namespace `avis::scene`. It's generic: no KITTI-360 or Driver knowledge. In the Workbench, almost every entity is created from the Driver's scene stream ([02 §5.8](02-communication.md#58-scene-stream)), and the Workbench layer maps those messages onto the components below (§3.1).
 
 ## 2. Structure
 
@@ -60,10 +60,10 @@ classDiagram
 ```
 
 - The diagram is an overview; the full interface is in §9.
-- `scene` owns one `entt::registry` and one `scene_graph`. Only the **simulation thread** touches them ([01 §4.1](01-system-architecture.md#41-visualizer)).
+- `scene` owns one `entt::registry` and one `scene_graph`. Only the **simulation thread** touches them ([01 §4.1](01-system-architecture.md#41-workbench)).
 - The **scene graph is the source of truth for transforms**. ECS entities hold a `node_reference` component pointing at their graph node, and each graph node stores its `entt::entity`. That two-way link is kept consistent by `scene`; clients never manipulate the graph directly for entities.
 - Entities without a spatial meaning (scenario settings, environment) have no node.
-- **`scene` keeps an id index** (`identity.id → entt::entity`) for every entity with an `identity`, Driver entities and Visualizer helpers alike. `find(id)` resolves picking results (`render_instance::object_id`) and UI selections (tree, inspector) without knowing where an entity came from. The Visualizer's `driver_entity_index` (§3.1) only maps the Driver's `entity_id`s and is kept in step with it.
+- **`scene` keeps an id index** (`identity.id → entt::entity`) for every entity with an `identity`, Driver entities and Workbench helpers alike. `find(id)` resolves picking results (`render_instance::object_id`) and UI selections (tree, inspector) without knowing where an entity came from. The Workbench's `driver_entity_index` (§3.1) only maps the Driver's `entity_id`s and is kept in step with it.
 - **Destruction reports the subtree.** `destroy_entity` destroys the entity's whole subtree and returns every destroyed entity, so callers that keep their own indices (the `driver_entity_index`, §3.1) can remove all of them, not only the root they asked for.
 - **Component lifetime.** Components that hold asset handles (`mesh`, `material`) release them when they are removed or their entity is destroyed: `scene` connects EnTT's `on_destroy` signals for these components to `asset_cache::release`, so no caller has to remember it.
 
@@ -73,7 +73,7 @@ All components are plain aggregates in `include/avis/scene/components/`. The **r
 
 | Component | Fields | Notes |
 |---|---|---|
-| `identity` | `object_id id`, `std::string name`, `entity_category category` | Stable id for UI selection: the Driver's `entity_id` for streamed entities, a reserved range for Visualizer helpers. `entt::entity` values are runtime-only. |
+| `identity` | `object_id id`, `std::string name`, `entity_category category` | Stable id for UI selection: the Driver's `entity_id` for streamed entities, a reserved range for Workbench helpers. `entt::entity` values are runtime-only. |
 | `represents` | `entity owner` | Marks a helper the representation created for another entity (box edges, a label, a trail). Picking it selects the owner, and the scene tree hides it (§9.2). |
 | `node_reference` | `node_handle node` | Link to the scene graph |
 | `previous_world` | `Eigen::Affine3f world` | The node's world transform at the end of the previous tick, for `render_instance::world_previous` (§6.3). Written by `scene`, never by clients. |
@@ -81,7 +81,7 @@ All components are plain aggregates in `include/avis/scene/components/`. The **r
 | ★ `material` | `std::vector<material_handle> materials` | One per mesh primitive, PBR metallic-roughness ([11 §3.3](11-renderer.md#33-materials-pbr-metallic-roughness)) |
 | ★ `vehicle` | `bool primary`, `vehicle_state state` (pose time, linear and angular velocity, acceleration, speed, steering angle) | Filled from `vehicle_state` messages. `primary` marks the vehicle of the vehicle model, the follow camera's default target. |
 | ★ `sensor` | `sensor_kind kind` (camera, lidar, gnss_imu) | A `sensor` entity from the Driver, mounted as a child node of its vehicle with the calibration extrinsic as the local pose. Intrinsics arrive as properties. |
-| `light` | `light_kind` (directional, point, spot), colour, intensity, range, cone angles, `bool casts_shadows` | The sun is a Visualizer helper set from the scenario's `visualization.environment` |
+| `light` | `light_kind` (directional, point, spot), colour, intensity, range, cone angles, `bool casts_shadows` | The sun is a Workbench helper set from the scenario's `visualization.environment` |
 | `driver_entity` | `entity_category category`, `avis::flags<driver_entity_flags> flags` | Marks an entity created by the Driver. Read-only in the UI. |
 | `display_shape` | `shape` (none, box, vehicle, axes, frustum), `Eigen::Vector3f extent`, colour, opacity, frustum angles and range | How the entity itself is drawn (`entity_update.display`, `transform_update.extent`). Semantic-free, but given mesh/material by the scene representation. The extent never becomes the entity node's scale (§4.3). |
 | `properties` | Ordered `key → {property_value, unit}` map | Driver properties for the inspector (`entity_properties`) |
@@ -91,12 +91,12 @@ All components are plain aggregates in `include/avis/scene/components/`. The **r
 | `visibility` | `bool visible`, `render_layer_mask layers` | UI toggles per entity or class |
 | `label` | `std::string text_template`, `Eigen::Vector3f anchor_offset`, `Eigen::Vector2f pixel_offset`, `label_style style` | A text label above the entity (§8.1). Added by the scene representation from its configuration, never by the Driver. |
 | `trail` | `trail_settings settings` (duration, spacing, colour, width), ring of `trail_sample` | The entity's recent path in world space (§8.2) |
-| `update_stamp` | `simulation_duration created`, `pose`, `properties`, `geometry`, each with its `step_index` | When the Driver last created or changed the entity, per kind of change (§8.4). Written by the Visualizer's `scene_stream`. |
+| `update_stamp` | `simulation_duration created`, `pose`, `properties`, `geometry`, each with its `step_index` | When the Driver last created or changed the entity, per kind of change (§8.4). Written by the Workbench's `scene_stream`. |
 
 Component reflection: every component the inspector shows declares its fields once, in a `reflection<T>` specialisation with a `constexpr` table of field names, units and readers (§9.7). The inspector UI is generated from it, so a new component needs no extra UI code. The `properties` component is shown as its own rows, grouped by the dotted keys.
 
 ### 3.1 Driver entities
-The Visualizer's `scene_stream` applies committed messages ([02 §6.3](02-communication.md#63-scene-stream-sequencing-and-commit)) through a `driver_entity_index` (`entity_id → entt::entity`):
+The Workbench's `scene_stream` applies committed messages ([02 §6.3](02-communication.md#63-scene-stream-sequencing-and-commit)) through a `driver_entity_index` (`entity_id → entt::entity`):
 
 | Message | Effect |
 |---|---|
@@ -110,7 +110,7 @@ The Visualizer's `scene_stream` applies committed messages ([02 §6.3](02-commun
 
 Every message also stamps the entity's `update_stamp` with the step and simulation time it was committed in (§8.4): `entity_update` create sets every field, `transform_update` and `vehicle_state` set `pose`, `entity_properties` sets `properties`, and `geometry_update` and `lidar_sweep` set `geometry`.
 
-The Visualizer creates only its own helpers (grid, axes, sun). At the start of each run all Driver entities are destroyed, so the scene starts empty.
+The Workbench creates only its own helpers (grid, axes, sun). At the start of each run all Driver entities are destroyed, so the scene starts empty.
 
 ## 4. Scene graph
 
@@ -147,11 +147,11 @@ world (root, scenario origin)
 ├── belief                 (group, vehicle model)
 │   ├── drivable_area      [belief_geometry(triangles, chunked)]
 │   └── lane_boundaries    [belief_geometry(lines)]
-└── helpers                (Visualizer: grid, axes, sun)
+└── helpers                (Workbench: grid, axes, sun)
 ```
 
 ### 4.3 Extent is not scale
-An entity's node carries only its pose, with unit scale. The size of what represents it (`display_shape.extent`, scaled proxy meshes, unit cubes) is applied to a representation-owned child node or directly to the instance's world matrix, never to the entity's own node. Otherwise the scale would propagate to the entity's children: the sensors under `ego_vehicle` would be moved and their frustums stretched by the vehicle's extent. The scene representation ([12 §9](12-visualizer.md#9-scene-representation)) follows this rule, and `scene` asserts in debug builds that the nodes of Driver entities have unit scale.
+An entity's node carries only its pose, with unit scale. The size of what represents it (`display_shape.extent`, scaled proxy meshes, unit cubes) is applied to a representation-owned child node or directly to the instance's world matrix, never to the entity's own node. Otherwise the scale would propagate to the entity's children: the sensors under `ego_vehicle` would be moved and their frustums stretched by the vehicle's extent. The scene representation ([12 §9](12-workbench.md#9-scene-representation)) follows this rule, and `scene` asserts in debug builds that the nodes of Driver entities have unit scale.
 
 ## 5. Assets (glTF)
 
@@ -166,7 +166,7 @@ class asset_cache
 {
 public:
     auto load_gltf(const std::filesystem::path& path) -> sender_of<gltf_asset_set>;   // meshes, materials, textures (decoded CPU data)
-    // procedural and dynamic geometry (display shapes, belief geometry chunks, lidar sweeps) created by the Visualizer's scene representation
+    // procedural and dynamic geometry (display shapes, belief geometry chunks, lidar sweeps) created by the Workbench's scene representation
     result<mesh_handle> create_mesh(mesh_data data);                   // stores an immutable copy as version 1
     result<void> update_mesh(mesh_handle mesh, mesh_data data);        // stores a new immutable copy, version + 1
     result<material_handle> create_material(const material_description& description);
@@ -188,7 +188,7 @@ public:
 - **Images.** PNG and JPEG only, decoded by WIC into `rgba8_srgb` (colour) or `rgba8_unorm` (data), with `generate_mips`. COM is initialised once per worker thread by a `thread_local` guard. DDS (`MSFT_texture_dds`) and KTX2 (`KHR_texture_basisu`) images are ignored with a warning, or fail with `gltf_unsupported` when the extension is required.
 - **Geometry.** Strips, fans and line loops become lists. Flat normals are generated for a primitive without normals, and tangents for a normal-mapped primitive without tangents. Indices are relative to the primitive's `vertex_first`.
 - **Deduplication** is by canonical path plus the XXH3-64 hash of the file's bytes: a second load of an unchanged file retains every handle and completes with a copy of the set, without parsing.
-- A cache constructed without an IO context (procedural assets, unit tests) fails `load_gltf` with a generic `logic_error`. The Visualizer's cache uses the runtime's IO context, and loads `vehicle_proxy.glb` at startup when the file exists (it comes with the representation, 12).
+- A cache constructed without an IO context (procedural assets, unit tests) fails `load_gltf` with a generic `logic_error`. The Workbench's cache uses the runtime's IO context, and loads `vehicle_proxy.glb` at startup when the file exists (it comes with the representation, 12).
 
 ### 5.2 CPU ownership and versions
 - The asset cache owns **CPU data only**. Meshes, materials and textures are immutable once stored: `update_mesh` doesn't modify the stored data, it stores a new `std::shared_ptr<const mesh_data>` and increments the mesh's `version`.
@@ -238,7 +238,7 @@ struct snapshot
 };
 ```
 **As implemented** (task 10.11): the textures aren't inside each material entry, as first drafted, but in their own `textures` table, sorted by handle, once each however many materials share them; the renderer resolves a material's texture handles against it. A vector inside each material entry would be freed and reallocated on every `begin_write`, so a steady-state build couldn't avoid allocating. The step fields and the anchor are set by whoever calls `make_snapshot`, `publish_sequence` by `snapshot_buffer::publish`. Instances are sorted by `object_id`, then submesh, and lights by id.
-Only generic render data goes into a snapshot: meshes, materials, transforms, lights and the environment. **No semantic data** (display shapes, belief geometry, lidar sweeps, vehicles) reaches the renderer; the Visualizer's scene representation turns those into mesh and material components first ([12 §9](12-visualizer.md#9-scene-representation)). That keeps the scene renderer agnostic to what's in the scene ([11 §2.1](11-renderer.md#21-scene-agnostic-boundary)). UI-relevant data (component values for the inspector) goes through a separate, lower-frequency path (§7).
+Only generic render data goes into a snapshot: meshes, materials, transforms, lights and the environment. **No semantic data** (display shapes, belief geometry, lidar sweeps, vehicles) reaches the renderer; the Workbench's scene representation turns those into mesh and material components first ([12 §9](12-workbench.md#9-scene-representation)). That keeps the scene renderer agnostic to what's in the scene ([11 §2.1](11-renderer.md#21-scene-agnostic-boundary)). UI-relevant data (component values for the inspector) goes through a separate, lower-frequency path (§7).
 
 ### 6.2 Double buffering
 ```cpp
@@ -268,11 +268,11 @@ public:
 - After each structural change (entity created, destroyed or reparented), the simulation thread posts a **tree diff** (added/removed/moved nodes with names and ids) to the GUI thread through a queued Qt signal.
 - For the **selected entity only**, the simulation thread posts reflected component values at up to 20 Hz, together with its `update_stamp` (§8.4) and its world bounds (§8.3).
 - **Scene statistics** (§8.5) go to the GUI at 2 Hz, through the same kind of queued signal.
-- The inspector is read-only: every entity comes from the Driver or is a Visualizer helper, so there's nothing to edit there. Scenario edits go through the scenario model instead ([04 §2.4](04-scenario-and-dataset.md#24-editing-rules)).
+- The inspector is read-only: every entity comes from the Driver or is a Workbench helper, so there's nothing to edit there. Scenario edits go through the scenario model instead ([04 §2.4](04-scenario-and-dataset.md#24-editing-rules)).
 
 ## 8. Viewing aids
 
-Features that make the scene easier to read without adding meaning to it. The scene library provides the generic parts (components, queries, counters); the Visualizer's scene representation ([12 §9](12-visualizer.md#9-scene-representation)) turns labels and trails into meshes, like every other visual. Toggling any of them is a presentation command ([12 §4.1](12-visualizer.md#41-presentation-commands)), so it works in every clock state and never touches the Driver.
+Features that make the scene easier to read without adding meaning to it. The scene library provides the generic parts (components, queries, counters); the Workbench's scene representation ([12 §9](12-workbench.md#9-scene-representation)) turns labels and trails into meshes, like every other visual. Toggling any of them is a presentation command ([12 §4.1](12-workbench.md#41-presentation-commands)), so it works in every clock state and never touches the Driver.
 
 ### 8.1 Labels
 A short text above an entity, for example `car 1042 · 8.3 m/s`, readable without selecting it.
@@ -347,7 +347,7 @@ struct trail
 - **Sampling** is generic and part of `scene`: at the end of each tick, after `update_transforms`, `scene::update_trails(time)` visits `view<node_reference, trail>`, appends the node's world origin when it moved at least `minimum_spacing` from the last sample (or is the first one), and drops samples older than `duration_seconds`. A node that jumped this tick (§4.1) appends a sample with `starts_segment`, so a re-synchronised shadow vehicle doesn't draw a line across the jump. No tick, no sample: a paused scene keeps its trails.
   **As implemented** (task 10.12): `update_world_transforms` records the entities that jumped, and `end_tick` clears the set. Debug builds assert a second `update_trails` in one tick and one before the transforms are propagated. EnTT's signals fire per component, not per field, so they can't guard `trail::samples`: `update_trails` keeps each trail's sample count and checks that nothing else changed it since its last call (§9.2). The sample count in the statistics follows what's there.
 - **Rendering.** The trail is in world space, so its mesh must not move with the entity. The representation gives each trailed entity a helper entity at the world root, under `helpers` (named `<name> trail`, hidden from the scene tree), with line meshes in world coordinates in the `overlay` layer.
-- **Chunked meshes.** Rewriting the whole line every tick would create a new version of a large mesh each step. Instead, samples go into blocks of 128: completed blocks are immutable meshes, only the newest block is rewritten with `update_mesh` each tick, and consecutive blocks share their boundary sample so the line has no gaps. The oldest block is rewritten when samples expire from it and dropped when it's empty. That bounds the per-tick work to two small mesh updates per trail, whatever its length. Trail meshes count against the representation's geometry budget ([12 §9.1](12-visualizer.md#91-geometry-budget-and-eviction)), with the same priority as belief geometry.
+- **Chunked meshes.** Rewriting the whole line every tick would create a new version of a large mesh each step. Instead, samples go into blocks of 128: completed blocks are immutable meshes, only the newest block is rewritten with `update_mesh` each tick, and consecutive blocks share their boundary sample so the line has no gaps. The oldest block is rewritten when samples expire from it and dropped when it's empty. That bounds the per-tick work to two small mesh updates per trail, whatever its length. Trail meshes count against the representation's geometry budget ([12 §9.1](12-workbench.md#91-geometry-budget-and-eviction)), with the same priority as belief geometry.
 - **Defaults.** Configured per category in `representation.trails` (`vehicle: 30 s`, `object: off`), switched per category in the *View* menu and per entity from the scene tree's context menu. Trails are cleared with their entities at the start of a run.
 
 ### 8.3 World bounds
@@ -367,7 +367,7 @@ std::optional<aabb> world_bounds(entt::entity entity) const;
 
 - `world_bounds` walks the entity's subtree and, for each entity with `mesh`, transforms the bounds of the current mesh version's primitive range (§5.1) by the node's world transform. That includes the representation's child helpers (box faces and edges, the vehicle proxy), so the bounds are those of what's drawn. `screen_aligned` instances (labels) are skipped, and trails aren't in the subtree. An entity with nothing drawn returns `nullopt`; callers fall back to the node's position.
 - It's computed **on demand**, with no cache: it's O(subtree), and its only users are the selected entity's 20 Hz update (§7) and the follow target.
-- **Uses in the Visualizer** (12 §5):
+- **Uses in the Workbench** (12 §5):
   - *Frame selection* (`F`, or double-click in the scene tree) moves the free-fly camera so the bounding sphere of the selection fills the view with a 1.2 margin, keeping the view direction.
   - The **follow camera** scales its configured offset with the target's bounding radius, so following a truck and a cyclist both look right. The target's bounds are posted with the follow target, and again when its extent changes.
 
@@ -419,7 +419,7 @@ scene_statistics scene::statistics() const;
 ```
 
 - **Cheap to read.** Entity and category counts are maintained with EnTT's `on_construct`/`on_destroy` signals; the asset cache keeps atomic byte counters, updated on create, update and free (the free happens in the `shared_ptr` deleter, which can run on the render thread, hence atomics). `statistics()` copies the counters and the two last timings; it's O(1).
-- The simulation thread posts it to the GUI at 2 Hz (§7). The statistics overlay (12) shows it next to the representation's reduction level ([12 §9.1](12-visualizer.md#91-geometry-budget-and-eviction)) and the renderer's GPU timings, so a slow frame or a thinned-out picture can be traced to its cause.
+- The simulation thread posts it to the GUI at 2 Hz (§7). The statistics overlay (12) shows it next to the representation's reduction level ([12 §9.1](12-workbench.md#91-geometry-budget-and-eviction)) and the renderer's GPU timings, so a slow frame or a thinned-out picture can be traced to its cause.
 
 ### 8.6 Changes to other documents
 Applied:
@@ -890,13 +890,13 @@ namespace avis::scene
 
 - **Assets and components.** `scene` connects EnTT's signals for `mesh` and `material`: emplacing or replacing one retains its handles and releases the previous ones, and removing it or destroying its entity releases them (§2). Code that creates an asset holds its own reference until it calls `release`.
 - **Unit scale.** `set_local` on an entity with `driver_entity` asserts in debug builds when the scale isn't 1 (§4.3).
-- **`clear`** destroys every entity, including helpers; the Visualizer recreates its helpers after it. Trails and update stamps go with their entities.
-- **`find`** and the id index cover every entity with an `identity`. `destroy_entity` and `clear` remove the ids, and the returned `destroyed_entity` list carries them, so the Visualizer's `driver_entity_index` can drop them without looking them up first.
+- **`clear`** destroys every entity, including helpers; the Workbench recreates its helpers after it. Trails and update stamps go with their entities.
+- **`find`** and the id index cover every entity with an `identity`. `destroy_entity` and `clear` remove the ids, and the returned `destroyed_entity` list carries them, so the Workbench's `driver_entity_index` can drop them without looking them up first.
 
 **As implemented** (tasks 10.9–10.12):
 - **Shadow copies.** EnTT's `on_update` runs after the new value is stored, so it can't hand over the previous handles. `scene` keeps the handles each entity's `mesh` and `material` retained in two private storages, and releases those on replace, patch, remove or destroy. `replace` and `patch` stay allowed.
 - **Tree changes.** `create_entity` records `added`, `set_parent` `moved`, and `destroy_entity` one `removed` for the root of the destroyed subtree, since the GUI drops the rows below it. `clear` records one `removed` per graph root and per non-spatial entity. `hidden` is read when the change is recorded, and the representation emplaces `represents` after `create_entity`: while that entity's `added` change hasn't been taken yet, it's marked hidden in place; after that, emplacing `represents` records a `renamed` change with `hidden` set, and removing it a `renamed` change with `hidden` cleared. `scene` destroying an entity records nothing extra for its `represents`.
-- **Environment.** `set_environment` stores the `environment_settings` that every snapshot copies. The Visualizer calls it from the scenario's `visualization.environment` (a presentation command, D-42); there's no environment component.
+- **Environment.** `set_environment` stores the `environment_settings` that every snapshot copies. The Workbench calls it from the scenario's `visualization.environment` (a presentation command, D-42); there's no environment component.
 - **Tick order.** `make_snapshot` and `update_trails` assert when a `create_entity`, `set_local` or `set_parent` came after the last `update_world_transforms`. So does `end_tick`, which then propagates the change itself (release builds log it), so `previous_world` gets current worlds; it also asserts when called twice with no change or update in between.
 - **`set_parent`'s** first parameter is `child`: a parameter named `entity` would hide the type for the parameter after it.
 - **`statistics()`** isn't `noexcept`, and **`world_bounds`** returns `nullopt` for a non-spatial entity.
@@ -909,7 +909,7 @@ The simulation thread calls `scene` in this order within one tick ([03 §4.3](03
 | 1 | `scene_stream` applies the committed messages (§3.1) | `create_entity`, `destroy_entity`, `set_local`, components, update stamps |
 | 2 | `update_world_transforms()` | Worlds of moved nodes; jumped nodes get `previous_world = world` (§4.1) |
 | 3 | `update_trails(time)` | Samples the trails from the new worlds (§8.2) |
-| 4 | Scene representation ([12 §9](12-visualizer.md#9-scene-representation)) | Creates and updates meshes, labels, trail meshes and helper entities; may call `set_local` on its helpers |
+| 4 | Scene representation ([12 §9](12-workbench.md#9-scene-representation)) | Creates and updates meshes, labels, trail meshes and helper entities; may call `set_local` on its helpers |
 | 5 | `update_world_transforms()` | Only the helpers changed in step 4 are dirty, so this is cheap |
 | 6 | `snapshot_buffer::begin_write()`, `make_snapshot(…)`, `publish()` | `world_previous` from `previous_world`, `world_current` from the current world (§6.3) |
 | 7 | `end_tick()` | `previous_world = world` for every node, clears the jump flags, records the tick's timings for the statistics |
@@ -1035,7 +1035,7 @@ namespace avis::scene
 ```
 
 - **The wait in `begin_write`** is the one blocking call in the scene layer. It's bounded by the reader's extraction time (§6.2), which is why the reader must hold its reference only while extracting. Debug builds log a warning when the wait exceeds 2 ms.
-- **One reader.** The renderer is the only reader; a second concurrent `acquire` asserts, and gives an empty reference. The buffer protects one slot per reader, and the Visualizer has one renderer.
+- **One reader.** The renderer is the only reader; a second concurrent `acquire` asserts, and gives an empty reference. The buffer protects one slot per reader, and the Workbench has one renderer.
 - **As implemented** (task 10.11): a `std::atomic_flag` spinlock guards the front index and the reader's hold bits. `begin_write` pauses, then yields, while the reader holds the back slot. `publish` without a `begin_write`, and `begin_write` twice, are debug checks.
 - Snapshots hold only values and `shared_ptr<const …>`, so a `snapshot_reference` is safe to read on any thread while it lives.
 
@@ -1054,7 +1054,7 @@ namespace avis::scene
 - Scene graph: create/destroy subtree, reparent with keep-world (exact with uniform scale, closest TRS with a warning otherwise), cycle rejection, dirty propagation correctness (comparison against brute-force recomputation), generation checks on stale handles.
 - Transforms: `T · R · S` composition against a hand-computed matrix (the order fix of §4.1). A discontinuity on a parent gives `world_previous == world_current` for it and its whole subtree in the next snapshot, and normal interpolation the tick after.
 - Scene: `destroy_entity` returns the whole subtree; `find(id)` works for Driver entities and helpers and fails after destruction; destroying an entity releases its mesh and material handles (asset refcounts); debug builds assert on a non-unit scale on a Driver entity's node.
-- Driver mapping (§3.1, tested with the Visualizer, 12), on a scripted message sequence: create, transform, vehicle state, properties, geometry and lidar messages produce the expected components; deleting a vehicle removes it, its sensors and their index entries.
+- Driver mapping (§3.1, tested with the Workbench, 12), on a scripted message sequence: create, transform, vehicle state, properties, geometry and lidar messages produce the expected components; deleting a vehicle removes it, its sensors and their index entries.
 - Snapshot building: instances come out in stable `identity` order across structural changes; each mesh and material appears once in `meshes`/`materials`; `world_previous` is the previous tick's transform, and an entity created this tick has `history_invalid`.
 - Interface: every public scene header compiles on its own and pulls in no `<windows.h>`, fastgltf or WIC header; the components are default-constructible and nothrow-movable (`static_assert`s); writing a scene-owned component (§9.2) from outside `scene` asserts; the tick order of §9.6 is asserted (`make_snapshot` after a change without a transform update, `end_tick` twice); a second concurrent `acquire` on the snapshot buffer asserts.
 - Snapshot buffer: a concurrency stress test with a writer at 1 kHz and a reader at 240 Hz under TSAN-like checking (Visual Studio's `/fsanitize=address`, plus a custom invariant checker), with no torn reads. As implemented, the invariant checker is the test itself: every instance carries its snapshot's `publish_sequence`, and the reader checks that they match and never go backwards, in every build.

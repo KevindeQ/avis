@@ -52,7 +52,7 @@ namespace avis::scene
         bool casts_shadows = false;
     };
 
-    // Set by the Visualizer from the scenario's visualization settings, through scene::set_environment
+    // Set by the Workbench from the scenario's visualization settings, through scene::set_environment
     struct environment_settings
     {
         Eigen::Vector3f sun_direction = Eigen::Vector3f(0.0f, 0.0f, -1.0f);

@@ -8,12 +8,12 @@ FetchContent_MakeAvailable(Catch2)
 
 add_executable(AVIS_TESTS)
 
-# The Visualizer's Qt-free libraries are tested here (docs/tasks/11-renderer.md §11.1, docs/tasks/12-visualizer.md
+# The Workbench's Qt-free libraries are tested here (docs/tasks/11-renderer.md §11.1, docs/tasks/12-workbench.md
 # §12.1); they're defined with the apps
-foreach(visualizer_library IN ITEMS
-		AVIS_VISUALIZER_RENDERING AVIS_VISUALIZER_REPRESENTATION AVIS_VISUALIZER_SIMULATION)
-	if(NOT TARGET ${visualizer_library})
-		message(FATAL_ERROR "The tests need the Visualizer's libraries (${visualizer_library}): configure with AVIS_INCLUDE_APPS=ON")
+foreach(workbench_library IN ITEMS
+		AVIS_WORKBENCH_RENDERING AVIS_WORKBENCH_REPRESENTATION AVIS_WORKBENCH_SIMULATION)
+	if(NOT TARGET ${workbench_library})
+		message(FATAL_ERROR "The tests need the Workbench's libraries (${workbench_library}): configure with AVIS_INCLUDE_APPS=ON")
 	endif()
 endforeach()
 
@@ -34,9 +34,9 @@ set_target_properties(AVIS_TESTS
 target_link_libraries(AVIS_TESTS
 	PRIVATE
 		AVIS_LIB
-		AVIS_VISUALIZER_RENDERING
-		AVIS_VISUALIZER_REPRESENTATION
-		AVIS_VISUALIZER_SIMULATION
+		AVIS_WORKBENCH_RENDERING
+		AVIS_WORKBENCH_REPRESENTATION
+		AVIS_WORKBENCH_SIMULATION
 
 		# Private dependencies of AVIS_LIB, linked directly: D3D12MemoryAllocator for the RHI white-box tests (they
 		# include lib/avis/rhi/d3d12/ headers), the others for test_external_dependencies.cpp
@@ -48,16 +48,16 @@ target_link_libraries(AVIS_TESTS
 		Catch2::Catch2WithMain)
 
 # White-box tests include private library headers (lib/avis/...), e.g. the IO operation registry. Tests in
-# subdirectories (visualizer/rendering/) include the helpers as "helpers/<file>.h" too.
+# subdirectories (workbench/rendering/) include the helpers as "helpers/<file>.h" too.
 target_include_directories(AVIS_TESTS
 	PRIVATE
 		${CMAKE_SOURCE_DIR}/lib
 		${CMAKE_CURRENT_SOURCE_DIR})
 
-# The Visualizer's readers (command line, configuration, shader manifest, font atlas) are sources of the application
-# (docs/design/12-visualizer.md §2), compiled here too
-get_property(AVIS_VISUALIZER_READER_SOURCES GLOBAL PROPERTY AVIS_VISUALIZER_READER_SOURCES)
-target_sources(AVIS_TESTS PRIVATE ${AVIS_VISUALIZER_READER_SOURCES})
+# The Workbench's readers (command line, configuration, shader manifest, font atlas) are sources of the application
+# (docs/design/12-workbench.md §2), compiled here too
+get_property(AVIS_WORKBENCH_READER_SOURCES GLOBAL PROPERTY AVIS_WORKBENCH_READER_SOURCES)
+target_sources(AVIS_TESTS PRIVATE ${AVIS_WORKBENCH_READER_SOURCES})
 
 target_sources(AVIS_TESTS
 	PRIVATE
@@ -139,45 +139,45 @@ target_sources(AVIS_TESTS
 		test_sender_of.cpp
 		test_thread_pool.cpp
 		test_transient_resource_pool.cpp
-		visualizer/rendering/test_blue_noise.cpp
-		visualizer/rendering/test_cascades.cpp
-		visualizer/rendering/test_draw_lists.cpp
-		visualizer/rendering/test_extraction.cpp
-		visualizer/rendering/test_frame_loop.cpp
-		visualizer/rendering/test_geometry_arena.cpp
-		visualizer/rendering/test_pipeline_variant_registry.cpp
-		visualizer/rendering/test_progressive_lod.cpp
-		visualizer/rendering/test_range_walker.cpp
-		visualizer/rendering/test_renderer_passes.cpp
-		visualizer/rendering/test_renderer_shadows.cpp
-		visualizer/rendering/test_render_settings.cpp
-		visualizer/rendering/test_render_system.cpp
-		visualizer/rendering/test_renderer_benchmark.cpp
-		visualizer/rendering/test_renderer_debug_blit.cpp
-		visualizer/rendering/test_renderer_forward.cpp
-		visualizer/rendering/test_renderer_taa.cpp
-		visualizer/rendering/test_renderer_tonemap.cpp
-		visualizer/rendering/test_renderer_frames.cpp
-		visualizer/rendering/test_renderer_gtao.cpp
-		visualizer/rendering/test_renderer_lighting.cpp
-		visualizer/rendering/test_renderer_materials.cpp
-		visualizer/rendering/test_renderer_overlay.cpp
-		visualizer/rendering/test_renderer_picking.cpp
-		visualizer/rendering/test_renderer_screenshot.cpp
-		visualizer/rendering/test_renderer_shaders.cpp
-		visualizer/rendering/test_residency_cache.cpp
-		visualizer/rendering/test_shader_manifest_parser.cpp
-		visualizer/rendering/test_shared_frame_ring.cpp
-		visualizer/rendering/test_sort_key.cpp
-		visualizer/rendering/test_view.cpp
-		visualizer/test_camera_controller.cpp
-		visualizer/test_representation_budget.cpp
-		visualizer/test_representation_geometry.cpp
-		visualizer/test_representation_labels.cpp
-		visualizer/test_representation_trails.cpp
-		visualizer/test_representation_shapes.cpp
-		visualizer/test_simulation_thread.cpp
-		visualizer/test_visualizer_configuration.cpp)
+		workbench/rendering/test_blue_noise.cpp
+		workbench/rendering/test_cascades.cpp
+		workbench/rendering/test_draw_lists.cpp
+		workbench/rendering/test_extraction.cpp
+		workbench/rendering/test_frame_loop.cpp
+		workbench/rendering/test_geometry_arena.cpp
+		workbench/rendering/test_pipeline_variant_registry.cpp
+		workbench/rendering/test_progressive_lod.cpp
+		workbench/rendering/test_range_walker.cpp
+		workbench/rendering/test_renderer_passes.cpp
+		workbench/rendering/test_renderer_shadows.cpp
+		workbench/rendering/test_render_settings.cpp
+		workbench/rendering/test_render_system.cpp
+		workbench/rendering/test_renderer_benchmark.cpp
+		workbench/rendering/test_renderer_debug_blit.cpp
+		workbench/rendering/test_renderer_forward.cpp
+		workbench/rendering/test_renderer_taa.cpp
+		workbench/rendering/test_renderer_tonemap.cpp
+		workbench/rendering/test_renderer_frames.cpp
+		workbench/rendering/test_renderer_gtao.cpp
+		workbench/rendering/test_renderer_lighting.cpp
+		workbench/rendering/test_renderer_materials.cpp
+		workbench/rendering/test_renderer_overlay.cpp
+		workbench/rendering/test_renderer_picking.cpp
+		workbench/rendering/test_renderer_screenshot.cpp
+		workbench/rendering/test_renderer_shaders.cpp
+		workbench/rendering/test_residency_cache.cpp
+		workbench/rendering/test_shader_manifest_parser.cpp
+		workbench/rendering/test_shared_frame_ring.cpp
+		workbench/rendering/test_sort_key.cpp
+		workbench/rendering/test_view.cpp
+		workbench/test_camera_controller.cpp
+		workbench/test_representation_budget.cpp
+		workbench/test_representation_geometry.cpp
+		workbench/test_representation_labels.cpp
+		workbench/test_representation_trails.cpp
+		workbench/test_representation_shapes.cpp
+		workbench/test_simulation_thread.cpp
+		workbench/test_workbench_configuration.cpp)
 
 # RHI test shaders (docs/tasks/06-rhi.md §6.8): compiled at build time into headers with the bytecode as byte arrays,
 # so the tests need no shader library. Generated, never checked in, rebuilt when the HLSL changes.
@@ -226,18 +226,18 @@ target_compile_definitions(AVIS_TESTS
 	PRIVATE
 		AVIS_TEST_BUILT_SHADER_DIRECTORY="${AVIS_TEST_BUILT_SHADER_DIRECTORY}")
 
-# The renderer's shaders as the Visualizer build deploys them: the rendering tests parse their manifest and load them
-get_target_property(AVIS_TEST_RENDERER_SHADER_DIRECTORY AVIS_VISUALIZER_RENDERING AVIS_SHADER_OUTPUT_DIRECTORY)
+# The renderer's shaders as the Workbench build deploys them: the rendering tests parse their manifest and load them
+get_target_property(AVIS_TEST_RENDERER_SHADER_DIRECTORY AVIS_WORKBENCH_RENDERING AVIS_SHADER_OUTPUT_DIRECTORY)
 target_compile_definitions(AVIS_TESTS
 	PRIVATE
 		AVIS_TEST_RENDERER_SHADER_DIRECTORY="${AVIS_TEST_RENDERER_SHADER_DIRECTORY}")
 
-# The label tests load the checked-in font atlas (docs/tasks/12-visualizer.md §12.10)
+# The label tests load the checked-in font atlas (docs/tasks/12-workbench.md §12.10)
 target_compile_definitions(AVIS_TESTS
 	PRIVATE
 		AVIS_TEST_FONT_DIRECTORY="${CMAKE_SOURCE_DIR}/data/assets/fonts")
 
-# The checked-in default visualizer.yaml must parse to the configuration's defaults
+# The checked-in default workbench.yaml must parse to the configuration's defaults
 target_compile_definitions(AVIS_TESTS
 	PRIVATE
 		AVIS_TEST_DATA_DIRECTORY="${CMAKE_SOURCE_DIR}/data")
@@ -323,5 +323,5 @@ target_include_directories(AVIS_TESTS
 include(CTest)
 add_test(NAME "Avis Tests" COMMAND AVIS_TESTS)
 
-# The Visualizer's Qt Test executable (docs/tasks/12-visualizer.md): UI models and the Qt interop checks
-add_subdirectory(visualizer_ui)
+# The Workbench's Qt Test executable (docs/tasks/12-workbench.md): UI models and the Qt interop checks
+add_subdirectory(workbench_ui)

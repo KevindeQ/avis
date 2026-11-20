@@ -1,17 +1,17 @@
 # 11 — Scene Renderer
 
-The scene renderer lives in the Visualizer (`apps/visualizer/rendering/`). It's built on the Avis render graph ([10](10-render-graph.md)) and RHI ([09](09-rhi.md)). It is **scene-agnostic**: it renders a snapshot made of meshes, materials, transforms, lights and an environment, and knows nothing about what those meshes represent (§2.1).
+The scene renderer lives in the Workbench (`apps/workbench/rendering/`). It's built on the Avis render graph ([10](10-render-graph.md)) and RHI ([09](09-rhi.md)). It is **scene-agnostic**: it renders a snapshot made of meshes, materials, transforms, lights and an environment, and knows nothing about what those meshes represent (§2.1).
 
 ## Code placement
 
 | Feature | Namespace | CMake target | Location |
 |---|---|---|---|
-| Scene renderer (pass setup, extraction, draw lists, sorting, the shader manifest parser) | `avis::visualizer::rendering` | `AVIS_VISUALIZER_RENDERING`, a static library without Qt, linked by `AVIS_VISUALIZER` and `AVIS_TESTS` | `apps/visualizer/rendering/` (passes in `rendering/passes/`) |
-| Scene representation (turns scene semantics into meshes and materials; **not** part of the renderer) | `avis::visualizer::representation` | `AVIS_VISUALIZER` | `apps/visualizer/representation/` ([12 §9](12-visualizer.md#9-scene-representation)) |
-| Renderer shader sources (`*.hlsl`, `*.hlsli`) | — (HLSL) | `AVIS_VISUALIZER_RENDERING` (`avis_add_shaders`) | `data/shaders/visualizer/scene/`, `data/shaders/visualizer/include/` |
-| Compiled shaders + `manifest.yaml` (runtime data) | — | build output of `AVIS_VISUALIZER_RENDERING` | `<bin>/data/shaders/visualizer/` |
+| Scene renderer (pass setup, extraction, draw lists, sorting, the shader manifest parser) | `avis::workbench::rendering` | `AVIS_WORKBENCH_RENDERING`, a static library without Qt, linked by `AVIS_WORKBENCH` and `AVIS_TESTS` | `apps/workbench/rendering/` (passes in `rendering/passes/`) |
+| Scene representation (turns scene semantics into meshes and materials; **not** part of the renderer) | `avis::workbench::representation` | `AVIS_WORKBENCH` | `apps/workbench/representation/` ([12 §9](12-workbench.md#9-scene-representation)) |
+| Renderer shader sources (`*.hlsl`, `*.hlsli`) | — (HLSL) | `AVIS_WORKBENCH_RENDERING` (`avis_add_shaders`) | `data/shaders/workbench/scene/`, `data/shaders/workbench/include/` |
+| Compiled shaders + `manifest.yaml` (runtime data) | — | build output of `AVIS_WORKBENCH_RENDERING` | `<bin>/data/shaders/workbench/` |
 
-The renderer is a library so that the tests can link it: an executable can't be linked ([tasks/11](../tasks/11-renderer.md) 11.1). Its include directories are `apps/visualizer` and `data/shaders/visualizer/include`, and a CMake check keeps `Qt6::` out of its link interface. Nothing in `rendering/` includes a Qt header, `avis/scene/components/` or reads the ECS registry (§2.1).
+The renderer is a library so that the tests can link it: an executable can't be linked ([tasks/11](../tasks/11-renderer.md) 11.1). Its include directories are `apps/workbench` and `data/shaders/workbench/include`, and a CMake check keeps `Qt6::` out of its link interface. Nothing in `rendering/` includes a Qt header, `avis/scene/components/` or reads the ECS registry (§2.1).
 
 ## 1. Requirements
 
@@ -29,7 +29,7 @@ From the owner's design review ([99](99-decisions-and-open-questions.md), D-32 t
 - The renderer renders **only the current state of the scene**, which it receives **as a snapshot** from elsewhere.
 - It is **agnostic to what is encoded in the scene**: it sees a collection of **meshes, materials and their world positions** (plus the lights and environment needed to shade them).
 - Rendering is **as efficient as possible**: draw calls are **sorted** to minimise pipeline state changes. Sorting works on an array of `(key, value)` pairs: a **64-bit unsigned sort key** encoding state and context (fullscreen layer, viewport, viewport layer, translucency, command bit, then depth + material or sequence + command data), and an offset to the draw-call data. The array is sorted with a standard algorithm and then walked to submit the draws (§4).
-- **Shaders are Visualizer data**, not part of the Avis library (§13).
+- **Shaders are Workbench data**, not part of the Avis library (§13).
 
 ## 2. Architecture
 
@@ -39,7 +39,7 @@ From the owner's design review ([99](99-decisions-and-open-questions.md), D-32 t
 flowchart LR
     subgraph simulation_thread["Simulation thread"]
         ecs["ECS scene from the Driver stream<br/>vehicles, display shapes, belief geometry,<br/>lidar sweeps, lights, …"]
-        representation["Scene representation<br/>avis::visualizer::representation"]
+        representation["Scene representation<br/>avis::workbench::representation"]
         snapshot["make_snapshot<br/>avis::scene"]
     end
     subgraph frame_chain["Frame chain"]
@@ -56,15 +56,15 @@ flowchart LR
 
 | Layer | Knows about | Doesn't know about |
 |---|---|---|
-| ECS scene + Visualizer systems | Driver entities: vehicles, sensors, display shapes, properties, belief geometry, lidar sweeps | GPU details |
-| **Scene representation** (Visualizer, [12 §9](12-visualizer.md#9-scene-representation)) | How each semantic concept *looks*: which mesh, which material, which draw layer | Passes, sorting, shaders |
+| ECS scene + Workbench systems | Driver entities: vehicles, sensors, display shapes, properties, belief geometry, lidar sweeps | GPU details |
+| **Scene representation** (Workbench, [12 §9](12-workbench.md#9-scene-representation)) | How each semantic concept *looks*: which mesh, which material, which draw layer | Passes, sorting, shaders |
 | `avis::scene` snapshot ([08 §6](08-scene-management.md#6-simulation--render-synchronisation-snapshots)) | Entities with `mesh` + `material` (+ `light`) components and their world transforms | Semantics |
 | **Scene renderer** (this document) | Meshes, materials, transforms, draw layers, lights, environment, cameras/views | **Anything** semantic: there's no box, point cloud, vehicle or trajectory code in the renderer |
 
 Rules:
 - The renderer's only scene input is the **render snapshot** (§3.1). It never reads the ECS registry or semantic components.
 - Everything visible is a mesh instance with a material. A `box` display shape is a unit-cube mesh instance with a translucent material, a trajectory is a line mesh, and a lidar sweep is a progressive point mesh. All of that is decided by the scene representation.
-- Views (cameras, output targets, sizes) come from the Visualizer's presentation layer (camera controller, viewport), not from the snapshot, because cameras are presentation, not simulation state ([12 §5](12-visualizer.md#5-camera)).
+- Views (cameras, output targets, sizes) come from the Workbench's presentation layer (camera controller, viewport), not from the snapshot, because cameras are presentation, not simulation state ([12 §5](12-workbench.md#5-camera)).
 - Renderer-internal effects (sky, debug blit, exposure, TAA) aren't scene content and stay in the renderer.
 
 ### 2.2 Frame overview
@@ -138,7 +138,7 @@ The **linearize depth** pass (idea.md) produces both the full-resolution linear 
 The renderer has no frame chain of its own. 12's `frame_loop` owns the frame token, starts the sender and drives the completions; the renderer is called once per frame from its prepare stage.
 
 ```cpp
-namespace avis::visualizer::rendering
+namespace avis::workbench::rendering
 {
     struct renderer_dependencies
     {
@@ -180,7 +180,7 @@ namespace avis::visualizer::rendering
 ```
 
 - `create` registers the standard root signature (18 §9), creates the 960 base pipeline sets in a startup `bulk` (§4.4) and the persistent resources (the geometry arena, the material table, the default textures, the BRDF LUT, the blue noise).
-- `render` is the prepare stage: residency and its upload flush (§3.6), extraction (§3.5), the draw lists and their runs (§4.5, §4.8), then the graph. It returns a sender of `graphics::submitted_frame` for `end_frame`. A frame that can't be built (an invalid view, a failed flush) completes with that error, submits nothing, and is reported by `build_failure()`. A caller that builds without executing, as the Visualizer does until 12, reads it there.
+- `render` is the prepare stage: residency and its upload flush (§3.6), extraction (§3.5), the draw lists and their runs (§4.5, §4.8), then the graph. It returns a sender of `graphics::submitted_frame` for `end_frame`. A frame that can't be built (an invalid view, a failed flush) completes with that error, submits nothing, and is reported by `build_failure()`. A caller that builds without executing, as the Workbench does until 12, reads it there.
 - Results (picks, inspector reads, screenshots) are **polled**, not sent: the frame chain takes them each frame and posts them to the GUI with the rest of its per-frame state.
 
 Views are described by the caller (§2.1):
@@ -324,7 +324,7 @@ At the start of each frame (the prepare stage of the frame chain, [17 §4](17-gr
 The renderer is the **only owner of GPU copies** of meshes, materials and textures. The simulation thread works with immutable, versioned CPU data in the asset cache ([08 §5.2](08-scene-management.md#52-cpu-ownership-and-versions)) and never calls the RHI. Only the frame chain touches these GPU resources, so there are no cross-thread GPU races.
 
 ```cpp
-namespace avis::visualizer::rendering
+namespace avis::workbench::rendering
 {
     struct resident_mesh
     {
@@ -365,7 +365,7 @@ If the staging ring is full (`graphics::error_kind::upload_queue_full`) or the a
 
 A range is therefore never freed while a recorded or in-flight frame can still read it, however many snapshots were skipped. The renderer drops its `shared_ptr` to a version's CPU data as soon as `upload_buffer` has returned, because the bytes are in the staging ring by then.
 
-**Budget.** The arena size is `render.geometry.arena_mib` (§14). It must exceed the scene representation's geometry budget ([12 §9](12-visualizer.md#9-scene-representation)) by enough to hold superseded versions during their *F* frames of retirement, which is why it defaults to 1.5 × that budget. Memory pressure is managed **upstream**, by the scene representation, because only it knows which geometry matters (12 §9.1). The renderer only falls back to "keep the previous version" and logs a warning when the arena is full.
+**Budget.** The arena size is `render.geometry.arena_mib` (§14). It must exceed the scene representation's geometry budget ([12 §9](12-workbench.md#9-scene-representation)) by enough to hold superseded versions during their *F* frames of retirement, which is why it defaults to 1.5 × that budget. Memory pressure is managed **upstream**, by the scene representation, because only it knows which geometry matters (12 §9.1). The renderer only falls back to "keep the previous version" and logs a warning when the arena is full.
 
 **Arena split.** The arena is two persistent `gpu_only` buffers: **80% of `arena_mib` for vertices, 20% for indices** (u32). Each is sub-allocated by an offset allocator: best fit through a free list indexed by size, coalescing on free, 16-byte alignment for vertices and 4 for indices. A range's vertex streams are laid out as a structure of arrays (position `f32x3`, then each present attribute, each stream on a 16-byte boundary), with their offsets in the `geometry_range`. Each buffer must stay below 4 GiB, because the ranges and the shaders use 32-bit offsets. When either buffer is full, the warning names it, its use and its largest free block. One raw buffer holding both would have avoided the fixed split; two buffers keep a typed index buffer view.
 
@@ -384,7 +384,7 @@ flowchart LR
 ```
 
 ```cpp
-namespace avis::visualizer::rendering
+namespace avis::workbench::rendering
 {
     struct draw_item
     {
@@ -438,7 +438,7 @@ How the snapshot maps onto the prefix:
 | `overlay` / `overlay_on_top` instance | `scene` | `camera` | `overlay` / `overlay_on_top` | `opaque`, or from `blend_operation` |
 | Debug blit quads (renderer-internal) | `fullscreen_effects` | `camera` | `background` | `blended` |
 
-`background`, `effects` and the `hud` fullscreen layer have no producers in iteration 1. The sky and the post-processing chain are render-graph passes, not draw items, and the HUD is Qt Quick UI drawn over the viewport ([12 §6](12-visualizer.md#6-panels-and-controls)). The values are reserved so that adding a producer doesn't change the key layout.
+`background`, `effects` and the `hud` fullscreen layer have no producers in iteration 1. The sky and the post-processing chain are render-graph passes, not draw items, and the HUD is Qt Quick UI drawn over the viewport ([12 §6](12-workbench.md#6-panels-and-controls)). The values are reserved so that adding a producer doesn't change the key layout.
 
 ### 4.3 Depth field per group
 The depth field sits above the material field. Taken literally, a full-precision depth for opaque geometry would give almost every item a unique depth and destroy material grouping. So the 24 bits are interpreted **per group**:
@@ -550,8 +550,8 @@ That's 20 bytes per pixel plus 4 for depth. On frames where the user clicked the
 | `overlay` | `overlay` and `overlay_on_top` instances (box edges, frusta, trajectories, axes) | Drawn after the scene, so overlays win over the world |
 
   Later passes overwrite earlier ones, so the result is "what the user sees on top" at the clicked pixel.
-- **Readback:** a copy pass inside the graph copies a 9×9 texel window around the cursor into a `memory_type::readback` buffer the graph imported, read through `mapped_bytes` once `when_complete` reports the frame's submission done ([09 §11.2](09-rhi.md#112-readback)). Standalone readbacks outside the frame (tests, tools) use `graphics::readback_queue` instead ([17 §8](17-graphics-frames-and-transfers.md#8-graphicsreadback_queueh)). The Visualizer picks the non-zero id closest to the centre, which makes 1–2 px lines and small points clickable.
-- The id the renderer reports is the opaque `object_id`. The Visualizer maps it back to the entity ([12 §5](12-visualizer.md#5-camera)).
+- **Readback:** a copy pass inside the graph copies a 9×9 texel window around the cursor into a `memory_type::readback` buffer the graph imported, read through `mapped_bytes` once `when_complete` reports the frame's submission done ([09 §11.2](09-rhi.md#112-readback)). Standalone readbacks outside the frame (tests, tools) use `graphics::readback_queue` instead ([17 §8](17-graphics-frames-and-transfers.md#8-graphicsreadback_queueh)). The Workbench picks the non-zero id closest to the centre, which makes 1–2 px lines and small points clickable.
+- The id the renderer reports is the opaque `object_id`. The Workbench maps it back to the entity ([12 §5](12-workbench.md#5-camera)).
 - *As implemented* (task 11.19):
   - `picking_id` isn't an extra target of the G-buffer, forward and overlay passes (the table above, §4.6 and §5). A click frame adds a picking pass after the overlays instead. It draws the camera's `world` and `overlay` groups, then `overlay_on_top`, again into `picking_id`, with the overlay's depth test (none on top) and no blending. Key order is draw order, so the rule is the same: what the user sees on top wins. The colour passes are unchanged, so a click frame's image is a normal frame's.
   - The pixel shader discards instances that aren't `pickable` and pixels covered less than 0.1 (a blend material's alpha times a line's edge coverage).
@@ -650,7 +650,7 @@ Generic geometry features. The renderer doesn't know what the points or lines re
   - The budget covers the camera and shadow vertices of a view. Under it, every instance draws whole.
   - The rate limit is ±25% of the view's previous `n` per frame, keyed by `object_id`. The budget wins over it.
   - The LOD applies to points and non-indexed lines and triangles.
-- This is generic: any large point set (for example lidar sweeps and belief point maps, which the scene representation turns into progressive point meshes, [12 §9](12-visualizer.md#9-scene-representation)) benefits without renderer changes.
+- This is generic: any large point set (for example lidar sweeps and belief point maps, which the scene representation turns into progressive point meshes, [12 §9](12-workbench.md#9-scene-representation)) benefits without renderer changes.
 - Future option (not in iteration 1): a compute-shader point rasteriser (64-bit atomic visibility buffer) for budgets above 50M points.
 
 ## 10. Transparency, TAA, exposure, tonemapping, overlays
@@ -695,7 +695,7 @@ Generic geometry features. The renderer doesn't know what the points or lines re
 - `overlay` instances are depth-tested against the scene depth with a small bias. The scene depth is jittered, but the sub-pixel error is acceptable for overlays. `overlay_on_top` ignores depth.
 - **Screen-aligned instances** use a vertex shader variant: it projects the origin of the instance's interpolated world matrix to clip space, then adds each vertex's position as an offset in pixels (scaled by the output's device pixel ratio and converted to clip units). The mesh keeps a constant size on screen and faces the camera, whatever the instance's rotation. The depth of an `overlay` instance is the anchor's depth. The variant is a pipeline variant of the overlay pipeline set, selected by the flag (§4.4).
 - Draws the outline for `selected` instances: a screen-space edge detect on an **R8 mask** (`selection_mask`), not a stencil bit, so the depth format stays D32_FLOAT without stencil. On frames with a selected instance, the runs that hold one are drawn again into the mask, before the outline (see *As implemented*).
-- What appears in the overlays (box edges, trajectories, grid, frusta, …) is decided entirely by the scene representation ([12 §9](12-visualizer.md#9-scene-representation)).
+- What appears in the overlays (box edges, trajectories, grid, frusta, …) is decided entirely by the scene representation ([12 §9](12-workbench.md#9-scene-representation)).
 - *As implemented* (task 11.17):
   - Overlay colours are sRGB-encoded in the shader, because `ldr_color` holds sRGB values. Every overlay PSO blends premultiplied, so the edges of opaque lines fade with their coverage.
   - The small bias is a constant depth bias of about 2⁻¹¹ of the depth.
@@ -703,7 +703,7 @@ Generic geometry features. The renderer doesn't know what the points or lines re
   - The outline covers the pixels within 2 px of the mask.
 
 ## 11. Debug blit pass
-- Driven by the selection in the Visualizer's *Render Debug* panel ([12 §6](12-visualizer.md#6-panels-and-controls)): `{qualified resource name, mip, slice, channel mask, visualisation mode, value range, layout: fullscreen | picture-in-picture (corner, scale)}`.
+- Driven by the selection in the Workbench's *Render Debug* panel ([12 §6](12-workbench.md#6-panels-and-controls)): `{qualified resource name, mip, slice, channel mask, visualisation mode, value range, layout: fullscreen | picture-in-picture (corner, scale)}`.
 - Each selected blit (fullscreen or picture-in-picture) is a draw item in the `fullscreen_effects` layer: a renderer-internal fullscreen-triangle mesh with a debug material, stacked through the depth field (§4.3). The renderer adds the pass only when a selection exists. The pass `read()`s the selected resource, which keeps the producer chain alive and turns off aliasing for it ([10 §9](10-render-graph.md#9-debug-introspection)).
 - **Visualisation modes:** `raw` (with range remap), `depth_linear`, `normal_octahedral` (decoded to RGB), `velocity` (HSV direction/magnitude), `ao` (greyscale), `cascade_index` (false colour), `cluster_light_count` (heat map), `luminance_heat`, `alpha_only`.
 - Format-aware sampling: integer formats use `Load`, depth formats are read through SRV views with `R32_FLOAT`.
@@ -714,12 +714,12 @@ Generic geometry features. The renderer doesn't know what the points or lines re
   - The inspector reads one texel through the readback ring picking uses. Its results come from `scene_renderer::take_inspector_results()`, polled like picks, rather than through the RHI readback sender.
 
 ## 12. Output to Qt
-`present_to_shared` copies or blits `ldr_color` into the shared texture slot the interop layer chose ([12 §3](12-visualizer.md#3-viewport-integration-qquickrhiitem--shared-handles)). The shared texture is imported with `final = common`. After submission the frame chain signals the shared fence. The viewport size follows the `QQuickRhiItem` size times the device pixel ratio. A resize is debounced by 100 ms and reallocates the shared ring.
+`present_to_shared` copies or blits `ldr_color` into the shared texture slot the interop layer chose ([12 §3](12-workbench.md#3-viewport-integration-qquickrhiitem--shared-handles)). The shared texture is imported with `final = common`. After submission the frame chain signals the shared fence. The viewport size follows the `QQuickRhiItem` size times the device pixel ratio. A resize is debounced by 100 ms and reallocates the shared ring.
 
 ### 12.1 Screenshot capture
-Screenshots of the 3D viewport are taken **inside the renderer**, so they contain exactly the rendered image (scene, overlays and, optionally, the debug blit) without Qt's UI. A screenshot of the whole window with the UI is a separate, Qt-side feature ([12 §6.3](12-visualizer.md#63-screenshots)). Video capture is out of scope for this iteration ([00 §3](00-overview.md#3-scope-of-iteration-1)).
+Screenshots of the 3D viewport are taken **inside the renderer**, so they contain exactly the rendered image (scene, overlays and, optionally, the debug blit) without Qt's UI. A screenshot of the whole window with the UI is a separate, Qt-side feature ([12 §6.3](12-workbench.md#63-screenshots)). Video capture is out of scope for this iteration ([00 §3](00-overview.md#3-scope-of-iteration-1)).
 
-**Request.** The GUI posts a `screenshot_request {id, mode (viewport | custom), width, height, include_debug_blit}` as latest-value state to the renderer ([12 §4](12-visualizer.md#4-threads-visualizer-view)). One request is handled at a time; a request made while one is running is queued.
+**Request.** The GUI posts a `screenshot_request {id, mode (viewport | custom), width, height, include_debug_blit}` as latest-value state to the renderer ([12 §4](12-workbench.md#4-threads-workbench-view)). One request is handled at a time; a request made while one is running is queued.
 
 **Viewport resolution** (`mode = viewport`), on the next frame:
 1. The renderer adds a `capture` copy pass to the main view, right after `overlay` (or after `debug_blit` when `include_debug_blit` is set). It copies `ldr_color` into an **imported `readback` buffer** (`copy_texture_to_buffer`), so the render graph places the barriers. The capture stays in the frame; `graphics::readback_queue` is only for standalone readbacks ([17 §8](17-graphics-frames-and-transfers.md#8-graphicsreadback_queueh)).
@@ -746,20 +746,20 @@ Screenshots only observe the render output: determinism is unaffected, and they 
 - **Memory check.** The estimate is 128 bytes per pixel, against `renderer_dependencies::memory_budget`.
 
 ## 13. Shaders: location and build
-Shaders are **Visualizer data**. Their sources live in the repository's runtime-data folder `data/` (next to `data/assets/`), not in the application source tree or the Avis library, which contains no HLSL. The build compiles them into the matching path under the build output.
+Shaders are **Workbench data**. Their sources live in the repository's runtime-data folder `data/` (next to `data/assets/`), not in the application source tree or the Avis library, which contains no HLSL. The build compiles them into the matching path under the build output.
 
 | What | Where |
 |---|---|
-| Scene renderer shader sources | `data/shaders/visualizer/scene/*.hlsl` (one file per pass or pass family: `depth_prepass.hlsl`, `gbuffer.hlsl`, `deferred_lighting.hlsl`, `gtao.hlsl`, `taa.hlsl`, `tonemap.hlsl`, `overlay.hlsl`, `debug_blit.hlsl`, …) |
-| Shared shader headers | `data/shaders/visualizer/include/*.hlsli`: `bindless.hlsli` (root signature contract, [18 §9](18-graphics-shaders-and-pipelines.md#9-graphicsbinding_layouth)), `brdf.hlsli`, `packing.hlsli`, `vertex_pulling.hlsli`, `shared_types.hlsli` (C++/HLSL shared structs, also included by `apps/visualizer/rendering/`, which adds `data/shaders/visualizer/include` to `AVIS_VISUALIZER_RENDERING`'s public include directories) |
-| Qt-side blit shaders (GLSL → `.qsb`) | `data/shaders/visualizer/qt/` |
-| Compiled output (runtime data) | `<bin>/data/shaders/visualizer/*.cso` + `manifest.yaml`, written by `avis_add_shaders(TARGET AVIS_VISUALIZER_RENDERING …)` ([13 §3](13-build-and-quality.md#3-shader-build-pipeline)) and deployed next to the executable like other runtime data |
+| Scene renderer shader sources | `data/shaders/workbench/scene/*.hlsl` (one file per pass or pass family: `depth_prepass.hlsl`, `gbuffer.hlsl`, `deferred_lighting.hlsl`, `gtao.hlsl`, `taa.hlsl`, `tonemap.hlsl`, `overlay.hlsl`, `debug_blit.hlsl`, …) |
+| Shared shader headers | `data/shaders/workbench/include/*.hlsli`: `bindless.hlsli` (root signature contract, [18 §9](18-graphics-shaders-and-pipelines.md#9-graphicsbinding_layouth)), `brdf.hlsli`, `packing.hlsli`, `vertex_pulling.hlsli`, `shared_types.hlsli` (C++/HLSL shared structs, also included by `apps/workbench/rendering/`, which adds `data/shaders/workbench/include` to `AVIS_WORKBENCH_RENDERING`'s public include directories) |
+| Qt-side blit shaders (GLSL → `.qsb`) | `data/shaders/workbench/qt/` |
+| Compiled output (runtime data) | `<bin>/data/shaders/workbench/*.cso` + `manifest.yaml`, written by `avis_add_shaders(TARGET AVIS_WORKBENCH_RENDERING …)` ([13 §3](13-build-and-quality.md#3-shader-build-pipeline)) and deployed next to the executable like other runtime data |
 
-- At startup the Visualizer resolves the shader directory (`<executable directory>/data/shaders/visualizer`, overridable with `render.shader_directory`), reads and parses its `manifest.yaml` with its own parser, and passes the resulting `graphics::shader_manifest` and the directory to `graphics::load_shader_library` ([12 §10.3](12-visualizer.md#103-startup)). `resolve_shader_directory(settings, executable_directory)` is in `renderer_shaders.h`; the sender `shaders::load_renderer_shaders(directory)` (`shaders/renderer_shader_loading.h`) reads the file on the IO context, parses it on a parallel worker and loads the library. A failure is a startup error. The renderer itself doesn't read YAML: `render_system::create` takes the loaded library. `renderer_shaders.h` also holds the `constexpr` ids of the renderer's compute and fullscreen shaders; the scene passes' ids come from the pipeline variant registry (§4.4).
-- **The manifest** is format 2 (`avis_shader_manifest: 2`): each entry's id, file, stage, entry, defines, `xxh3` and its reflected `bindings` ([18 §6](18-graphics-shaders-and-pipelines.md#6-reflection-data-sources)). The parser (`shader_manifest_parser.h`, [12 §10.1–10.2](12-visualizer.md#101-the-manifest-format)) reads formats 1 and 2. It is strict: an unknown key is an error, `xxh3` is required, and so are a format 2 entry's `bindings`. Errors carry `file:line:column` and the key path. A test parses the manifest the build wrote, so the build's writer and the parser can't drift apart. The renderer's pipelines are created through `graphics::pipeline_cache` from that library [18](18-graphics-shaders-and-pipelines.md); the RHI only receives bytecode in pipeline descriptions ([09 §12](09-rhi.md#12-pipelines-rhipipelineh)) and has no built-in shader paths, manifest format or shader library.
-- `bindless.hlsli` mirrors the standard root signature of the graphics layer, published as C++ constants in `graphics::binding_layout` ([18 §9](18-graphics-shaders-and-pipelines.md#9-graphicsbinding_layouth)), and a Visualizer test compiles a probe shader to check that the two match. The renderer registers that signature first in its `root_signature_registry`; the pipeline cache matches each pipeline to a registered signature ([18 §10](18-graphics-shaders-and-pipelines.md#10-graphicsroot_signature_registryh)).
+- At startup the Workbench resolves the shader directory (`<executable directory>/data/shaders/workbench`, overridable with `render.shader_directory`), reads and parses its `manifest.yaml` with its own parser, and passes the resulting `graphics::shader_manifest` and the directory to `graphics::load_shader_library` ([12 §10.3](12-workbench.md#103-startup)). `resolve_shader_directory(settings, executable_directory)` is in `renderer_shaders.h`; the sender `shaders::load_renderer_shaders(directory)` (`shaders/renderer_shader_loading.h`) reads the file on the IO context, parses it on a parallel worker and loads the library. A failure is a startup error. The renderer itself doesn't read YAML: `render_system::create` takes the loaded library. `renderer_shaders.h` also holds the `constexpr` ids of the renderer's compute and fullscreen shaders; the scene passes' ids come from the pipeline variant registry (§4.4).
+- **The manifest** is format 2 (`avis_shader_manifest: 2`): each entry's id, file, stage, entry, defines, `xxh3` and its reflected `bindings` ([18 §6](18-graphics-shaders-and-pipelines.md#6-reflection-data-sources)). The parser (`shader_manifest_parser.h`, [12 §10.1–10.2](12-workbench.md#101-the-manifest-format)) reads formats 1 and 2. It is strict: an unknown key is an error, `xxh3` is required, and so are a format 2 entry's `bindings`. Errors carry `file:line:column` and the key path. A test parses the manifest the build wrote, so the build's writer and the parser can't drift apart. The renderer's pipelines are created through `graphics::pipeline_cache` from that library [18](18-graphics-shaders-and-pipelines.md); the RHI only receives bytecode in pipeline descriptions ([09 §12](09-rhi.md#12-pipelines-rhipipelineh)) and has no built-in shader paths, manifest format or shader library.
+- `bindless.hlsli` mirrors the standard root signature of the graphics layer, published as C++ constants in `graphics::binding_layout` ([18 §9](18-graphics-shaders-and-pipelines.md#9-graphicsbinding_layouth)), and a Workbench test compiles a probe shader to check that the two match. The renderer registers that signature first in its `root_signature_registry`; the pipeline cache matches each pipeline to a registered signature ([18 §10](18-graphics-shaders-and-pipelines.md#10-graphicsroot_signature_registryh)).
 
-## 14. Configuration (`visualizer.yaml` → `render`)
+## 14. Configuration (`workbench.yaml` → `render`)
 ```yaml
 render:
   frames_in_flight: 2
@@ -768,7 +768,7 @@ render:
   debug_layer: false
   gpu_validation: false
   maximum_fps: 0                 # 0 = match display refresh reported by Qt
-  shader_directory: ""           # empty = <executable directory>/data/shaders/visualizer
+  shader_directory: ""           # empty = <executable directory>/data/shaders/workbench
   shadows: { enabled: true, cascades: 4, resolution: 2048, distance: 200.0 }   # cascades ≤ 4: they use viewport slots 1–4 of the sort key (§4.2)
   ao: { enabled: true, half_resolution: true, radius: 1.5, falloff: 0.4, slices: 2, steps: 4, intensity: 1.0 }   # falloff: fraction of the radius
   taa: { enabled: true }
@@ -779,7 +779,7 @@ render:
   draw_sorting: { opaque_depth_bands: 16 }   # power of two; 1 = no depth banding for opaque groups (§4.3)
 ```
 
-Settings for streamed content (such as lidar point colouring) belong to the scene representation, not the renderer ([12 §9](12-visualizer.md#9-scene-representation)).
+Settings for streamed content (such as lidar point colouring) belong to the scene representation, not the renderer ([12 §9](12-workbench.md#9-scene-representation)).
 
 ## 15. Performance targets
 | Item | Target (RTX 3060-class GPU, 1920×1080 viewport) |

@@ -8,7 +8,7 @@
 
 - **RHI:** `create_pipeline(graphics_pipeline_description)` takes the shader bytecode as spans plus a `graphics_pipeline_state`; every call creates a PSO. No shader ids, no library, no cache.
 - **`graphics::shader_library`:** an immutable map from `shader_id` (FNV-1a of `"lighting.main.cs"`) to stage and bytecode, built from `shader_blob`s.
-- **`graphics::load_shader_library(manifest, directory)`:** reads the blobs a `shader_manifest` lists, checks their hashes, builds the library. The application decides where the manifest comes from (the Visualizer: [12 §10](12-visualizer.md#10-shader-loading)).
+- **`graphics::load_shader_library(manifest, directory)`:** reads the blobs a `shader_manifest` lists, checks their hashes, builds the library. The application decides where the manifest comes from (the Workbench: [12 §10](12-workbench.md#10-shader-loading)).
 - **`graphics::pipeline_cache`:** resolves shader ids through a library, checks stages, picks or checks the root signature through a `root_signature_registry` (§10), and returns the existing handle for an equal description or creates the PSO through the RHI.
 
 **Root signatures**
@@ -125,7 +125,7 @@ namespace avis::graphics
 }
 ```
 
-The library offers no parser for the build's YAML format (D-73). The Visualizer parses `manifest.yaml` with its own parser ([12 §10](12-visualizer.md#10-shader-loading)).
+The library offers no parser for the build's YAML format (D-73). The Workbench parses `manifest.yaml` with its own parser ([12 §10](12-workbench.md#10-shader-loading)).
 
 ## 4. `graphics/shader_loading.h`
 
@@ -199,7 +199,7 @@ namespace avis::graphics
 
 | | Source | Produced | Needs at runtime | Strengths | Weaknesses |
 |---|---|---|---|---|---|
-| **A** | DXC reflection, extracted by the build into the manifest | build | nothing new | no runtime dependency; errors (a texture bound by register) at build time; manifest stays the single description of a shader | a small host tool in the build; manifest format change (the Visualizer's parser, round-trip test) |
+| **A** | DXC reflection, extracted by the build into the manifest | build | nothing new | no runtime dependency; errors (a texture bound by register) at build time; manifest stays the single description of a shader | a small host tool in the build; manifest format change (the Workbench's parser, round-trip test) |
 | **B** | DXC reflection of the loaded bytecode (`IDxcUtils::CreateReflection`) | load | `dxcompiler.dll`; reflection kept in the `.cso` | works for any bytecode, including tools and tests with shaders in memory; can't drift from the bytecode | ships the compiler DLL (tens of MB); `.cso` files larger; the graphics layer depends on `dxcapi.h` |
 | **C** | Declared by hand (a sidecar file per shader, or keys in the HLSL parsed by the build) | authoring | nothing new | no tooling | can drift from the shader; only a test catches it |
 | **D** | Embedded root signature (`[RootSignature(...)]` in HLSL, the `RTS0` part of the bytecode) | build | nothing new (`D3D12CreateVersionedRootSignatureDeserializer` is in `d3d12.dll`) | standard D3D12; no reflection at all | the shader author picks the layout, not the renderer; every shader repeats it; matching becomes equality |
@@ -234,13 +234,13 @@ namespace avis::graphics
       samplers:
       - {register: 1, space: 0}
   ```
-- The Visualizer's parser (12 §10) maps the key to `shader_manifest_entry::bindings`; the round-trip test keeps writer and parser in step.
-- **Status:** the command and its tests exist (`tools/data-trace/src/data_trace/shaders/`, `tools/data-trace/tests/shaders/`, including probe shaders compiled with `tools/dxc`), and `avis_add_shaders` (`cmake/AvisShaders.cmake`, [13 §3](13-build-and-quality.md#3-shader-build-pipeline)) runs it; the tests build their shaders with it and load the manifest (task 8.7). The parser changes were left for the Visualizer task (§13), and task 11.1 made them ([12 §10.1](12-visualizer.md#101-the-manifest-format)).
+- The Workbench's parser (12 §10) maps the key to `shader_manifest_entry::bindings`; the round-trip test keeps writer and parser in step.
+- **Status:** the command and its tests exist (`tools/data-trace/src/data_trace/shaders/`, `tools/data-trace/tests/shaders/`, including probe shaders compiled with `tools/dxc`), and `avis_add_shaders` (`cmake/AvisShaders.cmake`, [13 §3](13-build-and-quality.md#3-shader-build-pipeline)) runs it; the tests build their shaders with it and load the manifest (task 8.7). The parser changes were left for the Workbench task (§13), and task 11.1 made them ([12 §10.1](12-workbench.md#101-the-manifest-format)).
 - **As implemented:** reflection reports a constant buffer's size padded to whole 16-byte registers, so an 8-byte struct has `size: 16`. Matching (§10.1) compares against that size.
 
 **How B would work.** `graphics::reflect_shader(std::span<const std::byte> bytecode) -> result<shader_bindings>`, called by `load_shader_library` when an entry has no bindings, loading `dxcompiler.dll` on first use. The build must not pass `-Qstrip_reflect`. A tool that compiles shaders at runtime already ships DXC, so B costs it nothing extra.
 
-**Combinations.** A and B produce the same structure, so they combine: A for the Visualizer's built shaders, B later for a tool that compiles at runtime. E is always available per pipeline (name the signature) and is the fallback for shaders without bindings.
+**Combinations.** A and B produce the same structure, so they combine: A for the Workbench's built shaders, B later for a tool that compiles at runtime. E is always available per pipeline (name the signature) and is the fallback for shaders without bindings.
 
 ## 7. Root signatures: what changed
 
@@ -312,7 +312,7 @@ namespace avis::graphics::binding_layout
 
 - **Visibility:** every parameter and static sampler of the standard description is `all`. The draw, pass and view constants are read by both the vertex and the pixel shader (instance and vertex data, material index, camera), compute passes use the same signature, and samplers are used by pixel and compute shaders. A binding model with stage-specific data (a sensor visualisation, for example) can limit its parameters.
 - The compile-time size check that `command_list::push_constants<T>` had moves here; the RHI's typed `set_root_constants` checks at runtime in debug builds, since it doesn't know the layout at compile time.
-- `bindless.hlsli` in the Visualizer mirrors these constants, and the probe-shader test compares against them ([11 §13](11-renderer.md#13-shaders-location-and-build)).
+- `bindless.hlsli` in the Workbench mirrors these constants, and the probe-shader test compares against them ([11 §13](11-renderer.md#13-shaders-location-and-build)).
 - A second binding model (sensor rendering, a tool) gets its own header of the same shape and registers its description next to the standard one.
 
 **As implemented.**
@@ -479,7 +479,7 @@ Applied with this draft:
 - **99:** D-106 for root signatures as handles. (D-34 says the graphics layer publishes the binding layout; Q3 and Q4 are D-82 and D-83.)
 
 Left to apply:
-- **12a:** manifest format 2 with `bindings` (Q3 decided A): the version check accepts 2, and the parser reads `bindings` into `shader_manifest_entry::bindings`. *Done in task 11.1*: the parser accepts formats 1 and 2, the Visualizer's shaders are built by `avis_add_shaders`, and `test_graphics_shader_build.cpp` uses the parser instead of task 8's minimal reader. 12a is folded into [12 §10](12-visualizer.md#10-shader-loading).
+- **12a:** manifest format 2 with `bindings` (Q3 decided A): the version check accepts 2, and the parser reads `bindings` into `shader_manifest_entry::bindings`. *Done in task 11.1*: the parser accepts formats 1 and 2, the Workbench's shaders are built by `avis_add_shaders`, and `test_graphics_shader_build.cpp` uses the parser instead of task 8's minimal reader. 12a is folded into [12 §10](12-workbench.md#10-shader-loading).
 
 ## 14. Open questions
 

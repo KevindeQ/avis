@@ -13,7 +13,7 @@ namespace avis::rhi
 {
     struct adapter_configuration
     {
-        std::optional<adapter_luid> adapter; // the Visualizer passes Qt's adapter LUID
+        std::optional<adapter_luid> adapter; // the Workbench passes Qt's adapter LUID
         bool allow_software_adapter = false; // WARP (tests)
     };
 

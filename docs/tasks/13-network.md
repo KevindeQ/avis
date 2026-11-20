@@ -11,12 +11,12 @@
 | Tests | `tests/test_network_error.cpp`, `test_network_public_headers.cpp`, `test_network_serializer.cpp`, `test_network_framing.cpp`, `test_network_key_expressions.cpp`, `test_network_session.cpp`, `test_network_query.cpp`, `test_network_scout.cpp`, `test_protocol_messages.cpp`, `test_protocol_fake_driver.cpp`; helpers `tests/helpers/network_fixture.h`, `fake_driver.h/.cpp` |
 | Prerequisites | [Task 1](01-foundations.md) (`avis::error`, logging), [Task 3](03-parallel-scheduler.md), [Task 4](04-library-runtime.md) (the runtime's IO context), [Task 5](05-io-layer.md) (`avis::sender_of`, the asio sender helpers, `sync_wait_result`), [Task 10.1](10-scene-management.md) (`simulation/time.h` for `step_index`) |
 
-The network layer is a thin wrapper over zenoh-cpp, so applications never touch Zenoh types. It covers sessions, publishers, subscribers, queryables, liveliness and scouting, plus `query` as a named sender with a timeout. It also provides the Avis framing (a 24-byte header), the serializer and the full message catalogue of 02 §5, so the Visualizer (task 12 Part B) and the Driver build on the same types. A **fake Driver** test helper answers the protocol over a loopback session, for the Visualizer's lockstep tests.
+The network layer is a thin wrapper over zenoh-cpp, so applications never touch Zenoh types. It covers sessions, publishers, subscribers, queryables, liveliness and scouting, plus `query` as a named sender with a timeout. It also provides the Avis framing (a 24-byte header), the serializer and the full message catalogue of 02 §5, so the Workbench (task 12 Part B) and the Driver build on the same types. A **fake Driver** test helper answers the protocol over a loopback session, for the Workbench's lockstep tests.
 
 **Not in this task.**
-- The Visualizer's discovery, lockstep coordinator and scene stream (task 12.17–12.18).
+- The Workbench's discovery, lockstep coordinator and scene stream (task 12.17–12.18).
 - The Driver's service, state machine and scene publisher (the Driver task, design 05). The fake Driver here implements just enough of 02 §6.1 for tests.
-- The Visualizer's inactivity timer and retry policy (02 §6.2), which belong to the coordinator. This task gives the coordinator the pieces: a query timeout as a backstop, and stop-request cancellation.
+- The Workbench's inactivity timer and retry policy (02 §6.2), which belong to the coordinator. This task gives the coordinator the pieces: a query timeout as a backstop, and stop-request cancellation.
 
 ```mermaid
 flowchart LR
@@ -41,7 +41,7 @@ flowchart LR
 
 ## Conventions for this task
 - **No Zenoh in public headers.** `include/avis/network/` never includes zenoh-cpp or zenoh-c headers. The wrapper classes hold their zenoh-cpp objects behind a pimpl or an opaque `std::unique_ptr<detail::…>`. The public-header check of 13.2 enforces it (13 §9).
-- **Callbacks run on Zenoh threads.** Subscriber, queryable and liveliness handlers are called on Zenoh's own threads. Each wrapper documents this, and handlers must only copy data and post. The Visualizer pushes into lock-free queues (12 §4). Senders complete on the IO context (02 §1): Zenoh callbacks post their completion with `asio::post` onto the runtime's IO context.
+- **Callbacks run on Zenoh threads.** Subscriber, queryable and liveliness handlers are called on Zenoh's own threads. Each wrapper documents this, and handlers must only copy data and post. The Workbench pushes into lock-free queues (12 §4). Senders complete on the IO context (02 §1): Zenoh callbacks post their completion with `asio::post` onto the runtime's IO context.
 - **Named senders** (D-66): `scout_sender` and `query_sender`, each with `static_assert(avis::sender_of<…, …>)`. Both complete with `set_value(T)`, `set_error(avis::error)` or `set_stopped()`. Here 02 §1's `sender_of<result<T>>` becomes a sender of `T` with errors on the error channel, matching the IO layer (task 5); see Open points.
 - **Errors** use `error_domain::network` for transport failures (open, declare, timeout) and `error_domain::protocol` for framing and decoding failures (magic, version, size, truncated payload).
 - **Tags.** `[network][unit]` covers the serializer, framing, key expressions and messages, with no session. `[network]` covers tests that open Zenoh sessions: loopback peer mode with multicast scouting **off** and explicit `tcp/127.0.0.1:<port>` endpoints, so tests don't touch the LAN. A few `[network][scouting]` tests use multicast on loopback and can be skipped where multicast is blocked (see Open points).
@@ -55,7 +55,7 @@ flowchart LR
   - an `IMPORTED` shared target `zenohc::lib` (DLL plus import library)
   - an `INTERFACE` target `zenohcxx::zenohc` linking it, with `ZENOHCXX_ZENOHC` defined
   - no download and no Rust toolchain
-- [ ] `AVIS_LIB` links `zenohcxx::zenohc` **PRIVATE**, so no public header can depend on it. `AVIS_TESTS`, `AVIS_VISUALIZER` and later `AVIS_DRIVER` get a post-build step that copies `zenohc.dll` next to the executable (a function in `cmake/AvisRuntimeDependencies.cmake`, called per executable).
+- [ ] `AVIS_LIB` links `zenohcxx::zenohc` **PRIVATE**, so no public header can depend on it. `AVIS_TESTS`, `AVIS_WORKBENCH` and later `AVIS_DRIVER` get a post-build step that copies `zenohc.dll` next to the executable (a function in `cmake/AvisRuntimeDependencies.cmake`, called per executable).
 - [ ] `external/README.md`: an entry with the version, licence (EPL-2.0 or Apache-2.0) and upstream URLs.
 
 **Tests:**
@@ -78,7 +78,7 @@ flowchart LR
   - `lease` (for the Driver's debug mode, 02 §7.1)
   - `extra_json5`, an escape hatch for raw Zenoh settings (TLS, access control, 02 §8)
 
-  `parse_session_configuration(const YAML::Node&)` parses the `zenoh` blocks of `visualizer.yaml` and `driver.yaml` (01 §7) and returns `result<…>` with key paths.
+  `parse_session_configuration(const YAML::Node&)` parses the `zenoh` blocks of `workbench.yaml` and `driver.yaml` (01 §7) and returns `result<…>` with key paths.
 - [ ] `zenoh_configuration.cpp` (private) maps the configuration onto `zenoh::Config` with `insert_json5` per key, and reports invalid values as `invalid_configuration` with Zenoh's message.
 - [ ] `network/session.h`: `session::open(configuration) → result<session>` (move-only), `connect(locators)`, the `declare_*` calls of 13.3–13.4, `query` (13.4), `zenoh_id()` as a hex string, and `close()` (also done by the destructor). Closing undeclares everything still declared. Handlers that are running finish first: zenoh-cpp's close waits for them, which is documented. A handler must never close its own session, and debug builds check for it.
 - [ ] `test_network_public_headers.cpp`: a generated include list over `include/avis/network/`, like the RHI, graphics and scene checks. It fails when a Zenoh header is reached (check the `ZENOH_` and `ZENOHCXX_` macros).
@@ -96,7 +96,7 @@ flowchart LR
   - `publisher::put(message_buffer)` returns `result<void>`; with `block`, it blocks while Zenoh applies back-pressure (02 §3)
   - move-only, undeclared on destruction
 - [ ] `network/subscriber.h`: `using message_handler = std::move_only_function<void(message_view sample)>`, called on a Zenoh thread with the payload bytes and the key. `message_view` is valid only during the call; copy it out with `message_buffer::copy_of(view)`. The subscriber is move-only and undeclared on destruction, after which no handler runs.
-- [ ] `network/liveliness.h`: `liveliness_token` (declared presence, undeclared on destruction) and `liveliness_watch` with `liveliness_handler(key, liveliness_event::{appeared, disappeared})`. The watch also reports the tokens that already exist at declaration (Zenoh's "history" option), so a Visualizer that starts after the Driver sees it.
+- [ ] `network/liveliness.h`: `liveliness_token` (declared presence, undeclared on destruction) and `liveliness_watch` with `liveliness_handler(key, liveliness_event::{appeared, disappeared})`. The watch also reports the tokens that already exist at declaration (Zenoh's "history" option), so a Workbench that starts after the Driver sees it.
 - [ ] `message_buffer` (13.7) is the payload type. `put` hands its bytes to Zenoh without an extra copy (zenoh-cpp `Bytes` from a moved `std::vector<std::byte>`), and the subscriber's view reads Zenoh's contiguous slice when there is one, otherwise a copy (Zenoh fragments large payloads).
 
 **Tests** (`[network]`, loopback):
@@ -192,7 +192,7 @@ flowchart LR
 
 - [ ] `network/key_expressions.h` has `constexpr`-friendly builders for every row of 02 §3:
   - `driver_liveliness(driver_id)`, `driver_rpc(driver_id, rpc::describe | connect)`
-  - `visualizer_liveliness(session)`, `session_rpc(session, driver_id, rpc::disconnect | load | step | unload | rescan)`
+  - `workbench_liveliness(session)`, `session_rpc(session, driver_id, rpc::disconnect | load | step | unload | rescan)`
   - `scene_topic(session, driver_id, scene_topic::entity | transform | vehicle | properties | geometry | lidar)`
   - `driver_status(session, driver_id)`, `driver_log(…)`, `driver_telemetry(…)`
   - the wildcards `all_driver_describe()` (`avis/driver/*/rpc/describe`) and `all_driver_liveliness()`
@@ -258,7 +258,7 @@ flowchart LR
 ## 13.11 Fake Driver and loopback protocol tests
 13 §6 (protocol tests), 02 §6.
 
-- [ ] `tests/helpers/network_fixture.h`: two loopback sessions (a "Visualizer" and a "Driver") on free ports, created with the runtime fixture, plus `wait_for(predicate, timeout)`.
+- [ ] `tests/helpers/network_fixture.h`: two loopback sessions (a "Workbench" and a "Driver") on free ports, created with the runtime fixture, plus `wait_for(predicate, timeout)`.
 - [ ] `tests/helpers/fake_driver.h/.cpp` is a scriptable Driver on the Driver session. It implements:
   - liveliness, plus `describe` and `connect` (including `busy` for a second session id) with a configurable catalogue
   - the session-scoped queryables, the scene publishers (reliable, block) and the status publisher (best effort)
@@ -269,17 +269,17 @@ flowchart LR
     - any other `k` gets `out_of_order`
     - `end_of_data` comes at `step_count − 1`
   - per-step **scripts** that set the scene messages to publish, a compute delay with heartbeats every 500 ms, a publish trickle rate, going silent, dropping one stream message, replying before or after the stream, and faults
-  - watching the Visualizer's liveliness and unbinding when it disappears
+  - watching the Workbench's liveliness and unbinding when it disappears
 
   It's a test helper, not the Driver. The real Driver (design 05) reuses only the protocol types.
-- [ ] Loopback tests of the protocol mechanics, with no Visualizer logic (`test_protocol_fake_driver.cpp`, `[network]`):
+- [ ] Loopback tests of the protocol mechanics, with no Workbench logic (`test_protocol_fake_driver.cpp`, `[network]`):
   - describe, connect, `busy` from a second session, and disconnect
   - load followed by 10 steps: each reply's stream range matches the sequences received on the scene topics, and sequences are contiguous across topics
   - a retry of the previous step re-publishes the same sequences; a retry of the step in progress is answered once and the step runs once
   - `out_of_order` for a skipped step index
   - heartbeats arrive every 500 ms during a 3 s compute delay
-  - closing the Visualizer session makes the fake Driver unbind within the lease
-- [ ] The inactivity-timeout scenarios of 13 §6 (20 s compute with heartbeats, 30 MB trickled over 10 s, silence mid-step, a late result after a pause) are **Visualizer** tests (task 12.18). The fake Driver provides the scripts they need.
+  - closing the Workbench session makes the fake Driver unbind within the lease
+- [ ] The inactivity-timeout scenarios of 13 §6 (20 s compute with heartbeats, 30 MB trickled over 10 s, silence mid-step, a late result after a pause) are **Workbench** tests (task 12.18). The fake Driver provides the scripts they need.
 
 ## 13.12 Docs and cleanup
 - [ ] Update [02](../design/02-communication.md) wherever the implementation differs:
@@ -304,7 +304,7 @@ flowchart LR
 ## Open points
 - **Zenoh version.** Pick the latest zenoh-c / zenoh-cpp 1.x release at vendoring time (the API was reworked for 1.0, so nothing older). Record it in 13 §4. Check the prebuilt package's MSVC runtime (`/MD`) and that it includes the import library.
 - **Sender signatures.** 02 §1 writes `sender_of<result<std::vector<scouted_node>>>`. The IO layer (task 5) completes with values and puts errors on `set_error`. Proposed: the same here, so `let_error` and `into_internal_error` compose; 02 §1 is updated to match.
-- **Unknown enum values.** A reader that meets a status value it doesn't know (a newer Driver with the same major version) can fail with `invalid_value` (proposed, strict) or map it to an "unknown" value. Strict is safer for lockstep, and new status values then need a minor-version check on the Visualizer side.
+- **Unknown enum values.** A reader that meets a status value it doesn't know (a newer Driver with the same major version) can fail with `invalid_value` (proposed, strict) or map it to an "unknown" value. Strict is safer for lockstep, and new status values then need a minor-version check on the Workbench side.
 - **Multicast in CI.** Scouting tests need multicast on loopback, which some CI machines and VPNs block. They're tagged `[scouting]` and skip with a message when no hello comes back from the test's own session.
 - **UTF-8 validation.** Strings aren't validated on read. Names reach Qt, which handles invalid UTF-8 by replacement. Validating would cost a pass per string; recommended: no validation.
 - **Payload copies.** zenoh-cpp may hand fragmented payloads as several slices. The subscriber view copies them into one buffer in that case. If profiling shows large lidar sweeps copied twice, a slice-aware reader can be added later.

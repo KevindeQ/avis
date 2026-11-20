@@ -1,1 +1,1 @@
-add_subdirectory(visualizer)
+add_subdirectory(workbench)

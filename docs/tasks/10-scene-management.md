@@ -6,16 +6,16 @@
 | Namespace | `avis::scene` (public), `avis::scene::components` (components), `avis::scene::detail` (slot tables, owner checks), `avis::simulation` (time types only) |
 | New public headers | `include/avis/simulation/time.h`; `include/avis/scene/`: `types.h`, `bounds.h`, `error.h`, `scene_graph.h` (rewritten), `reflection.h`, `snapshot.h`, `statistics.h`, `scene.h` (rewritten), `components/identity.h`, `spatial.h`, `rendering.h`, `vehicle.h`, `sensor.h`, `driver.h`, `viewing.h`, `assets/mesh_data.h`, `mesh_builder.h`, `material.h`, `texture_data.h`, `asset_cache.h`, `gltf.h` |
 | New sources | `lib/avis/scene/`: `types.cpp`, `bounds.cpp`, `error.cpp`, `scene_graph.cpp` (rewritten), `scene.cpp` (rewritten), `snapshot.cpp`, `reflection.cpp`, `labels.cpp`, `trails.cpp`; `lib/avis/scene/assets/`: `mesh_data.cpp`, `mesh_builder.cpp`, `asset_cache.cpp`, `gltf_import.cpp`, `gltf_import.h` (private), `wic_decoder.h/.cpp` (private) |
-| Changed | `apps/visualizer/visualizer_driver.h/.cpp` (owns an `asset_cache`), `apps/visualizer/rendering/scene_renderer.h/.cpp` (registry views instead of `view_entities`), `lib/avis/CMakeLists.txt` (sources, `windowscodecs`), `tests/CMakeLists.txt` (tests, scene header check, fixtures) |
+| Changed | `apps/workbench/workbench_root.h/.cpp` (owns an `asset_cache`), `apps/workbench/rendering/scene_renderer.h/.cpp` (registry views instead of `view_entities`), `lib/avis/CMakeLists.txt` (sources, `windowscodecs`), `tests/CMakeLists.txt` (tests, scene header check, fixtures) |
 | Removed | `include/avis/scene/components/mesh.h`, `components/material.h` (replaced by `components/rendering.h`); `scene::view_entities`, `scene_graph::get_node`, `mark_dirty`, `scene_node`, `transform::to_matrix` |
 | Tests | `tests/test_scene_types.cpp`, `test_scene_bounds.cpp`, `test_scene_error.cpp`, `test_scene_public_headers.cpp`, `test_scene_graph.cpp`, `test_scene_mesh_data.cpp`, `test_scene_asset_cache.cpp`, `test_scene_gltf.cpp`, `test_scene_components.cpp`, `test_scene_reflection.cpp`, `test_scene.cpp`, `test_scene_transforms.cpp`, `test_scene_snapshot.cpp`, `test_scene_snapshot_buffer.cpp`, `test_scene_viewing_aids.cpp`, `test_scene_statistics.cpp`; fixtures under `tests/data/gltf/` |
 | Prerequisites | [Task 1](01-foundations.md) (`avis::error`, `avis::result<T>`, `avis::log`, the recording assertion handler), [Task 3](03-parallel-scheduler.md) (`stdexec::get_parallel_scheduler()` for image decoding), [Task 5](05-io-layer.md) (`read_file`, `avis::sender_of`, `sync_wait_result`), [Task 0](00-external-dependencies.md) (fastgltf, simdjson), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash for the content hash). No GPU: nothing in this task touches the RHI. |
 
-> **Status (2026-11-01): done.** All 93 `[scene]` test cases pass in Debug, Release and an AddressSanitizer build, including 20 random-order runs each in Debug and ASan; the 144 `[unit]` test cases pass in Debug. The Visualizer builds in all three configurations and starts and exits cleanly in Debug and Release, also with a proxy model in place. Decisions made while implementing are under *As implemented*.
+> **Status (2026-11-01): done.** All 93 `[scene]` test cases pass in Debug, Release and an AddressSanitizer build, including 20 random-order runs each in Debug and ASan; the 144 `[unit]` test cases pass in Debug. The Workbench builds in all three configurations and starts and exits cleanly in Debug and Release, also with a proxy model in place. Decisions made while implementing are under *As implemented*.
 
-The scene library holds the Visualizer's world: an EnTT registry with the components of 08 §3, a scene graph that owns transforms, a CPU-only asset cache with versioned, immutable meshes, materials and textures, glTF import, and the double-buffered snapshot the renderer reads. It also provides the generic parts of the viewing aids (label formatting, trail sampling, world bounds, update stamps, statistics). It replaces the prototype in `include/avis/scene/`.
+The scene library holds the Workbench's world: an EnTT registry with the components of 08 §3, a scene graph that owns transforms, a CPU-only asset cache with versioned, immutable meshes, materials and textures, glTF import, and the double-buffered snapshot the renderer reads. It also provides the generic parts of the viewing aids (label formatting, trail sampling, world bounds, update stamps, statistics). It replaces the prototype in `include/avis/scene/`.
 
-**Not in this task.** Everything in the Visualizer that uses the library (12):
+**Not in this task.** Everything in the Workbench that uses the library (12):
 - `scene_stream` and the `driver_entity_index`, which apply the Driver's messages (08 §3.1)
 - the scene representation, which turns display shapes, belief geometry, lidar sweeps, labels, trails and staleness into meshes (08 §8.1, §8.2, §8.4)
 - the font atlas and `dt font-atlas`
@@ -39,13 +39,13 @@ flowchart LR
     s10 --> s11[10.11 Snapshots]
     s10 --> s12[10.12 Viewing aids,<br/>statistics]
     s8 --> s12
-    s11 --> s13[10.13 Visualizer port,<br/>prototype removal]
+    s11 --> s13[10.13 Workbench port,<br/>prototype removal]
     s12 --> s13
     s6 --> s13
     s13 --> s14[10.14 Docs, cleanup]
 ```
 
-**Order.** After 10.2, three strands are independent: the scene graph (10.3), the assets (10.4–10.6) and the components (10.7, 10.8). They meet in `scene` (10.9). glTF import (10.6) is needed only at the end, by the Visualizer port's proxy mesh (10.13).
+**Order.** After 10.2, three strands are independent: the scene graph (10.3), the assets (10.4–10.6) and the components (10.7, 10.8). They meet in `scene` (10.9). glTF import (10.6) is needed only at the end, by the Workbench port's proxy mesh (10.13).
 
 ## Conventions for this task
 - **Tags.** `[scene][unit]` for everything that needs no runtime (types, bounds, the scene graph, mesh data, components, reflection, `scene` itself). `[scene]` for tests on the runtime fixture, which are the ones that use the IO layer or the parallel scheduler: glTF import and the snapshot buffer's stress test.
@@ -405,15 +405,15 @@ flowchart LR
   - geometry bytes go back to their starting value once every mesh is released and both snapshot slots are reused
   - the timings are non-zero after a tick
 
-## 10.13 Visualizer port and prototype removal
-- [x] `visualizer_driver` owns an `avis::scene::asset_cache` (constructed with the runtime's IO context) declared before the `scene`, which now takes it.
+## 10.13 Workbench port and prototype removal
+- [x] `workbench_root` owns an `avis::scene::asset_cache` (constructed with the runtime's IO context) declared before the `scene`, which now takes it.
 - [x] `scene_renderer`'s comment and its unused `current_scene` parameter switch from `view_entities<mesh, material>` to `registry().view<…>()`. The renderer still draws nothing (11); in the target design it reads snapshots, not the scene, so leave a `// TODO(11)` noting that `render` will take a `snapshot_reference`.
 - [x] `lib/avis/CMakeLists.txt` lists the new sources; `tests/CMakeLists.txt` lists the new tests and copies `tests/data/gltf/` next to the test binary, or passes its path as a definition like `AVIS_TEST_BUILT_SHADER_DIRECTORY`.
 - [x] `grep -rn "view_entities\|get_node\|mark_dirty\|to_matrix\|scene_node\b" apps include lib tests` returns nothing, apart from the Driver's sources (not built; see 10.3).
-- [x] Optionally, load `data/assets/vehicle_proxy.glb` at Visualizer startup if the file exists. The asset itself comes with the representation task (see Open points).
+- [x] Optionally, load `data/assets/vehicle_proxy.glb` at Workbench startup if the file exists. The asset itself comes with the representation task (see Open points).
 
 **Tests:**
-- [x] The Visualizer builds in Debug and Release, starts and exits cleanly. The cache's destructor check passes at shutdown.
+- [x] The Workbench builds in Debug and Release, starts and exits cleanly. The cache's destructor check passes at shutdown.
 - [x] The public-header check covers every header in `include/avis/scene/`.
 
 ## 10.14 Docs and cleanup
@@ -492,7 +492,7 @@ Per step, the differences from the plan and from [08](../design/08-scene-managem
 - `world_bounds` returns `nullopt` for a non-spatial entity.
 
 ### 10.13
-- The vehicle proxy is looked for under the working directory, then next to the executable, and loaded synchronously at startup on the GUI thread; the driver's destructor releases it. The Visualizer logs only to the debugger output, so the load was checked by a clean exit with a test model in place, not by its log line.
+- The vehicle proxy is looked for under the working directory, then next to the executable, and loaded synchronously at startup on the GUI thread; the driver's destructor releases it. The Workbench logs only to the debugger output, so the load was checked by a clean exit with a test model in place, not by its log line.
 - A test comment named the prototype's `to_matrix`; it was reworded so the grep comes back empty.
 
 ### 10.14
@@ -506,7 +506,7 @@ Per step, the differences from the plan and from [08](../design/08-scene-managem
 - glTF import loads the Khronos fixtures Z-up, with materials and decoded textures, and deduplicates repeated loads. Each failure maps to its error kind and leaks nothing.
 - Snapshots are in stable id order, list each asset once, and a steady-state build allocates nothing. The double buffer survives the 1 kHz / 240 Hz stress test with no torn reads.
 - Labels, trails, world bounds, reflection and statistics behave as 08 §8 and §9.7 specify.
-- The Visualizer builds and runs with the new scene and asset cache.
+- The Workbench builds and runs with the new scene and asset cache.
 - All tests pass in Debug, Release and ASan.
 
 ## Open points
@@ -516,7 +516,7 @@ Per step, the differences from the plan and from [08](../design/08-scene-managem
   - (b) an `instance_flags::history_invalid` bit, which also lets TAA reset the instance's history
 
   Recommended: (b), since 11's TAA can use it; it needs a line in 11 §3.1.
-- **Environment source.** 08 §6.1 puts `environment_settings` in the snapshot but doesn't say where `scene` gets it. Proposed: `scene::set_environment(const environment_settings&)`, called by the Visualizer from the scenario's `visualization.environment` (a presentation command, D-42), rather than a component on a non-spatial entity.
+- **Environment source.** 08 §6.1 puts `environment_settings` in the snapshot but doesn't say where `scene` gets it. Proposed: `scene::set_environment(const environment_settings&)`, called by the Workbench from the scenario's `visualization.environment` (a presentation command, D-42), rather than a component on a non-spatial entity.
 - **Owner checks for `trail::samples`.** EnTT signals fire per component, not per field, so writes to `trail::samples` from outside `scene` can't be caught by signals. 10.9 checks the sample count instead. Alternative: move the samples into a scene-owned `trail_samples` component next to `trail`, which signals can guard. That's cleaner, but it changes 08 §8.2's component table.
 - **`on_update` and the previous handles.** EnTT's `on_update` runs after the new value is stored, so releasing the previous mesh or material handles needs a shadow copy (10.9). Alternative: forbid `replace`/`patch` on `mesh` and `material` and require `remove` + `emplace`. The shadow copy is cheap and keeps the interface of 08 §9.5.
 - **Tree changes for helpers.** `hidden` is decided when the change is recorded. If the representation emplaces `represents` after `create_entity`, the change is already recorded as visible. 10.9 records a follow-up `renamed` change with `hidden` set. Alternative: an `entity_description::represents` field, so `create_entity` knows it up front. This is simpler and avoids the extra change; recommended, with a line in 08 §9.5. *Settled in task 12.8:* the field exists, and `create_entity` emplaces `represents` right after recording the `added` change, which is then hidden. An owner that isn't alive is `invalid_parent`.

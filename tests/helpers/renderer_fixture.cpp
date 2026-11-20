@@ -35,7 +35,7 @@ namespace avis::tests
 {
     namespace
     {
-        namespace rendering = visualizer::rendering;
+        namespace rendering = workbench::rendering;
 
         scene::mesh_data build(scene::mesh_builder&& builder)
         {
@@ -151,7 +151,7 @@ namespace avis::tests
 
     graphics::shader_library load_test_renderer_shaders()
     {
-        auto library = visualizer::shaders::load_renderer_shaders_now(
+        auto library = workbench::shaders::load_renderer_shaders_now(
             std::filesystem::path{ AVIS_TEST_RENDERER_SHADER_DIRECTORY });
         if (!library)
         {

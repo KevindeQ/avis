@@ -68,7 +68,7 @@ namespace avis::rhi
         void wait_idle();
 
         // Removes the device (ID3D12Device5::RemoveDevice), so applications can try their device-lost path (§20.4):
-        // the Visualizer's debug-only Debug → Remove Graphics Device (12 §7). D3D12 applies it asynchronously; from
+        // the Workbench's debug-only Debug → Remove Graphics Device (12 §7). D3D12 applies it asynchronously; from
         // then on senders complete with device_lost and synchronous calls throw rhi::device_lost. Every device on the
         // same adapter in the process goes with it (D3D12 keeps one per adapter). Any thread.
         void remove_device_for_testing() noexcept;

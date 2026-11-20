@@ -14,7 +14,7 @@
 
 The graphics layer's first policies on top of the RHI: frame pacing with *F* frames in flight and the per-frame services (frame scheduler), named GPU timings (GPU profiler), CPU→GPU uploads (upload queue), GPU→CPU readbacks (readback queue), and the thread that drives an RHI's completions for applications without an event loop (`gpu_completion_thread`). Everything here uses only public RHI calls, through the views it takes as parameters (D-96). None of it takes `rhi::completion_driver` except `gpu_completion_thread`, whose job is to drive.
 
-**Not in this task.** The shader library, binding layout, root signatures and pipeline cache ([task 8](08-graphics-shaders-and-pipelines.md)); the render graph and its transient resource pool ([task 9](09-render-graph.md)); the renderer's use of these pieces (11) and the Visualizer's frame chain and Qt completion driver (12).
+**Not in this task.** The shader library, binding layout, root signatures and pipeline cache ([task 8](08-graphics-shaders-and-pipelines.md)); the render graph and its transient resource pool ([task 9](09-render-graph.md)); the renderer's use of these pieces (11) and the Workbench's frame chain and Qt completion driver (12).
 
 ```mermaid
 flowchart LR
