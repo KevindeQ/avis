@@ -80,6 +80,7 @@ qt_standard_project_setup(REQUIRES 6.11)
 
 # Include additional support CMake files
 set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${AVIS_SRC_DIR}/cmake")
+include(AvisRuntimeDependencies)
 include(AvisShaders)
 include(WinDeployQT)
 

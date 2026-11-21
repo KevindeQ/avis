@@ -56,6 +56,10 @@ target_link_libraries(AVIS_LIB
 		xxHash::xxhash
 		yaml-cpp::yaml-cpp
 
+		# The network layer wraps zenoh-cpp behind private glue (lib/avis/network/zenoh_glue.h); the DLL is
+		# deployed next to each executable by avis_deploy_runtime_dependencies
+		zenohcxx::zenohc
+
 		# WIC decodes the glTF import's PNG and JPEG images (scene/assets/wic_decoder.cpp)
 		ole32
 		windowscodecs

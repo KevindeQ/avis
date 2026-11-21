@@ -39,13 +39,18 @@ target_link_libraries(AVIS_TESTS
 		AVIS_WORKBENCH_SIMULATION
 
 		# Private dependencies of AVIS_LIB, linked directly: D3D12MemoryAllocator for the RHI white-box tests (they
-		# include lib/avis/rhi/d3d12/ headers), the others for test_external_dependencies.cpp
+		# include lib/avis/rhi/d3d12/ headers), the others for test_external_dependencies.cpp (zenoh-cpp through the
+		# private glue header lib/avis/network/zenoh_glue.h)
 		D3D12MemoryAllocator
 		fastgltf::fastgltf
 		xxHash::xxhash
 		yaml-cpp::yaml-cpp
+		zenohcxx::zenohc
 
 		Catch2::Catch2WithMain)
+
+# zenohc.dll next to avis_tests.exe
+avis_deploy_runtime_dependencies(AVIS_TESTS)
 
 # White-box tests include private library headers (lib/avis/...), e.g. the IO operation registry. Tests in
 # subdirectories (workbench/rendering/) include the helpers as "helpers/<file>.h" too.

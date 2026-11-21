@@ -72,3 +72,24 @@ add_subdirectory(yaml-cpp-0.9.0 EXCLUDE_FROM_ALL)
 set(XXHASH_BUILD_XXHSUM OFF)
 option(BUILD_SHARED_LIBS "Build shared libraries" OFF)
 add_subdirectory(xxHash-0.8.4/build/cmake xxHash-0.8.4 EXCLUDE_FROM_ALL)
+
+# zenoh-c is the prebuilt Windows release (DLL, import library, headers): building it needs a Rust toolchain
+# (13 §4). zenoh-cpp is header-only and must match its version. The package is built with the shared-memory and
+# unstable-API features (Z_FEATURE_SHARED_MEMORY, Z_FEATURE_UNSTABLE_API in zenoh_configure.h). The DLL is copied
+# next to every executable by avis_deploy_runtime_dependencies (cmake/AvisRuntimeDependencies.cmake).
+set(AVIS_ZENOH_C_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/zenoh-c-1.10.2")
+add_library(zenohc_shared SHARED IMPORTED GLOBAL)
+set_target_properties(zenohc_shared
+	PROPERTIES
+		IMPORTED_LOCATION "${AVIS_ZENOH_C_DIRECTORY}/bin/zenohc.dll"
+		IMPORTED_IMPLIB "${AVIS_ZENOH_C_DIRECTORY}/lib/zenohc.dll.lib"
+		INTERFACE_INCLUDE_DIRECTORIES "${AVIS_ZENOH_C_DIRECTORY}/include"
+		INTERFACE_COMPILE_DEFINITIONS ZENOHC_DYN_LIB)
+add_library(zenohc::lib ALIAS zenohc_shared)
+
+add_library(zenohcxx_zenohc INTERFACE)
+target_include_directories(zenohcxx_zenohc
+	SYSTEM INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/zenoh-cpp-1.10.2/include")
+target_compile_definitions(zenohcxx_zenohc INTERFACE ZENOHCXX_ZENOHC)
+target_link_libraries(zenohcxx_zenohc INTERFACE zenohc::lib)
+add_library(zenohcxx::zenohc ALIAS zenohcxx_zenohc)

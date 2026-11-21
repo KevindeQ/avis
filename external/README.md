@@ -14,6 +14,8 @@ Vendored third-party sources, pinned to the versions below ([13 §4](../docs/des
 | fastgltf | 0.9.1 | `fastgltf-0.9.1` | MIT | https://github.com/spnda/fastgltf | `fastgltf::fastgltf` (static) | `FASTGLTF_COMPILE_AS_CPP20` `ON`; `FASTGLTF_ENABLE_INSTALL` `OFF` |
 | spdlog | 1.17.0 | `spdlog-1.17.0` | MIT | https://github.com/gabime/spdlog | `spdlog::spdlog` (static) | `SPDLOG_USE_STD_FORMAT` `ON`; `SPDLOG_BUILD_SHARED`, `SPDLOG_BUILD_EXAMPLE`, `SPDLOG_INSTALL` `OFF` |
 | yaml-cpp | 0.9.0 | `yaml-cpp-0.9.0` | MIT | https://github.com/jbeder/yaml-cpp | `yaml-cpp::yaml-cpp` (static) | `YAML_CPP_BUILD_TOOLS`, `YAML_CPP_BUILD_CONTRIB`, `YAML_CPP_BUILD_TESTS`, `YAML_CPP_INSTALL`, `YAML_CPP_FORMAT_SOURCE`, `YAML_BUILD_SHARED_LIBS` `OFF` |
+| zenoh-c | 1.10.2 (prebuilt `x86_64-pc-windows-msvc` release) | `zenoh-c-1.10.2` | EPL 2.0 or Apache 2.0 (`LICENSE`, `NOTICE.md`) | https://github.com/eclipse-zenoh/zenoh-c (release asset `zenoh-c-1.10.2-x86_64-pc-windows-msvc-standalone.zip`) | `zenohc::lib` (`IMPORTED` shared: `bin/zenohc.dll`, `lib/zenohc.dll.lib`, `ZENOHC_DYN_LIB`) | — (not built: needs a Rust toolchain). Built with the `shared-memory` and `unstable` features (`Z_FEATURE_SHARED_MEMORY`, `Z_FEATURE_UNSTABLE_API` in `include/zenoh_configure.h`). Only the DLL, its import library and the headers are kept; the package's static `zenohc.lib` and CMake config files aren't used. The DLL is copied next to each executable by `avis_deploy_runtime_dependencies` ([`cmake/AvisRuntimeDependencies.cmake`](../cmake/AvisRuntimeDependencies.cmake)). |
+| zenoh-cpp | 1.10.2 (must match zenoh-c) | `zenoh-cpp-1.10.2` | EPL 2.0 or Apache 2.0 (`LICENSE`, `NOTICE.md`) | https://github.com/eclipse-zenoh/zenoh-cpp (release asset `zenohcpp-1.10.2-standalone.zip`) | `zenohcxx::zenohc` (`INTERFACE`, header-only, `ZENOHCXX_ZENOHC`, links `zenohc::lib`) | — . Only `include/` is kept. Included only through `lib/avis/network/zenoh_glue.h`, never from a public header. |
 | xxHash | 0.8.4 | `xxHash-0.8.4` (CMake project in `build/cmake`) | BSD 2-Clause (`LICENSE`; the unused `xxhsum` CLI is GPLv2) | https://github.com/Cyan4973/xxHash | `xxHash::xxhash` (static) | `XXHASH_BUILD_XXHSUM` `OFF`; `BUILD_SHARED_LIBS` `OFF` |
 
 Not vendored here:
@@ -27,4 +29,5 @@ Not vendored here:
 1. Put the sources in `external/<name>-<version>/`. Don't modify them; set options from this folder's `CMakeLists.txt` instead.
 2. Add it to `CMakeLists.txt` with `add_subdirectory(… EXCLUDE_FROM_ALL)`, options first.
 3. Add or update its row above.
-4. Check that configuring doesn't download anything new and doesn't write into `external/` (`git status external/`).
+4. For a prebuilt library (zenoh-c), keep the DLL, import library, headers and licence; `.gitignore` re-includes its `bin/*.dll` and `lib/*.lib`. Update the version check in `lib/avis/network/zenoh_glue.h` with zenoh-c and zenoh-cpp together.
+5. Check that configuring doesn't download anything new and doesn't write into `external/` (`git status external/`).

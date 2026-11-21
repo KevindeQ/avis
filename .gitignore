@@ -455,3 +455,8 @@ $RECYCLE.BIN/
 
 # Windows shortcuts
 *.lnk
+
+# The prebuilt zenoh-c release is vendored with its DLL and import library (external/README.md)
+!external/zenoh-c-*/bin/
+!external/zenoh-c-*/bin/*.dll
+!external/zenoh-c-*/lib/*.lib

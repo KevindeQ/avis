@@ -54,14 +54,14 @@ flowchart LR
 ## 13.1 Vendor zenoh-c and zenoh-cpp
 13 §4, 00 §6.
 
-- [ ] Vendor the prebuilt zenoh-c release for `x86_64-pc-windows-msvc` (DLL, import library, headers, licence) under `external/zenoh-c-<version>/`, and the matching header-only zenoh-cpp under `external/zenoh-cpp-<version>/`. The versions must match. Pick the latest 1.x release at vendoring time, and prefer a package **built with the shared-memory feature** (`shared-memory` and `unstable` features of zenoh-c), since 13.6 needs it (see Open points).
-- [ ] `external/CMakeLists.txt`: an `IMPORTED` shared target `zenohc::lib` (DLL plus import library) and an `INTERFACE` target `zenohcxx::zenohc` linking it, with `ZENOHCXX_ZENOHC` defined. No download, no Rust toolchain.
-- [ ] `AVIS_LIB` links `zenohcxx::zenohc` **PRIVATE**. Every executable (`AVIS_TESTS`, `AVIS_WORKBENCH`, and later `AVIS_WORLD`, `AVIS_DRIVER_HOST`, `AVIS_STEPPER`) gets a post-build step that copies `zenohc.dll` next to it: a function `avis_deploy_runtime_dependencies(<target>)` in `cmake/AvisRuntimeDependencies.cmake`.
-- [ ] `external/README.md`: an entry with the version, licence (EPL-2.0 or Apache-2.0), the features the package was built with and the upstream URLs.
+- [x] Vendor the prebuilt zenoh-c release for `x86_64-pc-windows-msvc` (DLL, import library, headers, licence) under `external/zenoh-c-<version>/`, and the matching header-only zenoh-cpp under `external/zenoh-cpp-<version>/`. The versions must match. Pick the latest 1.x release at vendoring time, and prefer a package **built with the shared-memory feature** (`shared-memory` and `unstable` features of zenoh-c), since 13.6 needs it (see Open points).
+- [x] `external/CMakeLists.txt`: an `IMPORTED` shared target `zenohc::lib` (DLL plus import library) and an `INTERFACE` target `zenohcxx::zenohc` linking it, with `ZENOHCXX_ZENOHC` defined. No download, no Rust toolchain.
+- [x] `AVIS_LIB` links `zenohcxx::zenohc` **PRIVATE**. Every executable (`AVIS_TESTS`, `AVIS_WORKBENCH`, and later `AVIS_WORLD`, `AVIS_DRIVER_HOST`, `AVIS_STEPPER`) gets a post-build step that copies `zenohc.dll` next to it: a function `avis_deploy_runtime_dependencies(<target>)` in `cmake/AvisRuntimeDependencies.cmake`.
+- [x] `external/README.md`: an entry with the version, licence (EPL-2.0 or Apache-2.0), the features the package was built with and the upstream URLs.
 
 **Tests:**
-- [ ] `test_external_dependencies.cpp`: open and close a zenoh-cpp session in peer mode with scouting off (a smoke test, through the private glue header).
-- [ ] A fresh configure downloads nothing new (same check as task 0).
+- [x] `test_external_dependencies.cpp`: open and close a zenoh-cpp session in peer mode with scouting off (a smoke test, through the private glue header).
+- [x] A fresh configure downloads nothing new (same check as task 0).
 
 ## 13.2 Errors, configuration, session
 02 §1, §2, 01 §6.2, §7.

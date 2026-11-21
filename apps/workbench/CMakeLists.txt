@@ -185,3 +185,4 @@ target_link_libraries(AVIS_WORKBENCH
 )
 
 qt_deploy_windows(AVIS_WORKBENCH ${CMAKE_CURRENT_SOURCE_DIR})
+avis_deploy_runtime_dependencies(AVIS_WORKBENCH)
