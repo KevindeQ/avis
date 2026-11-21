@@ -1,0 +1,25 @@
+[build-system]
+requires = ["uv_build >= 0.11.23, <0.12.0"]
+build-backend = "uv_build"
+
+[project]
+name = "world-builder"
+version = "0.1.0"
+description = "Converts canonical recordings into Avis world asset packs"
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.3",
+    "pyyaml>=6.0.3",
+]
+
+[project.scripts]
+avis-world = "avis_world.cli:main"
+
+[tool.uv.build-backend]
+module-name = "avis_world"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pyproj>=3.7",
+]

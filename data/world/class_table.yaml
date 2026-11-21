@@ -1,0 +1,61 @@
+# Avis's class table (04a §5, D-253): the single source for C++ (task 16.3) and the world builder
+# (avis_world.class_table). Ids are stable within the world asset pack's major version: never renumber
+# a class, only add new ones.
+#
+# Per class:
+#   id                          u8, stable
+#   name                        snake_case
+#   group                       driving_surface, other_ground, structure, street_furniture,
+#                               vegetation, movable, fallback
+#   ground                      a wheel can stand on it (below the slope limit)
+#   drivable                    where a car should be; a subset of ground
+#   movable                     never part of the static mesh: actors only (04a §7)
+#   default_friction            the default material's friction coefficient; null where nothing drives
+#   default_rolling_resistance  the default material's rolling-resistance hint; null where nothing drives
+#   default_reflectivity        lidar reflectivity ρ in [0, 1] for faces without enough returns, and
+#                               for actors and vehicles (04b §8.3, 05 §8.1)
+#
+# `unknown` is the fallback: its faces take ground or obstacle from geometry (04b §8.2), so it's
+# neither ground nor an obstacle by class.
+#
+# The rolling resistances and reflectivities are starting values (typical near-infrared reflectances
+# and tyre-on-surface coefficients), to be revised with the first measured worlds.
+
+version: 1
+slope_limit_deg: 30.0
+
+classes:
+  - {id: 0,  name: unknown,              group: fallback,         ground: false, drivable: false, movable: false, default_friction: 0.7,  default_rolling_resistance: 0.015, default_reflectivity: 0.25}
+
+  - {id: 1,  name: road,                 group: driving_surface,  ground: true,  drivable: true,  movable: false, default_friction: 0.8,  default_rolling_resistance: 0.012, default_reflectivity: 0.10}
+  - {id: 2,  name: parking,              group: driving_surface,  ground: true,  drivable: true,  movable: false, default_friction: 0.8,  default_rolling_resistance: 0.012, default_reflectivity: 0.12}
+
+  - {id: 3,  name: sidewalk,             group: other_ground,     ground: true,  drivable: false, movable: false, default_friction: 0.7,  default_rolling_resistance: 0.015, default_reflectivity: 0.25}
+  - {id: 4,  name: kerb,                 group: other_ground,     ground: true,  drivable: false, movable: false, default_friction: 0.7,  default_rolling_resistance: 0.015, default_reflectivity: 0.30}
+  - {id: 5,  name: terrain,              group: other_ground,     ground: true,  drivable: false, movable: false, default_friction: 0.5,  default_rolling_resistance: 0.080, default_reflectivity: 0.30}
+  - {id: 6,  name: rail_track,           group: other_ground,     ground: true,  drivable: false, movable: false, default_friction: 0.4,  default_rolling_resistance: 0.030, default_reflectivity: 0.15}
+
+  - {id: 10, name: building,             group: structure,        ground: false, drivable: false, movable: false, default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.35}
+  - {id: 11, name: wall,                 group: structure,        ground: false, drivable: false, movable: false, default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.35}
+  - {id: 12, name: fence,                group: structure,        ground: false, drivable: false, movable: false, default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.30}
+  - {id: 13, name: guard_rail,           group: structure,        ground: false, drivable: false, movable: false, default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.50}
+  - {id: 14, name: bridge,               group: structure,        ground: false, drivable: false, movable: false, default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.30}
+  - {id: 15, name: tunnel,               group: structure,        ground: false, drivable: false, movable: false, default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.30}
+
+  - {id: 20, name: pole,                 group: street_furniture, ground: false, drivable: false, movable: false, default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.40}
+  - {id: 21, name: traffic_sign,         group: street_furniture, ground: false, drivable: false, movable: false, default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.80}
+  - {id: 22, name: traffic_light,        group: street_furniture, ground: false, drivable: false, movable: false, default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.30}
+  - {id: 23, name: other_static_object,  group: street_furniture, ground: false, drivable: false, movable: false, default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.30}
+
+  - {id: 30, name: vegetation,           group: vegetation,       ground: false, drivable: false, movable: false, default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.50}
+
+  - {id: 40, name: car,                  group: movable,          ground: false, drivable: false, movable: true,  default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.40}
+  - {id: 41, name: truck,                group: movable,          ground: false, drivable: false, movable: true,  default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.40}
+  - {id: 42, name: bus,                  group: movable,          ground: false, drivable: false, movable: true,  default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.40}
+  - {id: 43, name: van,                  group: movable,          ground: false, drivable: false, movable: true,  default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.40}
+  - {id: 44, name: caravan,              group: movable,          ground: false, drivable: false, movable: true,  default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.50}
+  - {id: 45, name: trailer,              group: movable,          ground: false, drivable: false, movable: true,  default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.40}
+  - {id: 46, name: motorcycle,           group: movable,          ground: false, drivable: false, movable: true,  default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.30}
+  - {id: 47, name: bicycle,              group: movable,          ground: false, drivable: false, movable: true,  default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.25}
+  - {id: 48, name: person,               group: movable,          ground: false, drivable: false, movable: true,  default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.30}
+  - {id: 49, name: rider,                group: movable,          ground: false, drivable: false, movable: true,  default_friction: null, default_rolling_resistance: null,  default_reflectivity: 0.30}

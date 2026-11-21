@@ -66,7 +66,7 @@ D-203, 00 §6.
 ## 16.3 Class table
 04a §5, D-253.
 
-- [ ] `data/world/class_table.yaml`: the single source of Avis's class table: version, then per class `id`, `name`, `group`, `ground`, `drivable`, `default_friction`, `default_rolling_resistance`, `default_reflectivity` (for actors and vehicles, 05 §8.1), `movable`, and the slope limit (30°). Ids are stable within the pack's major version.
+- [x] `data/world/class_table.yaml`: the single source of Avis's class table: version, then per class `id`, `name`, `group`, `ground`, `drivable`, `default_friction`, `default_rolling_resistance`, `default_reflectivity` (for actors and vehicles, 05 §8.1), `movable`, and the slope limit (30°). Ids are stable within the pack's major version. *As implemented: written by task 18.1, which reads it in `avis_world.class_table` (see 18.1 for the ids and defaults).*
 - [ ] `world_asset/class_table.h`: `class_id` (`u8`), `class_info`, `class_table` with `find(id)`, `find(name)`, `is_ground`, `is_drivable`, `is_obstacle(id, face_slope)` (ground classes steeper than the slope limit are obstacles). The C++ table is generated from the YAML at build time (a CMake step through `dt` or a tiny CMake script), so it can't drift from what Python writes (see Open points).
 
 **Tests** (`[world_asset][unit]`): every class of 04a §5's table is there with its flags; a kerb face of 45° is an obstacle, of 5° ground; the generated header's version equals the YAML's.
