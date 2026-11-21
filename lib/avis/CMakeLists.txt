@@ -107,6 +107,7 @@ target_sources(AVIS_LIB
 		network/error.cpp
 		network/message_buffer.cpp
 		network/query.cpp
+		network/scout.cpp
 		network/session.cpp
 		network/session_configuration.cpp
 		network/zenoh_configuration.cpp

@@ -6,13 +6,12 @@
 #include "avis/network/declaration.h"
 #include "avis/network/error.h"
 #include "avis/network/message_buffer_storage.h"
+#include "avis/network/posted_completion.h"
 #include "avis/network/session_state.h"
 #include "avis/network/zenoh_glue.h"
 #include "avis/network/zenoh_log.h"
 
-#include <asio/post.hpp>
 #include <asio/steady_timer.hpp>
-#include <asio/strand.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -31,8 +30,6 @@ namespace avis::network::detail
 {
     namespace
     {
-        using strand_type = asio::strand<asio::io_context::executor_type>;
-
         // Zenoh's own timeout for the get, after ours: a backstop that ends a get Zenoh would otherwise keep open
         constexpr std::chrono::milliseconds zenoh_timeout_margin{ 1000 };
 
@@ -61,134 +58,37 @@ namespace avis::network::detail
         }
     } // namespace
 
-    // Finishing is a claim: the first of a reply, the drop of the get, the timer, a stop request or the registry's
-    // cancel takes it, and posts the completion to the strand. Later ones do nothing.
-    struct query_core final : io::detail::registered_operation, std::enable_shared_from_this<query_core>
+    // A query's completion core: its key, the timeout timer and the Zenoh get's cancellation token
+    struct query_core final : posted_completion<message_buffer>
     {
-        query_core(io::io_context& context_in, std::string key_in, const std::chrono::milliseconds timeout_in) :
-            context{ &context_in },
-            registry{ io::detail::find_operation_registry(context_in.native()) },
+        query_core(io::io_context& context, std::string key_in, const std::chrono::milliseconds timeout_in) :
+            posted_completion{ context, std::format("query on '{}'", key_in) },
             key{ std::move(key_in) },
             timeout{ timeout_in },
-            strand{ std::in_place, asio::make_strand(context_in.native()) },
-            timer{ std::in_place, context_in.native() }
+            timer{ std::in_place, context.native() }
         {}
 
-        io::io_context* context;
-        io::detail::operation_registry* registry; // null for a context that isn't an avis::io::io_context
-        std::string key;
-        std::chrono::milliseconds timeout;
+        const std::string key;
+        const std::chrono::milliseconds timeout;
         zenoh::CancellationToken cancellation;
-
-        // The asio parts are released on the strand when the query completes, so a late Zenoh callback holding the
-        // core never touches the context, which may be gone by then
-        std::optional<strand_type> strand;
         std::optional<asio::steady_timer> timer; // only used on the strand
 
-        std::mutex mutex; // guards the fields below
-        query_operation* owner = nullptr; // until the completion is delivered
-        bool registered = false;
-        bool submitted = false;
-        bool cancel_requested = false; // a stop before submit()
-        bool finished = false;
-        std::optional<result<message_buffer>> outcome; // empty: stopped
-
-        // Posts to the strand unless the query has completed (the strand is released then)
-        template<typename Handler>
-        void post(Handler&& handler) noexcept
+        std::shared_ptr<query_core> shared() noexcept
         {
-            try
-            {
-                const std::scoped_lock lock{ mutex };
-                if (strand)
-                {
-                    asio::post(*strand, std::forward<Handler>(handler));
-                }
-            }
-            catch (const std::exception& failure)
-            {
-                // Posting allocates; if it fails the operation can't complete on the context
-                log::get("network")->critical(
-                    "query on '{}': posting to the IO context failed: {}", key, failure.what());
-            }
+            return std::static_pointer_cast<query_core>(shared_from_this());
         }
 
-        // Claims the completion. nullopt is a stop. cancel_get ends the Zenoh get (a stop, a timeout), whose late
-        // replies are then ignored; never from a Zenoh callback, where the cancel would wait for that same callback.
-        // False when another source finished first.
-        bool finish(std::optional<result<message_buffer>> result_in, const bool cancel_get = false) noexcept
+        // A stop or a timeout: end the Zenoh get, whose late replies are then ignored. Its drop callback comes next.
+        void stop_underlying() noexcept override
         {
-            {
-                const std::scoped_lock lock{ mutex };
-                if (finished)
-                {
-                    return false;
-                }
-                finished = true;
-                outcome = std::move(result_in);
-            }
-
-            if (cancel_get)
-            {
-                const zenoh_error_capture capture;
-                zenoh::ZResult status = Z_OK;
-                cancellation.cancel(&status);
-            }
-            post([self = shared_from_this()] { self->deliver(); });
-            return true;
+            const zenoh_error_capture capture;
+            zenoh::ZResult status = Z_OK;
+            cancellation.cancel(&status);
         }
 
-        // On the strand: releases the asio parts, unregisters, then completes the operation
-        void deliver() noexcept
+        void release_on_strand() noexcept override
         {
             timer.reset();
-            query_operation* target = nullptr;
-            std::optional<result<message_buffer>> delivered;
-            bool was_registered = false;
-            std::optional<strand_type> released; // the running handler keeps the strand's implementation alive
-            {
-                const std::scoped_lock lock{ mutex };
-                target = std::exchange(owner, nullptr);
-                delivered = std::move(outcome);
-                was_registered = std::exchange(registered, false);
-                released.swap(strand);
-            }
-            if (was_registered && registry != nullptr)
-            {
-                io::detail::remove_operation(*registry, *this);
-            }
-            if (target == nullptr)
-            {
-                return;
-            }
-            if (delivered)
-            {
-                target->complete(std::move(*delivered));
-            }
-            else
-            {
-                target->complete_stopped();
-            }
-        }
-
-        // Stop callback, any thread
-        void request_stop() noexcept
-        {
-            {
-                const std::scoped_lock lock{ mutex };
-                if (!submitted)
-                {
-                    cancel_requested = true;
-                    return;
-                }
-            }
-            finish(std::nullopt, true);
-        }
-
-        // Registry, when the IO context stops: only posts
-        void cancel() noexcept override
-        {
-            request_stop();
         }
 
         // On the strand, after the get went out
@@ -200,7 +100,7 @@ namespace avis::network::detail
             }
             timer->expires_after(timeout);
             timer->async_wait(
-                [self = shared_from_this()](const std::error_code& code)
+                [self = shared()](const std::error_code& code)
                 {
                     if (code)
                     {
@@ -285,17 +185,11 @@ namespace avis::network::detail
             }
 
             core_ = std::make_shared<query_core>(context, key, timeout);
-            core_->owner = this;
-            if (core_->registry != nullptr)
+            if (!core_->attach(*this))
             {
-                if (!io::detail::add_operation(*core_->registry, *core_))
-                {
-                    core_->owner = nullptr;
-                    core_.reset();
-                    complete_stopped(); // the context is stopping
-                    return false;
-                }
-                core_->registered = true;
+                core_.reset();
+                complete_stopped(); // the context is stopping
+                return false;
             }
             session_ = std::move(session);
             return true;
@@ -304,11 +198,7 @@ namespace avis::network::detail
         {
             if (core_)
             {
-                if (core_->registered)
-                {
-                    io::detail::remove_operation(*core_->registry, *core_);
-                }
-                core_->owner = nullptr;
+                core_->detach();
                 core_.reset();
             }
             complete(std::unexpected{ avis::make_error(std::current_exception()) });
@@ -322,16 +212,9 @@ namespace avis::network::detail
         const std::shared_ptr<query_core> core = core_;
         const std::shared_ptr<session_state> session = std::move(session_);
 
-        bool stopped_early = false;
+        if (core->begin())
         {
-            const std::scoped_lock lock{ core->mutex };
-            core->submitted = true;
-            stopped_early = core->cancel_requested;
-        }
-        if (stopped_early)
-        {
-            core->finish(std::nullopt); // a stop came between prepare() and here; nothing was sent
-            return;
+            return; // a stop came between prepare() and here; nothing was sent
         }
 
         try

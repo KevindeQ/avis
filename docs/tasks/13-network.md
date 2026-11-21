@@ -120,15 +120,21 @@ flowchart LR
 ## 13.5 Scouting
 02 §2, A-97.
 
-- [ ] `network/scout.h`: `scouted_node { zenoh_id; node_kind kind; std::vector<std::string> locators; }`, `node_kind { peer, router, client }`.
-- [ ] `scout_sender scout(configuration, timeout)` collects every hello for `timeout` (default 1 s), de-duplicated by Zenoh id, then completes on the IO context. Stoppable.
-- [ ] World- and host-side settings: a session with multicast scouting enabled and `autoconnect: []` answers scouting but connects to nobody (02 §2). A test checks it.
+- [x] `network/scout.h`: `scouted_node { zenoh_id; node_kind kind; std::vector<std::string> locators; }`, `node_kind { peer, router, client }`.
+- [x] `scout_sender scout(configuration, timeout)` collects every hello for `timeout` (default 1 s), de-duplicated by Zenoh id, then completes on the IO context. Stoppable. *As implemented:*
+  - *The default timeout is `configuration.scouting.timeout`. An overload takes the IO context, as `query` does.*
+  - *zenoh-c's `z_scout` blocks for its whole timeout, so each scout runs on a short-lived thread of its own. A stop completes at once; the thread finishes at its timeout and its hellos are ignored.*
+  - *Repeated hellos merge their locators. The nodes come sorted by Zenoh id.*
+  - *A configuration Zenoh rejects, or can't scout with, is `invalid_configuration`.*
+  - *zenoh-cpp's `Hello::get_locators()` returns views into an array it has already freed, so the locators are read through zenoh-c.*
+  - *Query and scout share one private completion core (`lib/avis/network/posted_completion.h`).*
+- [x] World- and host-side settings: a session with multicast scouting enabled and `autoconnect: []` answers scouting but connects to nobody (02 §2). A test checks it.
 
 **Tests** (`test_network_scout.cpp`, `[network][scouting]`):
-- [ ] A World-style session is found by `scout` with its locators, and `session::connect(locators)` connects to it.
-- [ ] Two World-style sessions don't connect to each other.
-- [ ] `scout` with nothing to find completes with an empty list after the timeout.
-- [ ] Skipped with a message when multicast isn't available.
+- [x] A World-style session is found by `scout` with its locators, and `session::connect(locators)` connects to it.
+- [x] Two World-style sessions don't connect to each other.
+- [x] `scout` with nothing to find completes with an empty list after the timeout.
+- [x] Skipped with a message when multicast isn't available. *As implemented: each test scouts on a multicast port of its own, so tests don't hear each other or another Zenoh on the machine. "Connects" means the Workbench-style session (Zenoh's default autoconnect, same multicast group) links to the World, and `connect` confirms the link.*
 
 ## 13.6 Shared-memory spike
 02 §2.1, D-235.
@@ -288,7 +294,7 @@ The design asks for this spike "at the start of the World's implementation". It 
 - **Zenoh version and features.** The latest zenoh-c / zenoh-cpp 1.x at vendoring time. Whether the prebuilt Windows package includes shared memory decides 13.6; if no prebuilt has it, building zenoh-c needs a Rust toolchain, which 13 §4 rules out for now. Recommended: vendor the prebuilt package either way and leave shared memory off if it lacks the feature.
 - **Sender signatures.** 02 §1 writes `sender_of<result<T>>`. Proposed: values on `set_value`, errors on `set_error`, as the IO layer does; 02 §1 is updated.
 - **Unknown enum values.** Strict rejection (`invalid_value`, recommended) or an "unknown" mapping. Strict is safer for lockstep; a new status value then needs a minor-version check by the reader.
-- **`session::connect` (found in 13.2).** Zenoh 1.10 can't add endpoints to an open session: there's no runtime connect in zenoh-c, and a put to the admin space's `connect/endpoints` is refused ("updating config is only supported for keys starting with `plugins/`"). As implemented, `connect(locators, timeout)` *confirms* a link to one of a node's locators and fails with a new kind, `network_error_kind::connect_failed`, when none appears in time; the link itself comes from the session's own scouting autoconnect or its configured `connect` endpoints. So the Workbench keeps Zenoh's default `autoconnect` (it connects to every World and host it hears, and binding stays at the Avis level), while Worlds and hosts set `autoconnect: []`. `scouting.multicast.autoconnect` is applied to gossip too, so two Worlds don't connect through the Workbench. To settle in 13.5 and record in 02 §2 (13.14).
+- **`session::connect` (found in 13.2).** Zenoh 1.10 can't add endpoints to an open session: there's no runtime connect in zenoh-c, and a put to the admin space's `connect/endpoints` is refused ("updating config is only supported for keys starting with `plugins/`"). As implemented, `connect(locators, timeout)` *confirms* a link to one of a node's locators and fails with a new kind, `network_error_kind::connect_failed`, when none appears in time; the link itself comes from the session's own scouting autoconnect or its configured `connect` endpoints. So the Workbench keeps Zenoh's default `autoconnect` (it connects to every World and host it hears, and binding stays at the Avis level), while Worlds and hosts set `autoconnect: []`. `scouting.multicast.autoconnect` is applied to gossip too, so two Worlds don't connect through the Workbench. *Settled in 13.5:* the scouting tests confirm this on loopback (a World with `autoconnect: []` is found and linked by a Workbench with the default, and two Worlds stay apart). To record in 02 §2 (13.14).
 - **Local peer detection.** 02a §5.4 has the World choose `raw` or `qoi` "from whether the host's session peer is local". Zenoh exposes the peer's locators; a locator on a loopback or own-machine address counts as local. Recommended: `session::is_local_peer` from the transport's locators, with a test on loopback; a `world.yaml` override if it misjudges a setup.
 - **PNG and JPEG in `decode_pixels`.** Recorded frames are PNG (`recorded_frames`) and a host may ask for JPEG. Decoding them needs WIC, which `AVIS_LIB` already uses in `avis::scene`. Recommended: `decode_pixels` handles `raw` and `qoi` only; PNG/JPEG consumers (the Workbench's camera panels, a model) call the scene's WIC decoder.
 - **Multicast in CI.** Scouting tests are tagged `[scouting]` and skip when no hello comes back from the test's own session.

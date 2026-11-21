@@ -18,6 +18,7 @@
 
 #include "avis/detail/receiver_stop_callback.h"
 #include "avis/error.h"
+#include "avis/network/detail/completion_target.h"
 #include "avis/network/message_buffer.h"
 #include "avis/sender_of.h"
 
@@ -46,18 +47,11 @@ namespace avis::network
         struct query_core;
 
         // Non-template part of a query operation
-        class query_operation
+        class query_operation : public completion_target<message_buffer>
         {
-        public:
-            // Called once: inline from prepare(), or on an IO thread of the query's context
-            virtual void complete(result<message_buffer> outcome) noexcept = 0;
-            virtual void complete_stopped() noexcept = 0;
-
         protected:
             query_operation() noexcept;
             ~query_operation();
-            query_operation(const query_operation&) = delete;
-            query_operation& operator=(const query_operation&) = delete;
 
             // Checks the key and the session and registers the query with the IO context. Returns false when it has
             // already completed (inline). Then the caller installs its stop callback and calls submit().
