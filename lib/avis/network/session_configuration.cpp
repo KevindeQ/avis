@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <initializer_list>
@@ -97,6 +98,44 @@ namespace avis::network
             return std::nullopt;
         }
 
+        // "<integer>[B|KiB|MiB|GiB]" (no unit: bytes); a positive value that fits in std::size_t
+        std::optional<std::size_t> to_size(const std::string_view text)
+        {
+            std::uint64_t value = 0;
+            const auto [end, failure] = std::from_chars(text.data(), text.data() + text.size(), value);
+            if (failure != std::errc{} || end == text.data() || value == 0)
+            {
+                return std::nullopt;
+            }
+
+            struct unit
+            {
+                std::string_view suffix;
+                int shift;
+            };
+            constexpr std::array<unit, 5> units{ {
+                { "", 0 },
+                { "B", 0 },
+                { "KiB", 10 },
+                { "MiB", 20 },
+                { "GiB", 30 },
+            } };
+
+            const std::string_view suffix{ end, static_cast<std::size_t>(text.data() + text.size() - end) };
+            for (const auto& [name, shift] : units)
+            {
+                if (suffix == name)
+                {
+                    if (value > (std::numeric_limits<std::size_t>::max() >> shift))
+                    {
+                        return std::nullopt;
+                    }
+                    return static_cast<std::size_t>(value << shift);
+                }
+            }
+            return std::nullopt;
+        }
+
         // Reads one mapping, names keys by path, and rejects keys it doesn't know so a typo isn't silently ignored
         class mapping_reader
         {
@@ -177,6 +216,25 @@ namespace avis::network
                 }
                 return parse_error(
                     node.Mark(), path(key), "expected a positive duration such as 500ms, 10s, 5min or 1h");
+            }
+
+            std::optional<error> read_size(const std::string_view key, std::size_t& target) const
+            {
+                const YAML::Node node = (*this)[key];
+                if (!is_present(node))
+                {
+                    return std::nullopt;
+                }
+                if (node.IsScalar())
+                {
+                    if (const auto size = to_size(node.Scalar()))
+                    {
+                        target = *size;
+                        return std::nullopt;
+                    }
+                }
+                return parse_error(
+                    node.Mark(), path(key), "expected a positive size such as 4096, 64KiB, 256MiB or 1GiB");
             }
 
             // A sequence of endpoints; null keeps the target
@@ -383,11 +441,15 @@ namespace avis::network
             }
             if (*shared_memory)
             {
-                if (auto failure = (*shared_memory)->check_keys({ "enabled" }))
+                if (auto failure = (*shared_memory)->check_keys({ "enabled", "provider_size" }))
                 {
                     return failure;
                 }
                 if (auto failure = (*shared_memory)->read_flag("enabled", target.shared_memory.enabled))
+                {
+                    return failure;
+                }
+                if (auto failure = (*shared_memory)->read_size("provider_size", target.shared_memory.provider_size))
                 {
                     return failure;
                 }

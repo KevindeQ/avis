@@ -8,6 +8,7 @@
 #include "avis/error.h"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -44,9 +45,14 @@ namespace avis::network
 
     struct shared_memory_configuration
     {
-        // Zenoh shared memory for publishers marked shared_memory (02 §2.1). Off until the spike (task 13.6) and the
-        // end-to-end runs (task 21) confirm it.
+        // Zenoh shared memory for publishers marked shared_memory (02 §2.1). Off until the World and the Driver Host
+        // run end to end (task 21); task 13.6's spike found it works with the vendored zenoh-c.
         bool enabled = false;
+
+        // The size of the session's shared-memory pool, which session::allocate takes shared_memory publishers'
+        // buffers from. A buffer that doesn't fit while the pool is full goes on the heap instead. Reserved when the
+        // session opens, only when enabled.
+        std::size_t provider_size = std::size_t{ 256 } << 20;
 
         friend bool operator==(const shared_memory_configuration&, const shared_memory_configuration&) = default;
     };
@@ -83,7 +89,7 @@ namespace avis::network
     //       scouting:
     //         timeout: 1s
     //         multicast: { enabled: true, address: "224.0.0.224:7446", interface: auto, autoconnect: [] }
-    //       shared_memory: { enabled: false }
+    //       shared_memory: { enabled: false, provider_size: 256MiB }   # sizes: <integer>[B|KiB|MiB|GiB]
     //       lease: 10s                       # durations: <integer><ms|s|min|h>
     //       extra_json5: { "transport/link/tls/root_ca_certificate": '"ca.pem"' }
     //

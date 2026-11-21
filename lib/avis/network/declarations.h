@@ -20,7 +20,6 @@ namespace avis::network::detail
     struct publisher_state : declaration_state<zenoh::Publisher>
     {
         publisher_options options;
-        bool session_shared_memory = false; // the session's shared_memory.enabled, for allocate
     };
 
     struct subscriber_state : declaration_state<zenoh::Subscriber<void>>

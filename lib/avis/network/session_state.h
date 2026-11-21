@@ -7,6 +7,7 @@
 
 #include "avis/network/session.h"
 #include "avis/network/session_configuration.h"
+#include "avis/network/shared_memory.h"
 #include "avis/network/zenoh_glue.h"
 
 #include <cstdint>
@@ -20,13 +21,19 @@ namespace avis::network::detail
 {
     struct session_state
     {
-        explicit session_state(session_configuration configuration_in, zenoh::Session session_in) :
+        session_state(
+            session_configuration configuration_in,
+            zenoh::Session session_in,
+            std::unique_ptr<shared_memory_pool> shared_memory_in) :
             configuration{ std::move(configuration_in) },
-            session{ std::move(session_in) }
+            session{ std::move(session_in) },
+            shared_memory{ std::move(shared_memory_in) }
         {}
 
         const session_configuration configuration;
         zenoh::Session session;
+        // With shared_memory.enabled: the pool allocate() takes shared_memory publishers' buffers from (task 13.6)
+        const std::unique_ptr<shared_memory_pool> shared_memory;
 
         mutable std::mutex mutex; // guards closed, declarations and next_declaration
         bool closed = false;

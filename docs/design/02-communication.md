@@ -85,6 +85,17 @@ namespace avis::network
 
 Sensor samples ([02a §5](02a-world-host-protocol.md#5-sensor-samples)) and tile payloads are large. When the World and a host share a machine, publishers marked `shared_memory` allocate their payloads in Zenoh shared memory, so local subscribers map them without a copy, and remote subscribers get them over the network as usual. It's a **buffer option on publishers**, switched by `zenoh.shared_memory.enabled` per application ([01 §7](01-system-architecture.md#7-configuration)); messages, keys and code paths are the same with the switch on or off, and the LAN path must always work without it (D-235). A spike at the start of the World's implementation checks whether the prebuilt Windows zenoh-c release includes the feature and measures a 6 MB buffer between two processes; if it doesn't hold up, the switch stays off.
 
+**Spike outcome (task 13.6).** Supported. The prebuilt zenoh-c 1.10.2 for Windows has the feature, and Zenoh's POSIX provider works on Windows. Each session with `shared_memory.enabled` reserves one pool of `shared_memory.provider_size` bytes (default 256 MiB) when it opens. `allocate` takes a `shared_memory` publisher's buffer from it, and a full pool falls back to the heap without an error. A local subscriber gets a shared-memory sample only when its own session also has shared memory enabled; otherwise Zenoh sends it a copy. Here is a 6 MB sample sent from one process to another on the same machine, in a Release build, 100 samples 50 ms apart, over loopback TCP:
+
+| | Shared memory | Heap path (shared memory off at both ends) |
+|---|---|---|
+| Latency, put to handler: median / p95 / max | ≈ 0.1 ms / 0.17 ms / 0.4 ms | ≈ 4 ms / 27–35 ms / 36–65 ms |
+| Time in `put` | ≈ 20 µs | 5–8 ms |
+| Copies after the publisher writes the payload | none: the subscriber reads the mapped buffer in place | the payload goes through the socket, and the subscriber reassembles it |
+| Receiver CPU for 100 samples | ≤ 16 ms (the timer's resolution) | 330–590 ms |
+
+The switch stays `false` in `world.yaml` and `driver_host.yaml` until the World and the Driver Host run end to end (task 21). The measurement is the hidden test `[.shared_memory_benchmark]` in `tests/network/test_network_shared_memory.cpp`.
+
 ## 3. Key expressions
 
 V = Workbench, W = World, H = host.

@@ -110,6 +110,7 @@ target_sources(AVIS_LIB
 		network/scout.cpp
 		network/session.cpp
 		network/session_configuration.cpp
+		network/shared_memory.cpp
 		network/zenoh_configuration.cpp
 		network/zenoh_log.cpp
 

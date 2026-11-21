@@ -274,7 +274,8 @@ zenoh:
       enabled: true                         # answer scouting requests
       autoconnect: []                       # never initiate; the Workbench scouts and connects
   shared_memory:
-    enabled: false                          # 02 §2.1; on after the spike confirms it
+    enabled: false                          # 02 §2.1; on once the World and the hosts run end to end (task 21)
+    provider_size: 256MiB                   # the shared-memory pool; a full pool falls back to the heap
 lockstep:
   host_communication_timeout: 5s
   long_step_notice: 2s

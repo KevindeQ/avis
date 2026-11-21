@@ -1,8 +1,8 @@
 #ifndef AVIS_NETWORK_MESSAGE_BUFFER_STORAGE_H
 #define AVIS_NETWORK_MESSAGE_BUFFER_STORAGE_H
 
-// Private: where a message_buffer's bytes live. The heap today; a Zenoh shared-memory slot with task 13.6. Handing a
-// buffer to Zenoh moves its storage into the zenoh::Bytes, so a put copies nothing.
+// Private: where a message_buffer's bytes live. The heap, or a slot of a session's shared-memory pool
+// (shared_memory.h). Handing a buffer to Zenoh moves its storage into the zenoh::Bytes, so a put copies nothing.
 
 #include "avis/network/message_buffer.h"
 #include "avis/network/zenoh_glue.h"

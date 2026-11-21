@@ -72,8 +72,9 @@ namespace avis::network
         result<liveliness_watch> watch_liveliness(std::string_view key_pattern, liveliness_handler handler);
 
         // A writable payload of size bytes for publisher's next put: in Zenoh shared memory when the publisher has
-        // shared_memory and the session has shared_memory.enabled (task 13.6), on the heap otherwise. The caller
-        // can't tell the difference (02 §2.1, D-235). declaration_failed when the session or the publisher is gone.
+        // shared_memory and the session has shared_memory.enabled, on the heap otherwise (also when the pool is full).
+        // The caller can't tell the difference (02 §2.1, D-235). declaration_failed when the session or the publisher
+        // is gone.
         result<message_buffer> allocate(const publisher& publisher, std::size_t size);
 
         // A request on key with payload, answered by a queryable (query.h has the completions). The completion is

@@ -169,6 +169,18 @@ namespace avis::network
             return std::unexpected{ std::move(config).error() };
         }
 
+        // Before the session, so a pool Zenoh can't create fails the open without a session to close
+        std::unique_ptr<detail::shared_memory_pool> shared_memory;
+        if (configuration.shared_memory.enabled)
+        {
+            auto pool = detail::shared_memory_pool::create(configuration.shared_memory.provider_size);
+            if (!pool)
+            {
+                return std::unexpected{ std::move(pool).error() };
+            }
+            shared_memory = *std::move(pool);
+        }
+
         const detail::zenoh_error_capture capture;
         zenoh::ZResult status = Z_OK;
         zenoh::Session zenoh_session =
@@ -179,9 +191,14 @@ namespace avis::network
                 network_error_kind::session_open_failed, capture.describe("Zenoh couldn't open the session")) };
         }
 
-        auto state = std::make_shared<detail::session_state>(configuration, std::move(zenoh_session));
+        auto state =
+            std::make_shared<detail::session_state>(configuration, std::move(zenoh_session), std::move(shared_memory));
         log::get("network")->debug(
-            "opened a {} session {}", to_string(configuration.mode), state->session.get_zid().to_string());
+            "opened a {} session {}{}",
+            to_string(configuration.mode),
+            state->session.get_zid().to_string(),
+            state->shared_memory ? std::format(" with a {} byte shared-memory pool", state->shared_memory->size()) :
+                                   "");
         return session{ std::move(state) };
     }
 
@@ -272,7 +289,6 @@ namespace avis::network
 
         auto state = new_declaration<detail::publisher_state>(state_, *expression);
         state->options = options;
-        state->session_shared_memory = state_->configuration.shared_memory.enabled;
 
         auto zenoh_options = zenoh::Session::PublisherOptions::create_default();
         zenoh_options.congestion_control =
@@ -320,6 +336,10 @@ namespace avis::network
                     std::vector<std::byte> gathered;
                     const std::span<const std::byte> payload =
                         detail::contiguous_payload(sample.get_payload(), gathered);
+                    if (detail::is_shared_memory_payload(sample.get_payload()))
+                    {
+                        detail::shared_memory_statistics().received.fetch_add(1, std::memory_order_relaxed);
+                    }
                     state->handler(message_view{ sample.get_keyexpr().as_string_view(), payload });
                 });
         };
@@ -493,8 +513,16 @@ namespace avis::network
                 network_error_kind::declaration_failed, "allocate: the publisher isn't declared on this session") };
         }
 
-        // The shared-memory branch (a shared_memory publisher on a session with shared_memory.enabled) is task
-        // 13.6's spike; until then every buffer is on the heap, the path the LAN uses anyway
+        if (declared->options.shared_memory && state_->shared_memory && size > 0)
+        {
+            if (auto buffer = state_->shared_memory->try_allocate(size))
+            {
+                return *std::move(buffer);
+            }
+            // The pool is full: the heap path works the same, at the cost of a copy for local subscribers
+            log::get("network")->debug(
+                "allocate: the shared-memory pool is full, {} bytes for '{}' go on the heap", size, declared->key);
+        }
         return message_buffer{ size };
     }
 

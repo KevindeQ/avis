@@ -17,6 +17,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <format>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -109,6 +111,7 @@ TEST_CASE("parse_session_configuration keeps Zenoh's defaults when there's no ze
     CHECK_FALSE(defaults.scouting.autoconnect.has_value());
     CHECK(defaults.scouting.timeout == 1s);
     CHECK_FALSE(defaults.shared_memory.enabled);
+    CHECK(defaults.shared_memory.provider_size == std::size_t{ 256 } << 20);
     CHECK_FALSE(defaults.lease.has_value());
     CHECK(defaults.extra_json5.empty());
 }
@@ -198,6 +201,17 @@ zenoh:
         std::pair<std::string, std::string>{ "transport/link/tls/root_ca_certificate", "\"ca.pem\"" });
     CHECK(configuration.extra_json5[1] == std::pair<std::string, std::string>{ "access_control/enabled", "true" });
 
+    const auto provider_size = [](const std::string_view size)
+    {
+        return parsed(std::format("zenoh: {{ shared_memory: {{ provider_size: {} }} }}", size))
+            .shared_memory.provider_size;
+    };
+    CHECK(provider_size("4096") == 4096);
+    CHECK(provider_size("4096B") == 4096);
+    CHECK(provider_size("64KiB") == std::size_t{ 64 } << 10);
+    CHECK(provider_size("256MiB") == std::size_t{ 256 } << 20);
+    CHECK(provider_size("2GiB") == std::size_t{ 2 } << 30);
+
     CHECK(parsed("zenoh: { lease: 500ms }").lease == 500ms);
     CHECK(parsed("zenoh: { lease: 10s }").lease == 10s);
     CHECK(parsed("zenoh: { lease: 5min }").lease == 5min);
@@ -231,6 +245,14 @@ TEST_CASE("parse_session_configuration names the key path of a bad value", "[net
         { "zenoh: { scouting: { multicast: true } }", "zenoh.scouting.multicast: expected a mapping" },
         { "zenoh: { scouting: { timeout: 1 } }", "zenoh.scouting.timeout: expected a positive duration" },
         { "zenoh: { shared_memory: { enabled: 1x } }", "zenoh.shared_memory.enabled: expected true or false" },
+        { "zenoh: { shared_memory: { provider_size: 0 } }",
+          "zenoh.shared_memory.provider_size: expected a positive size" },
+        { "zenoh: { shared_memory: { provider_size: 256MB } }",
+          "zenoh.shared_memory.provider_size: expected a positive size" },
+        { "zenoh: { shared_memory: { provider_size: -1 } }",
+          "zenoh.shared_memory.provider_size: expected a positive size" },
+        { "zenoh: { shared_memory: { provider_size: 99999999999GiB } }",
+          "zenoh.shared_memory.provider_size: expected a positive size" },
         { "zenoh: { lease: 0s }", "zenoh.lease: expected a positive duration" },
         { "zenoh: { lease: -5s }", "zenoh.lease: expected a positive duration" },
         { "zenoh: { lease: 10 days }", "zenoh.lease: expected a positive duration" },
@@ -358,6 +380,7 @@ TEST_CASE("Zenoh accepts every setting a session_configuration maps", "[network]
     configuration.scouting.multicast_interface = "auto";
     configuration.scouting.timeout = 2s;
     configuration.shared_memory.enabled = true;
+    configuration.shared_memory.provider_size = std::size_t{ 1 } << 20;
     configuration.lease = 1h;
     configuration.extra_json5 = { { "scouting/gossip/enabled", "false" } };
     CHECK(open(configuration).is_open());

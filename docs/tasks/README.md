@@ -225,7 +225,7 @@ Each task document has an **Open points** section. They are collected here so th
 | 12 | The vehicle proxy: hosted vehicles bring their own glTF (`mesh_asset`); the procedural proxy stays for `display_shape: vehicle` |
 | 12 | A separate world-tile budget (`world_tiles.budget_mib`, coarser LODs first) instead of the dynamic-geometry budget |
 | 12 | Which lidars are shown (and hold the commit) by default: the followed vehicle's (proposed) |
-| 13 | The Zenoh version to vendor (latest 1.x), and whether its prebuilt Windows package has shared memory (13.6) |
+| 13 | *(Resolved: zenoh-c 1.10.2, whose prebuilt Windows package has shared memory; the 13.6 spike found it about 40× faster than loopback TCP for 6 MB. The switch stays off until task 21)* The Zenoh version to vendor (latest 1.x), and whether its prebuilt Windows package has shared memory (13.6) |
 | 13 | Senders complete with values and errors on `set_error`, instead of 02 §1's `sender_of<result<T>>` |
 | 13 | Strict rejection of unknown status values (recommended) or an "unknown" mapping |
 | 13 | Local-peer detection for raw vs. QOI images (02a §5.4): from the transport's locators, with a `world.yaml` override |
