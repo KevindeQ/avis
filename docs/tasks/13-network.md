@@ -66,21 +66,21 @@ flowchart LR
 ## 13.2 Errors, configuration, session
 02 §1, §2, 01 §6.2, §7.
 
-- [ ] `include/avis/error.h`: rename `error_domain::plugin` to `model` and add `world` (01 §6.2). Fix every use (`grep -rn "error_domain::plugin"`).
-- [ ] `network/error.h` and `.cpp`:
+- [x] `include/avis/error.h`: rename `error_domain::plugin` to `model` and add `world` (01 §6.2). Fix every use (`grep -rn "error_domain::plugin"`).
+- [x] `network/error.h` and `.cpp`:
   - `network_error_kind`: `session_open_failed`, `declaration_failed`, `invalid_key_expression`, `invalid_configuration`, `query_timeout`, `query_failed`, `no_reply`, `publish_failed`, `shared_memory_unavailable`
   - `protocol_error_kind`: `bad_magic`, `unsupported_major_version`, `unknown_message_type`, `payload_size_mismatch`, `payload_too_large`, `truncated_payload`, `invalid_value`
 
   Both with `to_string`, `make_error` and `is_error`, in the style of the IO and graphics error headers.
-- [ ] `network/session_configuration.h`: `session_configuration` with `mode` (peer, client), `connect[]` and `listen[]` endpoints, `scouting { multicast_enabled, multicast_address, multicast_interface, autoconnect[], timeout }`, `shared_memory { enabled }`, `lease` (for debug mode, 05a §9: `debug.zenoh_lease`), and `extra_json5` (TLS, access control, 02 §9). `parse_session_configuration(const YAML::Node&)` reads the `zenoh` block of `workbench.yaml`, `world.yaml` and `driver_host.yaml` (01 §7) and returns `result<…>` with key paths. It lives in a private source; the public header takes a `std::string_view` of YAML text so yaml-cpp stays private.
-- [ ] `zenoh_configuration.cpp` (private) maps the configuration onto `zenoh::Config` with `insert_json5` per key, and reports invalid values as `invalid_configuration` with Zenoh's message.
-- [ ] `network/session.h`: `session::open(configuration) → result<session>` (move-only), `connect(locators)`, the `declare_*` calls of 13.3–13.4, `allocate` (13.3), `query` (13.4), `zenoh_id()` as a hex string, `is_local_peer(zenoh_id)` (whether a peer runs on this machine, for 02a §5.4's raw-or-QOI choice; see Open points) and `close()`. Closing undeclares everything still declared; running handlers finish first. A handler must never close its own session, and debug builds check it.
-- [ ] `test_network_public_headers.cpp`: a generated include list over `include/avis/network/`, like the RHI, graphics and scene checks. It fails when a Zenoh header is reached (the `ZENOH_` and `ZENOHCXX_` macros).
+- [x] `network/session_configuration.h`: `session_configuration` with `mode` (peer, client), `connect[]` and `listen[]` endpoints, `scouting { multicast_enabled, multicast_address, multicast_interface, autoconnect[], timeout }`, `shared_memory { enabled }`, `lease` (for debug mode, 05a §9: `debug.zenoh_lease`), and `extra_json5` (TLS, access control, 02 §9). `parse_session_configuration(const YAML::Node&)` reads the `zenoh` block of `workbench.yaml`, `world.yaml` and `driver_host.yaml` (01 §7) and returns `result<…>` with key paths. It lives in a private source; the public header takes a `std::string_view` of YAML text so yaml-cpp stays private.
+- [x] `zenoh_configuration.cpp` (private) maps the configuration onto `zenoh::Config` with `insert_json5` per key, and reports invalid values as `invalid_configuration` with Zenoh's message.
+- [x] `network/session.h`: `session::open(configuration) → result<session>` (move-only), `connect(locators)`, the `declare_*` calls of 13.3–13.4, `allocate` (13.3), `query` (13.4), `zenoh_id()` as a hex string, `is_local_peer(zenoh_id)` (whether a peer runs on this machine, for 02a §5.4's raw-or-QOI choice; see Open points) and `close()`. Closing undeclares everything still declared; running handlers finish first. A handler must never close its own session, and debug builds check it.
+- [x] `test_network_public_headers.cpp`: a generated include list over `include/avis/network/`, like the RHI, graphics and scene checks. It fails when a Zenoh header is reached (the `ZENOH_` and `ZENOHCXX_` macros).
 
 **Tests** (`test_network_error.cpp` `[network][unit]`, `test_network_session.cpp` `[network]`):
-- [ ] Every error kind has a distinct `to_string`.
-- [ ] `parse_session_configuration` covers both modes, defaults, the endpoint syntax, `scouting.multicast.autoconnect: []`, `shared_memory`, the lease, and key-path errors.
-- [ ] Two peer sessions on loopback with explicit endpoints open, see each other and close cleanly. An invalid endpoint is `session_open_failed` with Zenoh's message.
+- [x] Every error kind has a distinct `to_string`.
+- [x] `parse_session_configuration` covers both modes, defaults, the endpoint syntax, `scouting.multicast.autoconnect: []`, `shared_memory`, the lease, and key-path errors.
+- [x] Two peer sessions on loopback with explicit endpoints open, see each other and close cleanly. An invalid endpoint is `session_open_failed` with Zenoh's message.
 
 ## 13.3 Publishers, subscribers, liveliness, shared-memory buffers
 02 §1, §2.1, §3.
@@ -283,6 +283,7 @@ The design asks for this spike "at the start of the World's implementation". It 
 - **Zenoh version and features.** The latest zenoh-c / zenoh-cpp 1.x at vendoring time. Whether the prebuilt Windows package includes shared memory decides 13.6; if no prebuilt has it, building zenoh-c needs a Rust toolchain, which 13 §4 rules out for now. Recommended: vendor the prebuilt package either way and leave shared memory off if it lacks the feature.
 - **Sender signatures.** 02 §1 writes `sender_of<result<T>>`. Proposed: values on `set_value`, errors on `set_error`, as the IO layer does; 02 §1 is updated.
 - **Unknown enum values.** Strict rejection (`invalid_value`, recommended) or an "unknown" mapping. Strict is safer for lockstep; a new status value then needs a minor-version check by the reader.
+- **`session::connect` (found in 13.2).** Zenoh 1.10 can't add endpoints to an open session: there's no runtime connect in zenoh-c, and a put to the admin space's `connect/endpoints` is refused ("updating config is only supported for keys starting with `plugins/`"). As implemented, `connect(locators, timeout)` *confirms* a link to one of a node's locators and fails with a new kind, `network_error_kind::connect_failed`, when none appears in time; the link itself comes from the session's own scouting autoconnect or its configured `connect` endpoints. So the Workbench keeps Zenoh's default `autoconnect` (it connects to every World and host it hears, and binding stays at the Avis level), while Worlds and hosts set `autoconnect: []`. `scouting.multicast.autoconnect` is applied to gossip too, so two Worlds don't connect through the Workbench. To settle in 13.5 and record in 02 §2 (13.14).
 - **Local peer detection.** 02a §5.4 has the World choose `raw` or `qoi` "from whether the host's session peer is local". Zenoh exposes the peer's locators; a locator on a loopback or own-machine address counts as local. Recommended: `session::is_local_peer` from the transport's locators, with a test on loopback; a `world.yaml` override if it misjudges a setup.
 - **PNG and JPEG in `decode_pixels`.** Recorded frames are PNG (`recorded_frames`) and a host may ask for JPEG. Decoding them needs WIC, which `AVIS_LIB` already uses in `avis::scene`. Recommended: `decode_pixels` handles `raw` and `qoi` only; PNG/JPEG consumers (the Workbench's camera panels, a model) call the scene's WIC decoder.
 - **Multicast in CI.** Scouting tests are tagged `[scouting]` and skip when no hello comes back from the test's own session.

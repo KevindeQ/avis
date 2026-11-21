@@ -21,12 +21,14 @@ namespace avis
             return "rhi";
         case error_domain::scene:
             return "scene";
-        case error_domain::plugin:
-            return "plugin";
+        case error_domain::model:
+            return "model";
         case error_domain::protocol:
             return "protocol";
         case error_domain::graphics:
             return "graphics";
+        case error_domain::world:
+            return "world";
         }
         return "unknown";
     }

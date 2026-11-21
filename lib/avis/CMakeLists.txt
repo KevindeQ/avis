@@ -103,6 +103,12 @@ target_sources(AVIS_LIB
 		io/io_context.cpp
 		io/mapped_file.cpp
 
+		network/error.cpp
+		network/session.cpp
+		network/session_configuration.cpp
+		network/zenoh_configuration.cpp
+		network/zenoh_log.cpp
+
 		rhi/command_list.cpp
 		rhi/completion_driver.cpp
 		rhi/error.cpp

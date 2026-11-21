@@ -20,9 +20,10 @@ namespace avis
         network,
         rhi,
         scene,
-        plugin,
+        model, // a driving model in the Driver Host (iteration 1 called it plugin)
         protocol,
-        graphics
+        graphics,
+        world
     };
 
     // Codes of errors in error_domain::generic
