@@ -629,7 +629,9 @@ namespace avis::rhi::detail
 | Typed UAV loads | `D3D12_OPTIONS::TypedUAVLoadAdditionalFormats` | `TRUE` (R16G16B16A16_FLOAT / R11G11B10 UAV loads in TAA and lighting) |
 | Interfaces | `QueryInterface` | `ID3D12Device10`, `ID3D12GraphicsCommandList7` |
 
-Optional capabilities are recorded in `hardware_capabilities` (§4.2): copy-queue timestamps (`D3D12_OPTIONS3::CopyQueueTimestampQueriesSupported`), wave lane counts and the timestamp frequency. The VRAM budget is queried with `local_memory_budget()` (§4.2). The checks are a free function, `check_capabilities`, run for each adapter candidate (§20.3.2).
+**Ray tracing** (DXR 1.1 inline ray queries) is an optional capability that an application can make required with `require_raytracing`; the World does, the Workbench doesn't. Acceleration structures and their builds are a separate view, `rhi::ray_tracing` ([19](19-rhi-ray-tracing.md)).
+
+Optional capabilities are recorded in `hardware_capabilities` (§4.2): `raytracing` ([19 §2](19-rhi-ray-tracing.md#2-feature-check)), copy-queue timestamps (`D3D12_OPTIONS3::CopyQueueTimestampQueriesSupported`), wave lane counts and the timestamp frequency. The VRAM budget is queried with `local_memory_budget()` (§4.2). The checks are a free function, `check_capabilities`, run for each adapter candidate (§20.3.2).
 
 ### 4.5 Adapter selection
 1. If `adapter_configuration::adapter` is set: `IDXGIFactory6::EnumAdapterByLuid`, with no fallback. This is mandatory for Qt interop, because shared handles must be opened on the same adapter.
@@ -726,7 +728,7 @@ Who drives it is the application's choice. The expected drivers:
 |---|---|
 | Workbench (12) | A `QWinEventNotifier` on `completion_event()` in Qt's event loop calls `poll_completions()`. No extra thread; it also covers waits on Qt's `consumed` fence while Avis renders nothing. |
 | Frame scheduler (17) | Doesn't drive (D-94). `begin_frame` completes inline when the frame's context is already free, otherwise from the application's driver. |
-| Headless apps, tools, the Driver | `graphics::gpu_completion_thread`: one long-running body on the Avis thread pool that waits on `completion_event()` and a stop event, then calls `poll_completions()`. |
+| Headless apps, tools, the World | `graphics::gpu_completion_thread`: one long-running body on the Avis thread pool that waits on `completion_event()` and a stop event, then calls `poll_completions()`. |
 | Tests | Call `poll_completions()` directly, which makes GPU waits deterministic. |
 
 ```cpp
@@ -3242,7 +3244,7 @@ namespace avis::rhi::d3d12
 ```
 
 - `deferred_release` and `open_list_epochs` become implementation details; no other class calls them directly.
-- Freeing a `release_entry` needs nothing from the lifetime manager: native objects and D3D12MA allocations release themselves through their `com_ptr`s, and descriptor indices and RTV/DSV entries through the leases and view caches that hold their `descriptor_heaps*` (§22.2.1, §23.2.3). So the lifetime manager depends on the device queues only, and knows neither the descriptor heaps nor any record type.
+- Freeing a `release_entry` needs nothing from the lifetime manager: native objects and D3D12MA allocations release themselves through their `com_ptr`s, and descriptor indices and RTV/DSV entries through the leases and view caches that hold their `descriptor_heaps*` (§22.2.1, §8.3). So the lifetime manager depends on the device queues only, and knows neither the descriptor heaps nor any record type.
 - `lifetime_manager` takes the concrete `device_queues&`, not `completion_source`: tagging needs each queue's last submitted value and collecting each queue's completed value (`release_tag`), which `completion_source` doesn't offer.
 
 ### 23.9 Shared fences

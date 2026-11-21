@@ -32,7 +32,7 @@ The thread pool is a **bounded set of named, long-lived OS threads**. A componen
 - the guaranteed **signal-all-then-join-all** shutdown,
 - diagnostics: thread naming, exit errors on the `thread_handle`, and the `join_warning` log of threads that don't stop. A queryable listing of all threads (`snapshot()`) was dropped as unneeded for now.
 
-It doesn't own any work queue, scheduler, work abstraction or sender/receiver integration. What a body does inside its loop (run an `io_context`, run a simulation loop, run a Driver service loop) is entirely up to the component that started it.
+It doesn't own any work queue, scheduler, work abstraction or sender/receiver integration. What a body does inside its loop (run an `io_context`, run a simulation loop, run a World or host service loop or step executor) is entirely up to the component that started it.
 
 ```mermaid
 flowchart LR
@@ -51,10 +51,12 @@ The pool doesn't know what any of these bodies do. The parallel scheduler's work
 
 | Application | Body | Count | Started by |
 |---|---|---|---|
-| Both | ASIO `io_context::run()` (IOCP completions) | `io.threads` (default 1) | IO layer ([07](07-io-layer.md)) |
+| All | ASIO `io_context::run()` (IOCP completions) | `io.threads` (default 1; the World 2) | IO layer ([07](07-io-layer.md)) |
 | Workbench | Simulation loop | 1 | Workbench controller ([03](03-simulation-core.md)) |
-| Driver | Service loop (state machine, query replies) | 1 | Driver service ([05](05-driver.md)) |
-| Driver | Step executor | 1 | Driver ([05 §3](05-driver.md#3-step-pipeline)) |
+| World, Driver Host | Service loop (state machine, query replies) | 1 each | [05 §2.1](05-world.md#21-threads), [05a §10.1](05a-driver-host.md#101-threads) |
+| World, Driver Host | Step executor | 1 each | [05 §3](05-world.md#3-step-pipeline), [05a §5](05a-driver-host.md#5-step-execution) |
+| World | Request threads | 2 | [05 §3.1](05-world.md#31-which-state-answers-a-request) |
+| World | GPU completion (`graphics::gpu_completion_thread`) | 1 | [05 §2.1](05-world.md#21-threads), [09 §5.2](09-rhi.md#52-driving-completions) |
 
 Threads owned by third-party libraries (Qt's GUI and scene-graph threads, Zenoh's network threads) are not pool threads.
 

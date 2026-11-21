@@ -1,0 +1,209 @@
+# 04a — The Mesh World
+
+> This document fixes **what the world is** at run time: a geo-referenced triangle mesh built from a recording. It covers the reference frames and the axis convention every Avis component shares, the quadtree index that names and places every piece of the world, the `avis::geo` component, Avis's class table, and the **world asset pack** format that the conversion tool writes ([04b](04b-world-conversion.md)) and the World reads ([05](05-world.md)). Source: [`idea-world.md`](../idea-world.md) §1, §3, §5, §6; decisions D-202, D-203, D-251 to D-272 ([99](99-decisions-and-open-questions.md)).
+
+## Code placement
+
+| Feature | Namespace | CMake target | Location |
+|---|---|---|---|
+| Frames, datum, quadtree ids, anchors, conversions (`avis::geo`) | `avis::geo` | `AVIS_LIB` | `include/avis/geo/`, `lib/avis/geo/` |
+| Golden test vectors shared by C++ and Python | — | — | `tests/data/geo/golden_vectors.json` |
+| World asset pack reader (index, manifest, tiles, actors, routes) | `avis::world_asset` | `AVIS_LIB` | `include/avis/world_asset/`, `lib/avis/world_asset/` |
+| `AVIS_face_attributes` glTF extension (reading) | `avis::world_asset` | `AVIS_LIB` | `lib/avis/world_asset/face_attributes.*` |
+| `AVIS_texture_ktx2` glTF extension and the KTX2 reader (tile textures by hash) | `avis::scene` | `AVIS_LIB` | `lib/avis/scene/assets/` ([08 §5](08-scene-management.md#5-assets-gltf)) |
+| Python twin of `avis::geo` and the pack writer | `avis_world` (Python) | — | `tools/world-builder/src/avis_world/geo.py`, `…/pack.py` ([04b](04b-world-conversion.md)) |
+
+## 1. The world
+
+| Part | What it is | Made from |
+|---|---|---|
+| **Static mesh tiles** | Triangles per quadtree leaf tile (about 25 m, §3.2), with LODs, cut at tile borders so neighbours match without cracks | Lidar (and optionally images), after removing what moves and what could move ([04b §5](04b-world-conversion.md#5-removing-what-moves-and-what-could-move)) |
+| **Per-face attributes** | Class, material, lidar reflectivity, `filled` and `changed` flags; texture coordinates into colour textures | Labels, recorded intensities, camera images ([04b §8](04b-world-conversion.md#8-appearance-labels-and-reflectivity)) |
+| **Ground and drivable surface** | Two flags per class (§5): **ground** is every surface a wheel can stand on, below the slope limit; **drivable** is where a car should be, a subset. Everything that isn't ground is an **obstacle**. | Classes on the mesh |
+| **Geo-reference** | Placement through the quadtree index; each tile stored in its anchor cell's ENU frame; one run frame per run (§2, §3) | Poses and GNSS |
+| **Actors** | Everything of a movable class, never part of the static mesh: **recorded actors** with a track, **stationary actors** (parked vehicles and bicycles) with one pose; a box each (§7) | Boxes or detections |
+| **Routes and spawns** | Polylines on the drivable surface (for example the recorded drive), and named start poses (§7) | Poses |
+| **Provenance** | Recordings, pipeline version and configuration, per-tile quality (coverage, pose quality, absolute accuracy), each drive's sun position | The conversion |
+
+What travelling through the world means at run time ([05](05-world.md)):
+- **Ground**: a ray cast downwards onto the ground faces, drivable or not; the answer says whether the face is drivable. Bridges and overpasses work, because the mesh isn't 2.5D.
+- **Contacts**: a vehicle's contact mesh against obstacle faces, actors and other vehicles, as plain geometry.
+- **Leaving the world**: where the mesh ends, `ground` reports `no_ground` and the Workbench shows the boundary. The mesh covers only what the recording saw.
+- **Point clouds, ground grids and annotation boxes** are **inputs** of the conversion, not world content ([04 §4](04-scenario-and-dataset.md#4-sequence-pack-format)).
+
+## 2. Reference frames
+
+### 2.1 The standard
+Decided in D-203:
+
+1. **Reference**: geodetic coordinates on the WGS84 ellipsoid, realised as **ITRF2020 at reference epoch 2020.0** for everything stored globally. A recording keeps its own epoch in its manifest; the conversion corrects plate motion with the ITRF2020 plate-motion model when recordings years apart are merged (it may be left off until then, but epochs are recorded from the start). Heights are **ellipsoidal**; a geoid model id is stored only for showing heights to people and for map import and export.
+2. **Working frames are all ENU** (x east, y north, z up, right-handed): an **anchor frame** per level-16 cell for storage (§3.4) and one **run frame** per run for computation (§2.3).
+3. **Map projections** (UTM, national grids, a source's own frame such as KITTI-360's Mercator) appear **only at the boundary**: adapters convert from them at ingest, map import and export convert to them. Never inside Avis.
+4. **Angles**: yaw is counter-clockwise about z from the frame's x axis (east), so a vehicle with yaw 0 faces east. Records for people and GNSS-style outputs add a compass heading (clockwise from north) as a separate field, never in place of yaw.
+
+| Frame | Defined by | Used for | Precision |
+|---|---|---|---|
+| Geodetic reference | WGS84 ellipsoid, ITRF2020, epoch 2020.0 | Manifests, GNSS records, map exchange, cell definitions | `f64` degrees and metres |
+| Anchor frame | ENU at the centre of a level-16 cell, on the ellipsoid | Storing tiles, actor tracks, routes; fusing drives | `f64` tile origins, `f32` vertices |
+| Run frame | ENU at the anchor of the run's start cell; its origin is the only origin at run time | Everything at run time: poses, sensors, queries, scene stream, rendering | `f64` motion, `f32` geometry (§2.4) |
+| Body frames (vehicle, actor, sensor) | The run frame's convention carried by the body | Mounts, sensor payloads, model inputs | `f32` within a body |
+
+### 2.2 One axis convention for every frame
+Every Cartesian frame is right-handed, z up, in metres, and differs from the others only by a rigid transform, never by an axis swap:
+
+| Frame | x | y | z | Identity pose means |
+|---|---|---|---|---|
+| World frames (anchor, run) | East | North | Up | — |
+| Body frames (vehicle, actor) | Forward | Left | Up | Facing east, level, at the frame origin |
+| Sensor frames | Along the boresight (camera viewing direction, lidar 0° azimuth) | Left | Up | Looking along the body's x axis |
+
+- The **vehicle origin** is the rear-axle centre on the ground. A vehicle's pose is the transform from the vehicle frame to the run frame, nothing else.
+- **Camera optical axes** (z forward, x right, y down) are confined to camera models and the renderer's view matrix; intrinsics stay standard.
+- **glTF y up → z up** is applied once per stored tile at load (glTF requires y up). Everything the World hands out is already z up.
+- Source conventions (optical frames, vendor lidar frames, NED, projections) are converted **only at ingest**, in the adapter ([04b §2.3](04b-world-conversion.md#23-adapters)).
+
+### 2.3 Run frame
+A run computes in **one** ENU frame, anchored at the centre of the level-16 cell that contains the first spawn point (or a cell the scenario names). At load the World transforms each needed tile from its anchor frame into the run frame with one `f64` rigid transform per anchor cell (`anchor_to_run`), then works in run-frame coordinates directly. Poses, samples and query answers reach hosts and the Workbench in the run frame; only tiles stay in their anchor frame, so they can be cached across runs, with `anchor_to_run` alongside.
+
+- The run frame exists only once a scenario is loaded: the World reports it in its `load` reply and in `world_info` ([02 §5.5](02-communication.md#55-load-world)), as `run_frame {anchor_cell, origin_wgs84, datum, epoch}`.
+- A run stays within **10 km** of its anchor (at 10 km "up" is off by about 0.09°); the World warns beyond that. A floating origin is out of scope.
+
+### 2.4 Precision
+**`f64` for motion, `f32` for geometry, one origin** (D-203). Poses, velocities, actor tracks and routes are `f64` in the run frame. Geometry (mesh vertices, sensor points, render data, BVH) is `f32` in the run frame, or relative to a tile origin for stored tiles. At 10 km an `f32` resolves about 1 mm (0.06 mm at 500 m). Stored tiles keep an `f64` tile origin with `f32` vertices; the World converts them at load into `f32` run-frame vertices. That load-time step is the only coordinate conversion between storage and simulation. Time stays `int64` nanoseconds.
+
+## 3. Geospatial index
+
+A custom **quadtree over the Web Mercator plane** (EPSG:3857 tiling, `z/x/y`) names and places every piece of the world. Mercator defines only the cells, never geometry, which is ENU. No S2, no H3: a few hundred lines of Avis code, no dependency (D-203).
+
+### 3.1 What it brings
+- No world-size limit: every cell is small, so `f32` geometry is precise anywhere.
+- Global, deterministic names: a 64-bit cell id names the same place everywhere; tile keys are `cell id + content hash`.
+- Finding what exists ("which worlds cover this street?") is set operations on cell ids.
+- The anchor cell is the unit of fusion and versioning ([04b §9](04b-world-conversion.md#9-fusing-several-drives)); a world asset pack is a selection of cells.
+
+### 3.2 Levels
+Edge length = 40 075 km × cos(latitude) / 2^level. **Fixed worldwide** (D-260):
+
+| Level | Edge at the equator | Edge at 49° (Karlsruhe) | Role |
+|---|---|---|---|
+| 14 | 2.4 km | 1.6 km | Coarse catalogue and coverage |
+| **16** | 611 m | 401 m | **Anchor cell**: one ENU frame; unit of fusion and versioning |
+| 17–19 | 306–76 m | 200–50 m | Coarser LODs |
+| **20** | 38 m | 25 m | **Leaf tile**: one mesh tile |
+
+Between the equator and 60° the size varies by a factor of 2, which streaming, LODs and per-tile budgets absorb. Changing the levels later means re-cutting every mesh.
+
+### 3.3 Ids
+A 64-bit integer: the level in the top 5 bits, then the `x` and `y` bits interleaved (Morton order), so a parent is a shift away and nearby cells have nearby ids. Logs, files and people use the `z/x/y` string form.
+
+### 3.4 Anchor frames
+Each level-16 cell has an ENU frame whose origin is the cell's centre on the ellipsoid (height 0). It follows from the cell id alone; nothing is stored per cell except the datum. Neighbouring anchor frames differ by rotations of about 0.005°, small but never ignored.
+
+### 3.5 Tiles and borders
+Decided in D-251:
+
+- Each level-20 tile stores its triangles in its **anchor cell's frame**: an `f64` tile origin, `f32` vertices relative to it. LODs (levels 17 to 19) are merged and simplified children, in the same anchor frame.
+- **Cutting**: each tile edge is the **vertical plane** through its two corners that contains the up direction at the edge's midpoint (over 25 m a parallel differs from that straight line by about 0.01 mm). Corners are computed once, in `f64` ECEF, from the cell id, so neighbours' shared edges match in any frame. The same rule decides which tile owns a point on a border.
+- Border vertices are snapped to their edge, **never moved or removed by simplification**, and welded at load, so every LOD of a tile meets its neighbours without cracks or skirts.
+
+## 4. `avis::geo`
+
+One small component with every conversion, used by the World, the Driver Host and the Workbench:
+
+```cpp
+namespace avis::geo
+{
+    struct geodetic { double latitude_deg, longitude_deg, height_m; };        // ellipsoidal height
+    struct datum    { std::uint8_t realisation; double epoch; };              // ITRF2020 at 2020.0 by default
+
+    class cell_id                                                             // §3.3
+    {
+    public:
+        static cell_id from_xyz(std::uint8_t level, std::uint32_t x, std::uint32_t y);
+        static cell_id containing(const geodetic& point, std::uint8_t level);
+        std::uint8_t level() const; cell_id parent() const; std::array<cell_id, 4> children() const;
+        std::string to_string() const;                                        // "z/x/y"
+        std::uint64_t value() const;
+    };
+
+    Eigen::Vector3d to_ecef(const geodetic& point);
+    geodetic        to_geodetic(const Eigen::Vector3d& ecef);
+
+    struct rigid_transform { Eigen::Vector3d translation; Eigen::Quaterniond rotation; };
+    rigid_transform anchor_frame(cell_id anchor);                             // ENU of the anchor → ECEF
+    rigid_transform anchor_to_run(cell_id anchor, cell_id run_anchor);
+    std::array<Eigen::Vector3d, 4> tile_corners_ecef(cell_id tile);           // §3.5
+    cell_id         owning_tile(const Eigen::Vector3d& point_in_anchor, cell_id anchor);
+
+    double yaw_to_heading_deg(double yaw_rad);                                // §2.1 rule 4
+    geodetic shift_epoch(const geodetic& point, double from_epoch, double to_epoch);   // ITRF2020 plate motion
+}
+```
+
+- No dependency beyond Eigen. PROJ (through `pyproj`) is used only by the Python tools, for map projections at the boundary.
+- The Python tools implement the same maths in `avis_world.geo`. Both are tested against **one shared set of golden test vectors** (points, cells, corners, anchors, transforms, epoch shifts) in `tests/data/geo/golden_vectors.json`, so C++ and Python can't drift apart.
+
+## 5. Classes, ground and drivable
+
+Every face carries one class from **Avis's own table** (D-253); each source's labels and each segmenter's are mapped onto it, so no world depends on a dataset's label ids. Class ids are stable within the pack's major version.
+
+| Group | Classes | Ground | Drivable | Default friction |
+|---|---|---|---|---|
+| Driving surfaces | road, parking | yes | yes | 0.8 |
+| Other ground | sidewalk, kerb, terrain, rail track | yes, below the slope limit | no | 0.7, 0.7, 0.5, 0.4 |
+| Structures | building, wall, fence, guard rail, bridge, tunnel | no | no | — |
+| Street furniture | pole, traffic sign, traffic light, other static object | no | no | — |
+| Vegetation | vegetation | no | no | — |
+| Movable (never in the static mesh) | car, truck, bus, van, caravan, trailer, motorcycle, bicycle, person, rider | — | — | — |
+| Fallback | unknown | from geometry | from geometry | 0.7 |
+
+- **Slope limit: 30°.** A ground-class face steeper than that is an obstacle: kerb sides are obstacles, kerb tops ground. Bridge decks and tunnel floors are labelled road where they carry traffic.
+- **Drivable** (road, parking) is where a car should be; leaving it is a timeline event, not a contact (D-258).
+- **Materials**: each class has a default material with a friction coefficient and a rolling-resistance hint, reported by `world_info`; models may override them.
+- How faces get their class is part of the conversion ([04b §8.2](04b-world-conversion.md#82-classes-on-faces)).
+
+## 6. World asset pack
+
+### 6.1 Layout
+
+```
+<pack_root>/<world_id>/
+  manifest.yaml                 # format version, provenance, drives, datum, capabilities, settings (§6.2)
+  index.bin                     # tile index (§6.2)
+  tiles/<anchor z_x_y>/<tile z_x_y>.<lod>.<hash>.glb     # one glTF per tile and LOD
+  textures/<hash>.ktx2          # colour textures: KTX2, BC7 sRGB, full mip chain, no supercompression (D-304); shared between LODs
+  actors.bin                    # recorded and stationary actors (§7)
+  routes.yaml                   # routes and spawns (§7)
+```
+
+### 6.2 Index and manifest
+Decided in D-256:
+
+- **Tiles**: glTF 2.0 per tile and LOD: full detail at level 20, coarser LODs at 17 to 19. Per-face attributes (class, material, reflectivity, `filled`, `changed`) are stored in the Avis glTF extension **`AVIS_face_attributes`**, one array per attribute indexed by triangle, since glTF has only per-vertex attributes. Textures are KTX2 files referenced through a second Avis extension, **`AVIS_texture_ktx2`**: glTF's own `KHR_texture_basisu` is for Basis Universal data, which Avis doesn't use (D-304). Both Avis extensions are listed as used, never as required, and a tile references each texture by its hash, resolved by the loader ([08 §5](08-scene-management.md#5-assets-gltf), D-305).
+- **Index**, keyed by tile id, LOD and cell version: each entry has the anchor cell, the tile origin (`f64x3`, anchor frame), the AABB, the xxh3 hash of the glTF, the texture hashes, the source drive, and an optional, empty-by-default **appearance slot** (asset reference, kind, hash) reserved for a later camera appearance layer; readers ignore kinds they don't know (D-257).
+- **Manifest**: `format_version {major, minor}`, `world_id`, name, licence, the datum and the recordings' epochs, the drives (id, recording id (the directory of its sequence pack under the World's dataset roots, [04 §4.1](04-scenario-and-dataset.md#41-layout)), time window, sun position, and which is the **main drive**), the pinned **cell version** per anchor cell, capabilities (`recorded_actors`, `stationary_actors`, `semantics`, `textures`, `reflectivity`), the class table version, the reconstruction settings, per-tile quality, the tool version, configuration and `uv` lock-file hash.
+- A scenario pins its world by **id and manifest hash** ([04 §2.3](04-scenario-and-dataset.md#23-world-setup)).
+
+### 6.3 Tile payloads
+**Tile payloads** for hosts ([02a §7.2](02a-world-host-protocol.md#72-tile-fetch-by-key)) are **derived** from a stored tile, never stored: converted to z up in the anchor frame, laid out as positions, indices and the per-face arrays, filtered by class and LOD. The derivation is pure and deterministic, so a payload is content-addressed by the stored tile's hash plus filter and LOD, and every run gets the same bytes.
+
+### 6.4 Versions
+- The pack and its manifest carry a **format version**: append-only changes keep the major version, and readers refuse an unknown major.
+- Every fusion of a cell produces a new, **immutable cell version**; tiles are content-addressed, so older versions stay readable. A world's manifest pins one version per anchor cell. Adding a drive creates new cell versions and a new world manifest; scenarios that pin the old manifest keep working and keep their results (D-259).
+- Builds are **deterministic regardless of thread count** ([04b §10](04b-world-conversion.md#10-determinism-and-repeatable-builds)), so hashes change only when something changed.
+
+## 7. Actors, routes and spawns
+
+- **Recorded actors**: `track_id`, class, box extent, and a track of `{time_ns, pose f64}` samples in the anchor frame of the cell where the track starts, plus the measured **height offset** to the ground below (flagged above 10 cm, including stationary actors on filled road) for the Workbench to show (D-225).
+- **Stationary actors**: `track_id`, class, box extent and one pose. Kept per drive, never merged across drives.
+- **Routes**: named polylines (`f64` anchor-frame points with optional speed hints per vertex), for example `recorded_drive`, which also keeps the recorded drive's timed poses.
+- **Spawns**: named start poses, either a pose on the drivable surface or a distance along a route.
+- All of them belong to the world's **main drive** for a fused world.
+
+## 8. Appearance
+
+- **Textures** come from camera images, **one drive per tile**: the most recent drive that saw the tile well enough, which is also the one that wins geometry conflicts, so no tile mixes lighting from different days. Each tile's index entry names its source drive, whose sun position is in the manifest (§6.2).
+- **Baked lighting is accepted** (D-269). Each drive's sun position (from time and place) is in the manifest. **A run renders with one sun**: the main drive's; tiles textured from another drive keep their own baked lighting, and the Workbench's debug view can mark them. A scenario may override the sun (`visualization.environment.sun`), which raises a warning marker that baked shadows won't match (D-272).
+- **Holes in camera images** (D-271): rays that leave the mesh upward see a sky drawn from the sun; small holes (up to the configured size, about 1 m²) are filled at conversion with Poisson patches and flagged `filled`; large gaps, the world's edge and anything beyond the cameras' far ring show a neutral backdrop colour, and label images mark those pixels `void`.
+- **Camera realism target: the textured mesh** (D-257). Photoreal appearance layers aren't planned; the appearance slot (§6.2) keeps a place for them.
+- **Licence**: a mesh built from KITTI-360 is a derived work under CC BY-NC-SA 3.0 (D-09). Images of own recordings are blurred for privacy before texturing ([04b §8](04b-world-conversion.md#8-appearance-labels-and-reflectivity)).

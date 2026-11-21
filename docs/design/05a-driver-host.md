@@ -1,0 +1,227 @@
+# 05a — Driver Host Application
+
+> The Driver Host runs **one driving model** and **owns the pose of its vehicle**. Per step the World asks it to advance its vehicle to `t_k` and then hands it the samples taken at `t_k`; the model moves its vehicle by its own motion code, perceives, plans and decides, and the host publishes what the model believes and draws straight to the Workbench. It replaces, with the World ([05](05-world.md)), the iteration-1 Driver. In the protocol it's a **host** ([02](02-communication.md), [02a](02a-world-host-protocol.md)). Sources: [`idea-driver-elaborated.md`](../idea-driver-elaborated.md) §2.3, §3.2, §7.4, §9.4, §10.4, §11; decisions D-205, D-211, D-214, D-217, D-227, D-240 ([99](99-decisions-and-open-questions.md)).
+
+## Code placement
+
+| Feature | Namespace | CMake target | Location |
+|---|---|---|---|
+| Driver Host application (service, step executor, World client) | `avis::driver_host` | `AVIS_DRIVER_HOST` | `apps/driver_host/` |
+| Model interface, model context, registry | `avis::driver_host::model` | `AVIS_DRIVER_HOST` | `apps/driver_host/model/` |
+| Model test fakes and the conformance suite | `avis::driver_host::model_testing` | `AVIS_TESTS` | `tests/driver_host/model_testing/` |
+| Model library (motion helper, actuation-delay buffer, pure pursuit, PID) | `avis::driver_host::model_library` | `AVIS_DRIVER_HOST` | `apps/driver_host/model_library/` |
+| Built-in models | `avis::driver_host::models::<name>` | `AVIS_DRIVER_HOST` | `apps/driver_host/models/<name>/` |
+| Belief and debug publisher | `avis::driver_host` | `AVIS_DRIVER_HOST` | `apps/driver_host/belief_publisher.*` |
+| Fault firewall (SEH thunk) | `avis::driver_host` | `AVIS_DRIVER_HOST` | `apps/driver_host/fault_firewall.*` |
+
+The executable is `driver_host` (`avis_driver_host.exe`). There's no plug-in SDK, no DLL loading and no C ABI: models are C++ code compiled into the Driver Host (D-217).
+
+## 1. Purpose
+
+- **One host, one model, one vehicle** (D-227, D-239). A host setup names one model with its parameters ([04 §2.4](04-scenario-and-dataset.md#24-host-setup)); the model splits perception, planning and control internally as its author likes, shares stages with other models as C++ libraries, and shows each stage through debug layers.
+- **The model owns the motion** (D-211). How a vehicle moves is an implementation detail of the model: a kinematic bicycle in its own code, a physics engine it links itself, a learned model, or a trajectory it follows exactly. Avis ships no physics engine and no vehicle-dynamics module; the host relays the state the model reports.
+- **Iteration**: changing a model means rebuilding and restarting the Driver Host between runs; the World and the Workbench stay up, and the Workbench rebinds the host at the next load ([12 §13](12-workbench.md#13-local-processes)).
+- It's headless, starts as a console application, and runs locally or on another machine. It needs no dataset and no world asset pack.
+
+## 2. Model interface
+
+```cpp
+namespace avis::driver_host::model
+{
+    struct advance_input { std::uint64_t step_index; std::int64_t time_ns; std::int64_t delta_time_ns; };
+
+    struct observation
+    {
+        std::uint64_t step_index; std::int64_t time_ns;
+        std::span<const sensor_sample_view> samples;     // this step's samples, by sensor name (02a §5)
+        std::span<const contact> contacts;               // the vehicle's current contacts (02a §3.3)
+        bool on_drivable;
+    };
+
+    class context                                        // handed to the model at creation, valid for the run
+    {
+    public:
+        world_services&   world();                       // always available (§2.1, §5.2)
+        privileged_world& privileged();                  // privileged requests, marked when used
+        belief_writer& belief();                         // entities, transforms, properties, geometry (§6.1)
+        debug_draw&    debug();                          // immediate-mode drawing, per layer (§6.2)
+        signal_sink&   signals();                        // §6.3
+        event_sink&    events();                         // §6.4
+        logger&        log();
+
+        std::uint64_t  seed() const;                     // SplitMix64(scenario seed, xxh3(host_id))
+        std::int64_t   timestep_ns() const;
+        std::uint32_t  actuation_delay_steps() const;    // from the host setup, default 0 (§5.3)
+        const run_frame& frame() const;
+        std::optional<std::string_view> route() const;  // the route the scenario assigned
+        std::span<const sensor_info> sensors() const;    // effective subscriptions
+        unsigned suggested_thread_count() const;
+    };
+
+    class model
+    {
+    public:
+        virtual ~model() = default;
+        virtual result<void>          reset(const vehicle_state& initial) = 0;        // at load (step 0's state)
+        virtual result<vehicle_state> advance(const advance_input& input) = 0;        // phase 1: move over (t_{k−1}, t_k]
+        virtual result<void>          observe(const observation& input) = 0;          // phase 2: perceive and decide
+    };
+
+    struct model_info
+    {
+        std::string_view name, version, description;
+        std::string_view parameters_schema;              // YAML text (§4)
+        std::unique_ptr<model> (*create)(context& context, const yaml_node& parameters);
+    };
+}
+```
+
+- **`reset(initial)`** is called at load with the spawn's state. `advance` for step 0 returns that state unchanged.
+- **`advance`** moves the vehicle by the model's own motion code over the interval and returns its state at `t_k` (pose, velocities, acceleration, speed, steering, discontinuity, [02a §3.2](02a-world-host-protocol.md#32-advance)). It may use the static world services (`ground`, the corridor mesh) and objects it got earlier, but never sees the others at `t_k` ([02a §6.1](02a-world-host-protocol.md#61-two-groups)).
+- **`observe`** gets the samples at `t_k`, perceives, plans and decides for `(t_k, t_{k+1}]`, and publishes belief, debug drawing, signals and events. There's no required control command; a model may publish its commands as `control.*` signals.
+- The interface is internal C++: no ABI to keep stable, models share Avis's toolchain, flags and dependencies.
+
+### 2.1 Narrow interfaces for models
+
+`context` is a facade over small interfaces, and a model's parts take only the ones they use (interface segregation). Each is implemented by the host and by a fake in `model_testing` (dependency inversion), so a model is unit-tested without a World, a network or a Workbench:
+
+| Interface | Members | Host implementation | Test implementation |
+|---|---|---|---|
+| `world_services` | `world_info`, `ground`, `ground_corridor`, `route` | `zenoh_world_client` | `fake_world` (a flat plane, a straight route, or the tiles of the synthetic test world, [13 §6](13-build-and-quality.md#6-testing-strategy)) |
+| `privileged_world` | `world_geometry`, `tile`, `ideal_objects`; each may return `refused` | `zenoh_world_client`, behind the host setup's switches | `fake_world` with scripted objects |
+| `belief_writer` | Entities, transforms, properties, geometry chunks | `belief_publisher` | `recording_belief_writer` |
+| `debug_draw` | Immediate-mode drawing per layer, `enabled(layer)` | `belief_publisher` | `recording_belief_writer` |
+| `signal_sink`, `event_sink` | `signal(name, value, unit)`, `event(name, message)` | `belief_publisher` | Recorders |
+
+`context::world()` returns the `world_services` part and `context::privileged()` the `privileged_world` part, so a model's use of privileged knowledge is visible in its code as well as on the timeline.
+
+- **Substitutability**: every registered model honours the same contract: `advance` for step 0 returns the initial state, reported times equal `t_k`, no wall-clock reads, identical outputs for identical inputs and seed. A **model conformance suite** runs every registered model against `fake_world` twice with the same seed and checks the contract and bit-identical outputs; a model that fails it fails the tests.
+- **Shared stages**: perception, planning and control parts that several models share are C++ libraries with their own interfaces, owned by the models' code, not by the host. The host defines no stage interfaces, so a model's internal structure can change without touching the host.
+- **Composition**: `driver_host_root` creates the service, the step executor, the World client and the belief publisher, and the model through the registry; nothing else knows concrete types.
+
+## 3. Model registry
+
+A compile-time registry lists every built-in model:
+
+```cpp
+AVIS_REGISTER_MODEL(example_lane_follower::info);   // in the model's .cpp; collected by the registry at static init
+```
+
+The host's `describe` reports the registry as `models[] {name, version, description, parameters_schema}` ([02 §5.3](02-communication.md#53-host_describe)); the scenario editor uses it. Two models with the same name are a build error (checked in a unit test over the registry).
+
+## 4. Parameter schemas
+
+Each model describes its parameters with a YAML schema in a small subset; the same rules serve sensor-model parameters ([02a §4.2](02a-world-host-protocol.md#42-sensor-models), D-49):
+
+```yaml
+avis_parameters: 1
+fields:
+  target_speed: { type: number, default: 8.0, minimum: 0.0, maximum: 40.0, unit: m/s, description: "Cruise speed" }
+  lookahead:    { type: number, default: 6.0, minimum: 1.0, unit: m, description: "Pure-pursuit look-ahead distance" }
+  objects:      { type: enum, values: [ideal_objects, none], default: ideal_objects }
+  pid:
+    type: map
+    fields:
+      kp: { type: number, default: 0.5 }
+      ki: { type: number, default: 0.05 }
+  ignored_classes: { type: list, items: text, default: [] }
+```
+
+- **Types:** `number`, `integer`, `boolean`, `text`, `enum` (with `values`), `vector3`, `map` (nested `fields`), `list` (of one scalar type). **Attributes:** `default` (required for every non-map field), `minimum` / `maximum`, `unit`, `description`.
+- **Validation at `load`**: wrong type, out of range or an unknown enum value → an **error** diagnostic with its path (`host.model.parameters.pid.kp`) and `invalid_parameters`; unknown keys → a **warning**, and the key is passed on untouched.
+- **Defaults** fill missing fields; the model gets the merged YAML, the Workbench gets it as `effective_parameters`.
+- A malformed schema is a build-time test failure (every registered schema is parsed in a unit test).
+
+## 5. Step execution
+
+### 5.1 Calls
+- All model calls happen on the **step executor** thread, in the order `reset` (load), then per step `advance`, `observe`.
+- In `observe k` the host first waits until every lockstep sample range of the step has arrived ([02a §3.3](02a-world-host-protocol.md#33-observe)), then calls the model, then publishes the step's belief and debug stream, then replies with its range.
+- The host validates every output before it leaves the process: finite numbers, a unit quaternion, `time == t_k`, and the discontinuity rule; belief geometry indices in range. A violation is a `host_fault` with a description.
+- **Models must** not keep global mutable state, must not read the wall clock for logic, and must use the context's seed for randomness ([03 §6](03-simulation-core.md#6-determinism-rules)).
+- **Parallel work** inside a model is its own business, under the iteration-1 rules: threads created at creation and joined at destruction, no work running after a call returns, results combined in a fixed order, sized by `suggested_thread_count`; threads a model creates are outside the fault firewall (§8).
+
+### 5.2 World requests from a model
+`context.world()` offers `world_info()`, `ground(points)`, `ground_corridor(polyline, width)` and `route(name, timed)`; `context.privileged()` offers `world_geometry(region, filter, lod)`, `tile(handle)` and `ideal_objects(request)` ([02a §6](02a-world-host-protocol.md#6-world-services-and-privileged-requests), [§7](02a-world-host-protocol.md#7-world-information-and-tiles)). Calls are synchronous on the step executor; the client numbers them per step (the request index), caches tile payloads by key across steps and runs (`tile_cache` in `driver_host.yaml`), and returns a refusal as an error when the host setup switched a privileged request off. A batched `ground` per step is the norm (D-226): one round trip, about 0.1 to 0.3 ms on one machine and 1 to 3 ms on a LAN.
+
+### 5.3 Actuation delay
+Host compute takes zero simulated time in lockstep. An optional `actuation_delay` in the host setup, in whole steps (default 0), makes a decision taken in `observe` at `t_k` take effect in the model's motion from `t_{k+d}` (D-240). The model owns its motion, so the host only passes the delay in the context; the model applies it, typically with the library's `delayed<T>` buffer (§5.4). A delay other than 0 is shown in the host panel. Delays from real compute time are ruled out.
+
+### 5.4 Model library
+Small, optional helpers that models choose to use; none is a host stage:
+- `kinematic_bicycle`: a kinematic bicycle integrator (no physics engine), with the wheel points for `ground` (D-211, option B as a helper).
+- `delayed<T>`: a ring buffer of decisions for the actuation delay.
+- `pure_pursuit`, `pid`, `route_follower` (projection onto a route polyline with arc length).
+- `ground_cache`: holds the corridor ground mesh and applies the `ground` rule locally, for models that need many dependent samples within a step.
+
+## 6. Debug drawing, signals and events
+
+What a model believes and intends is published on the host's own scene stream ([02 §6](02-communication.md#6-scene-stream)), straight to the Workbench (D-216). Everything belongs to step `k` and is committed with it.
+
+### 6.1 Belief
+`belief_writer` creates and deletes entities (perceived objects, belief geometry, trajectories) under the host's id space ([02 §6.1](02-communication.md#61-common-types)), sets their transforms and properties, and writes geometry chunks. A host may add children and properties to its vehicle entity (the World's), but never sets its pose.
+
+### 6.2 Named layers and immediate-mode drawing (D-214)
+- Every entity and debug primitive belongs to a **layer** chosen by the model (`planner/candidates`, `perception/clusters`); the Workbench lists them as toggles per host ([12 §11.2](12-workbench.md#112-debug-layers)).
+- `debug_draw` offers `line`, `polyline`, `points`, `box`, `arrow`, `text`, each with a layer, colour and size, **valid for one step**. The host turns them into `geometry_update` chunks on one geometry entity per layer, with `clear` each step.
+- `debug().enabled(layer)` tells the model whether a layer is on ([02 §5.9](02-communication.md#59-layers)); drawing into a disabled layer is a no-op. Disabled layers cost nothing on the wire, and nothing a model computes for its decisions may depend on them.
+
+### 6.3 Signals
+`signals().signal(name, value, unit)` sets a numeric property on the vehicle entity (`planner.cost`, `control.lateral_error`), which the Workbench plots over time ([02 §6.5](02-communication.md#65-entity_properties)).
+
+### 6.4 Events
+`events().event(name, message)` publishes a `model_event` timeline marker ([02 §6.8](02-communication.md#68-timeline_event)); the developer can make chosen events pause the run ([03 §5.3](03-simulation-core.md#53-pause-on-marker)).
+
+## 7. Example models
+
+Built in like any model, and written against the debug API so they double as examples of it:
+
+| Model | What it does |
+|---|---|
+| `example_lane_follower` | The reference model. Follows the assigned route with pure pursuit and a speed PID, slows down for objects in its path corridor from `ideal_objects` (or none), drives a `kinematic_bicycle` with a batched `ground` per step, and draws its corridor, look-ahead point and candidates. |
+| `example_constant_speed` | Holds its heading at a constant speed on the ground: the smallest complete model. |
+| `recorded_trajectory` | Reports the recording's poses exactly, from the timed `recorded_drive` route ([02a §6.2](02a-world-host-protocol.md#62-world-services)), so the World may serve recorded frames (`recorded_frames`, [05 §8.4](05-world.md#84-recorded_frames)); for checking the world, the sensor models and a perception stage on real data. |
+
+## 8. Fault isolation
+
+| Fault | Handling |
+|---|---|
+| A model call returns an error | `host_fault` with the message; the instance stays usable after a reload |
+| Invalid output | `host_fault` with the violation (§5.1) |
+| A C++ exception escapes a model call | Caught by the firewall → `host_fault` with the exception text; the instance is destroyed and recreated at the next load |
+| SEH exception (access violation, divide by zero) | Every model call runs inside a `__try/__except` thunk (a separate translation unit) → `host_fault` with the exception code; the instance is **abandoned**: never called again, its memory leaked deliberately; a reload creates a fresh instance |
+| A model hangs | The service thread keeps sending `host_status`, so nobody pauses: the Workbench shows *"Waiting for host-a: observe, 95 s"*, and the user can press *Stop*. A watchdog writes a minidump once a call has run for `watchdog.hang_dump_after` (default 60 s); off in debug mode. |
+| Stack overflow, heap corruption, a fault on a thread the model created | Process dies → liveliness lost → the run pauses. An unhandled-exception filter writes a minidump first. |
+
+A crash takes the Driver Host down, never the World or the Workbench.
+
+## 9. Debug mode
+
+Model authors debug inside the Driver Host, for example at a breakpoint in `observe`. A breakpoint freezes the whole process, Zenoh's threads included, so debugging gets an explicit mode:
+
+- **Enabling it**: `--debug`, `debug: { enabled: true }` in `driver_host.yaml`, or starting under a debugger (`IsDebuggerPresent()` at startup).
+- **Effects**: Zenoh is opened with a long lease (`debug.zenoh_lease`, default 1 h); the hang watchdog is off; `describe` reports `debug_mode {enabled, lease_ms}`; the host logs a warning at startup.
+- **Effects elsewhere**: the Workbench passes the flag to the World, and neither times out on this host's silence ([02 §8.1](02-communication.md#81-with-a-process-in-debug-mode)).
+- **Attach after startup** doesn't change the lease; start with `--debug` when planning to debug.
+- **Determinism** is unaffected: debug mode changes only wall-clock limits.
+
+## 10. Configuration and CLI
+
+```
+avis_driver_host.exe [--configuration driver_host.yaml] [--host-id <id>]
+                     [--log-level trace|debug|info|warn|error] [--record-hashes <file>]
+                     [--debug]
+```
+
+`driver_host.yaml` ([01 §7](01-system-architecture.md#7-configuration)): `host_id`, Zenoh (including `shared_memory`), runtime, logging, `debug`, `watchdog`, `tile_cache: { path, size_limit }`. On startup the host loads its configuration, initialises `avis::runtime`, opens Zenoh with scouting replies enabled, declares its liveliness token and the `describe` and `connect` queryables, and waits `unbound`. It needs no dataset or asset root.
+
+### 10.1 Threads
+
+| Thread | Role |
+|---|---|
+| Main | Startup and shutdown |
+| Zenoh threads | Receive queries and samples |
+| Service thread (pool, long-running) | State machine, Workbench queries, `host_status` heartbeat |
+| Step executor (pool, long-running) | All model calls, World requests, belief publishing |
+| Parallel workers (runtime's pool) | Sample decoding (QOI), belief serialisation |
+| Model threads (optional, owned by the model) | §5.1 |

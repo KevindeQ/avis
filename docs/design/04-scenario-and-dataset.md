@@ -1,322 +1,266 @@
-# 04 — Scenarios & KITTI-360 Data
+# 04 — Run Files & Recordings
+
+> A run is described by three kinds of **run file**: a **scenario** that references one **world setup** and one **host setup** per host, each pinned by content hash (D-209). This document fixes their schemas, validation and editing rules, how KITTI-360 is used, and the **sequence pack** format that recordings are packed into for the conversion ([04b](04b-world-conversion.md)) and for recorded frames. The world itself and its asset pack are in [04a](04a-mesh-world.md). Sources: [`idea-driver-elaborated.md`](../idea-driver-elaborated.md) §5, §7.2, §7.3; [`idea-world.md`](../idea-world.md) §2.2, §7.2.
 
 ## Code placement
 
 | Feature | Namespace | CMake target | Location |
 |---|---|---|---|
-| Scenario model, YAML load/save, validation | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/scenario*.h`, `lib/avis/simulation/` |
-| Sequence-pack readers (`stream_reader`, `box_reader`, `tile_reader`, manifest), used only by the Driver | `avis::dataset` | `AVIS_LIB` | `include/avis/dataset/`, `lib/avis/dataset/` |
-| Scenario editing (undo commands, editor UI) | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/ui/commands/`, `apps/workbench/simulation/scenario_model.*` |
-| Packer tool | Python package `kitti360_pack` | — (uv project, not CMake) | `tools/kitti360-pack/` |
+| Run-file model (scenario, world setup, host setup), YAML load/save, validation, hashing | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/run_files*.h`, `lib/avis/simulation/` |
+| Parameter-schema validation (shared by the Workbench, the World and the Driver Host) | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/parameter_schema.h` |
+| Sequence-pack readers (`stream_reader`, `blob_reader`, `box_reader`, `tile_reader`, manifest), used by the World and the tools' C++ tests | `avis::dataset` | `AVIS_LIB` | `include/avis/dataset/`, `lib/avis/dataset/` |
+| Run-file editing (undo commands, editor tabs, export) | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/ui/commands/`, `apps/workbench/simulation/run_file_model.*` |
+| Packer and ingest | Python package `data_trace` | — (uv project) | `tools/data-trace/` |
 
 ## 1. Overview
 
-A **scenario** is a YAML file that fully describes one simulation run:
-- which data source (KITTI-360 sequence and frame range) to replay
-- which input sensors to feed into the Driver
-- which perception module and vehicle model to load, with their parameters
-- the simulation timestep and random seed
-- Workbench-only display settings (lidar point display, environment lighting, camera)
+A run is three kinds of file, each with a **type key** on its first line so no file is mistaken for another:
 
-Editing a simulation run means **selecting the input sensors and the data** they come from, plus the plug-ins and parameters. The scene itself isn't authored: it starts empty and is built by the Driver during the run ([02 §5.8](02-communication.md#58-scene-stream)).
+| File | Type key | Contents | Sent to |
+|---|---|---|---|
+| **Scenario** (`*.avis.yaml`) | `avis_scenario: 2` | The run itself: `simulation` (step, seed, duration), the world setup it uses, the hosts it uses, and what ties them together: each host's spawn, route and visibility group, by name. Plus `visualization`. | Read by the Workbench |
+| **World setup** (`worlds/*.yaml`) | `avis_world_setup: 1` | The mesh world (by id and manifest hash), its recorded time window, actors, routes, spawns | Its content to the World |
+| **Host setup** (`hosts/*.yaml`) | `avis_host_setup: 1` | The vehicle (contact mesh and optional display model), its sensors, the driving model and its parameters, the privileged switches, the actuation delay | Its content to its host |
 
-KITTI-360 is used in **open-loop replay**: the ego vehicle follows its recorded trajectory, and the Driver's vehicle model drives a separate **shadow vehicle** (see [05](05-driver.md)).
+A host setup names no world, spawn or route, so the same model with the same sensors can drive in any world; the scenario puts it somewhere. The **host declares its sensors**: they're a property of the vehicle and the model that needs them; the World only says which sensor models it can serve.
 
-Raw KITTI-360 is converted once by a Python tool into **sequence packs**. These are compact, random-access, timestamp-indexed files that **only the Driver** reads. The Workbench learns what's available from the Driver's `describe` reply ([02 §5.2](02-communication.md#52-describe)).
+The scene isn't authored: it starts empty and is built by the World and the hosts during the run ([02 §6](02-communication.md#6-scene-stream)). Recordings are no longer replayed to models: a recording is converted offline into a mesh world, and the World reads sequence packs only for recorded frames (the `recorded_trajectory` model) and sensor checks ([05 §8.4](05-world.md#84-recorded_frames)).
 
-## 2. Scenario file
+## 2. Run files
 
 ### 2.1 Location and naming
-- The extension is `*.avis.yaml`. Scenarios can live anywhere. The Workbench remembers recent files.
-- Scenarios contain **no absolute dataset paths**. They name a dataset kind and a sequence, and the Driver resolves these through its own configuration ([01 §7](01-system-architecture.md#7-configuration)). That keeps scenarios portable between machines and users.
+- Scenarios use the extension `*.avis.yaml`; world and host setups `*.yaml`, conventionally in `worlds/` and `hosts/` next to the scenarios. The Workbench remembers recent scenarios.
+- Run files contain **no absolute dataset or pack paths**. A world setup names a world by id; the World resolves it through its own configuration ([01 §7](01-system-architecture.md#7-configuration)).
+- **Paths inside run files** (the setups a scenario references, the meshes a host setup names) are **relative to the file that contains them**.
+- **Content travels, not paths.** The Workbench reads every file and sends the world setup's content to the World and each host setup's content, with its meshes, to its host. World and hosts never need access to the Workbench's disk.
 
-### 2.2 Schema (version 1)
+### 2.2 Scenario
 
 ```yaml
-avis_scenario: 1                       # schema version (required)
-name: "Drive 0000 – Junction left turn"
+avis_scenario: 2                         # schema version (required)
+name: "Drive 0000 – lane follower"
 description: >
-  Ego approaches a junction; cyclist crosses from the right.
+  Lane follower on the recorded route, objects from ideal_objects.
 
 simulation:
-  timestep: 20ms                       # duration literal: ns|us|ms|s; 1ms..100ms
-  random_seed: 42                      # u64
-  time_scale: 1.0                      # initial speed; UI can change it
-                                       # the run always ends in `stopped` at end of data (03 §3);
-                                       # failure detection is per machine (workbench.yaml → lockstep, 02 §6.2)
+  timestep: 20ms                         # duration literal: ns|us|ms|s; 1ms..100ms
+  random_seed: 42                        # u64
+  duration: recorded                     # `recorded` (the world setup's window, 05 §6.4) or a duration, e.g. 120s
+  time_scale: 1.0                        # initial speed; the UI can change it
 
-dataset:                               # picked from the Driver's data catalogue (02 §5.2)
-  kind: kitti360
-  sequence: 2013_05_28_drive_0000_sync
-  frames: { start: 250, end: 1450 }    # inclusive KITTI frame indices; the only way to select the range
-  sensors:                             # input sensors replayed to the Driver
-    - image_00                         # left perspective camera (rectified)
-    - image_01                         # right perspective camera (rectified)
-    - velodyne                         # HDL-64E lidar
-    - oxts                             # GNSS/IMU
-    # image_02, image_03 (fisheye) and sick are available but off by default
+world: { setup: ../worlds/kitti360_0000.yaml, hash: 3f9c…a1 }
 
-driver:
-  id: driver-0                         # which Driver instance to bind
-  perception:
-    module: ground_truth_oracle
-    parameters:                        # free-form, interpreted by the module
-      maximum_range: 80.0
-      minimum_lidar_points: 10
-      classes: [car, truck, bus, bicycle, motorcycle, pedestrian, rider]
-      noise: { position_sigma: 0.15, yaw_sigma: 0.02, dropout: 0.02 }
-  vehicle_model:
-    module: example_lane_follower      # plug-in name (DLL)
-    parameters: { target_speed: 8.0 }
-  shadow_vehicle:
-    enabled: true
-    dynamics: kinematic_bicycle        # kinematic_bicycle | jolt_wheeled
-    resync_interval: 10s               # 0 = never re-synchronization to recorded pose
-    parameters: { wheelbase: 2.71, maximum_steer: 0.61, length: 4.6, width: 1.8, height: 1.5 }
+hosts:
+  - id: host-a                           # the scenario's id for this host; the bound Driver Host takes it for the session (02 §5.4)
+    setup: ../hosts/lane_follower.yaml
+    hash: 77d0…5e
+    spawn: start                         # a spawn of the world setup
+    route: recorded_drive                # optional: a route of the world setup
+    visibility_group: shared             # optional, default `shared` (05 §6.3)
 
-visualization:                         # Workbench only, never sent to the Driver
+visualization:                           # Workbench only, never sent anywhere
   lidar:
-    color_mode: intensity              # intensity | height | ring | uniform
-    point_size: 0.05                   # metres (min 1 px on screen)
+    color_mode: intensity                # intensity | height | ring | label | uniform
+    point_size: 0.05                     # metres (min 1 px on screen)
   environment:
-    sun: { azimuth: 135deg, elevation: 45deg, illuminance: 100000 }   # lux
+    sun: world                           # `world` (the main drive's sun, 04a §8) or { azimuth, elevation, illuminance }
     sky: procedural
   camera:
-    mode: follow                       # follow | free_fly
-    follow: { offset: [-8.0, 0.0, 3.0], lag: 0.3s }
+    mode: follow                         # follow | free_fly
+    follow: { target: host-a, offset: [-8.0, 0.0, 3.0], lag: 0.3s }
+  layers: { host-a: [planner/candidates, perception/clusters] }   # debug layers on at start (12 §11.2)
+  plots:  [ { signals: [host-a/control.steering, host-a/planner.cost] } ]   # signal plots open at start (12 §11.3)
+  pause_on: [contact_start, left_drivable, host_fault]             # marker kinds that pause (03 §5.3); overrides workbench.yaml
 ```
 
-The scenario holds **no entities**. The ego vehicle, its sensor rig, perceived objects and the vehicle model's belief are created by the Driver during the run and arrive through the scene stream. The inspector shows them read-only.
+A sun other than `world` is sent to the World as the run's sun override, since it lights the World's camera renders too ([02 §5.5](02-communication.md#55-load-world)); the run then shows a warning marker that baked shadows won't match ([04a §8](04a-mesh-world.md#8-appearance)).
 
-### 2.3 Validation
-- Parsing uses yaml-cpp into strongly typed structs (`avis::simulation::scenario`). Every error reports `file:line:column` and a path such as `driver.shadow_vehicle.parameters.wheelbase`.
-- Unknown keys produce **warnings**, not errors, for forward compatibility.
-- Local checks (always): `timestep` is a whole number of ns within range, required sections are present, and the frame range is ordered.
-- The data range is always `dataset.frames`: frame indices are the exact key into the dataset. Seconds are only a display and input aid in the editor ([12 §6](12-workbench.md#6-panels-and-controls)). A `time:` range, an `end_behaviour` or a `step_timeout` key from an older draft is reported as an unknown key (a warning) and ignored.
-- Catalogue checks (when a Driver is connected): the sequence exists, the frame range lies within it, the selected sensors exist, the plug-ins are available, and the sequence has the **capabilities** the selected modules need (`boxes` for `ground_truth_oracle`, `semantics` for `jolt_wheeled`, a warning for `kinematic_bicycle` without `semantics`, §3.1), all against the `describe` reply ([02 §5.2](02-communication.md#52-describe)).
-- Parameter checks (when the module publishes a `parameters_schema`): the Workbench checks `driver.perception.parameters`, `driver.vehicle_model.parameters` and `driver.shadow_vehicle.parameters` against their module's schema with the same rules as the Driver ([05 §5.8](05-driver.md#58-parameter-schema)): type and range errors are errors, unknown keys are warnings.
-- The Driver re-validates on `load_scenario` and is the final authority (for example, missing poses in the frame range, or a plug-in rebuilt with a changed schema since the editor last rescanned). Its diagnostics join the same problems list.
-- Validation returns `result<scenario, std::vector<diagnostic>>`. All problems are collected and reported, not just the first.
+### 2.3 World setup
 
-### 2.4 Editing rules
-- Editing is allowed **only in the `stopped` state** ([03 §3](03-simulation-core.md#3-clock-state-machine)). The UI disables editors in every other state, and the scenario model rejects mutations with an error as a second line of defence.
-- Edits go through a `QUndoStack` of commands (set a scenario value, select or deselect a sensor, change the data source or a plug-in). They apply to the in-memory scenario model. There's no scene to preview while stopped, since the scene comes from the Driver.
-- **Save** serialises the scenario model back to YAML in canonical key order. yaml-cpp doesn't keep comments or the original formatting, so the file is rewritten in canonical form. Losing comments is accepted (decision D-07). The status bar shows a one-time notice when a file that contained comments is saved.
-- *Save As*, *Revert* and a dirty indicator are provided. Autosave writes to `<name>.avis.yaml.autosave` every 2 minutes while dirty.
+```yaml
+avis_world_setup: 1
+name: "KITTI-360 drive 0000, frames 250–1450"
+world: { id: kitti360_2013_05_28_drive_0000, manifest_hash: 5b1e…9d }   # pinned world (04a §6.2)
+window: { frames: { start: 250, end: 1450 } }   # recorded time window of the main drive; or { start: 25s, end: 145s }
+actors:
+  recorded: true                         # recorded actors on their tracks (05 §6.1)
+  stationary: keep                       # keep | remove
+  added:                                 # optional stationary actors of this setup
+    - { class: car, pose: { position: [12.0, -3.5, 0.0], yaw: 90deg }, extent: [4.4, 1.8, 1.5] }
+routes:
+  - { name: recorded_drive }             # from the world asset pack
+  - { name: detour, points: [[0, 0], [40, 0], [40, 30]], speed_hints: [8, 5, 5] }   # drawn: run-frame x, y; heights from ground
+spawns:
+  - { name: start, on_route: recorded_drive, at: 0m }
+  - { name: junction, pose: { position: [85.2, 14.0], yaw: 180deg } }   # height from ground
+run_anchor: auto                         # auto (the first spawn's cell, 04a §2.3) or a level-16 cell "16/34311/22477"
+active_radius: auto                      # auto (05 §5.2) or a distance, e.g. 250m
+```
 
-## 3. KITTI-360 dataset
+- `window` sets `t = 0` to the window's start: recorded actors, recorded frames and the default duration are measured from there. Frame indices refer to the main drive's reference timeline (§4.2a).
+- Poses in a world setup are in the run frame; positions without a height take it from the `ground` rule ([02a §6.2](02a-world-host-protocol.md#62-world-services)).
+
+### 2.4 Host setup
+
+```yaml
+avis_host_setup: 1
+name: "Lane follower, roof lidar"
+vehicle:
+  contact_mesh:  { file: ../vehicles/compact_car_contact.glb, hash: 9b21…c4 }   # vehicle frame (05 §7.1)
+  display_model: { file: ../vehicles/compact_car.glb, hash: 51ae…07 }           # optional
+# no dynamics section: how the vehicle moves is part of the driving model (05a §1)
+sensors:                                 # fields as in 02a §4.5
+  - { name: roof_lidar, kind: lidar,    model: raycast_mesh,   mount: [0.8, 0, 1.73, 0, 0, 0],
+      parameters: { preset: hdl64e } }
+  - { name: gnss,       kind: gnss_imu, model: ideal_gnss_imu, rate_hz: 50 }   # at most one capture per step (02a §4.5)
+model:
+  name: example_lane_follower            # one built-in model per host (05a §3)
+  parameters: { target_speed: 8.0, objects: ideal_objects }
+privileged: { ideal_objects: true, world_geometry: true }   # default true; false refuses the request (02a §6.1)
+actuation_delay: 0                       # whole steps (05a §5.3)
+```
+
+- A `mount` is `[x, y, z, roll, pitch, yaw]` in metres and radians (or with unit literals) in the vehicle frame.
+- The contact mesh and display model are glTF files in the vehicle frame, z up after import ([00 §4.1](00-overview.md#41-coordinate-systems-and-units)).
+
+### 2.5 Validation
+- Parsing uses yaml-cpp into strongly typed structs. Every error reports `file:line:column` and a path such as `host-a.sensors[0].mount` or `world.spawns[1].on_route`.
+- Unknown keys produce **warnings**, not errors. A schema version the Workbench doesn't know is an error; an `avis_scenario: 1` file is refused with a message that iteration-1 scenarios aren't converted.
+- **Local checks** (always): the type key matches the file's role; `timestep` is a whole number of ns within range; host ids are unique; the referenced files exist; the scenario's spawn, route and visibility-group names exist in the world setup; sensor names are unique per host; the window is ordered; a host setup's contact mesh and display model together fit the bulk-request limit of 32 MiB ([02 §4](02-communication.md#4-message-framing)).
+- **Catalogue checks** (when a World and the hosts are bound): the world id and manifest hash exist in the World's catalogue, the window lies within the recorded time, the routes and spawns resolve, the sensor models exist and the world has the content they need (`textures` for cameras), the model exists in the host's registry ([02 §5.2](02-communication.md#52-world_describe), [§5.3](02-communication.md#53-host_describe)).
+- **Parameter checks** against the model's and each sensor model's schema, with the rules of [05a §4](05a-driver-host.md#4-parameter-schemas): type and range errors are errors, unknown keys are warnings.
+- The World and the host re-validate on `load` and are the final authority; their diagnostics join the same problems list. Validation collects and reports all problems, not just the first.
+
+### 2.6 Hashes and changed files
+- **Hashes pin the parts.** On save, the scenario records each referenced setup's content hash, and a host setup each mesh's. The hash is xxh3-64 over the file's bytes, written as 16 hex characters.
+- **On open**, the Workbench compares them: a file that changed since it was pinned (for example a host setup that another scenario also uses) is shown as **changed**, and the run proceeds only after the user accepts the new version, which updates the hash on the next save.
+- The world is pinned by `manifest_hash` in the world setup; a different pack on the World's machine is a catalogue error, not a silent change.
+- **Later, saved runs** (deferred) store the hashes and embed copies of every file the scenario references, so they stay self-contained.
+
+### 2.7 Editing rules
+- Editing is allowed **only in the `stopped` state** ([03 §3](03-simulation-core.md#3-clock-state-machine)). The UI disables editors in every other state, and the run-file model rejects mutations as a second line of defence.
+- The editor shows the **scenario, the world setup and each host setup as tabs** ([12 §6.1](12-workbench.md#61-editing-workflow)). Edits go through one `QUndoStack` of commands across the tabs and apply to the in-memory model.
+- **Save** writes every changed file in canonical key order. yaml-cpp doesn't keep comments or formatting, so files are rewritten in canonical form; losing comments is accepted (D-07). *Save As* applies to the active tab. *Revert*, a dirty indicator per tab and an autosave every 2 minutes (`<file>.autosave`) are provided.
+- **Export run** writes the scenario and every file it references into one folder, with paths rewritten, so a run can be handed to a colleague as one unit.
+
+## 3. KITTI-360
 
 ### 3.1 What is used
 
+KITTI-360 is the first source of the conversion, through the `kitti360` adapter ([04b §2.3](04b-world-conversion.md#23-adapters)), not the template it's built around.
+
 | KITTI-360 asset | Used by | Purpose |
 |---|---|---|
-| `data_2d_raw/<sequence>/image_00, image_01` (rectified perspective, 1408×376) | Driver | Camera sensor stream |
-| `data_2d_raw/<sequence>/image_02, image_03` (fisheye, 1400×1400) | Driver (optional) | Camera sensor stream |
-| `data_3d_raw/<sequence>/velodyne_points` (HDL-64E, ~10 Hz) | Driver | Lidar sensor stream |
-| `data_3d_raw/<sequence>/sick_points` | Driver (optional) | Push-broom lidar |
-| `data_poses/<sequence>/oxts` | Driver | GNSS/IMU sensor stream |
-| `data_poses/<sequence>/poses.txt` | Driver | Ground-truth ego pose (IMU → world): the published ego vehicle pose in open loop |
-| `calibration/*` | Driver | Intrinsics and extrinsics |
-| `data_3d_bboxes/train/<sequence>.xml` | Driver (oracle) | Static and dynamic 3D boxes |
-| `data_3d_semantics/train/<sequence>/static/*.ply` | Driver | Accumulated static point cloud (RGB + semantic label), used for the Jolt ground height field |
+| `data_poses/<sequence>/poses.txt` | Conversion | The provided trajectory (first world); routes and spawns |
+| `data_poses_oxts/<sequence>_extract/oxts` | Conversion | `ins` stream at 100 Hz: geo-reference, compute path |
+| `data_3d_raw/<sequence>/velodyne_points` | Conversion; World (recorded frames) | Lidar for the compute path; sensor checks |
+| `data_3d_raw/<sequence>/sick_points` | Conversion (optional) | A second lidar |
+| `data_3d_semantics/train/<sequence>` | Conversion | Fused static points with labels (first world); reference for the compute path |
+| `data_3d_bboxes/train/<sequence>.xml` | Conversion | Removal of movable objects; recorded and stationary actors |
+| `data_2d_raw/<sequence>/image_00…03` | Conversion (textures, milestone 2); World (recorded frames) | Textures; sensor checks |
+| `calibration/*` | Conversion | Intrinsics and extrinsics → the rig |
 
-KITTI-360 doesn't annotate animals. The `animal` class exists in the Avis class enum for future datasets but is never produced from KITTI-360.
+**Train and test split.** 3D boxes and semantic point clouds exist only for the **training** sequences. A world built from a test sequence has no recorded actors and gets its classes from the conversion's fallbacks ([04b §2.5](04b-world-conversion.md#25-fallbacks)); its manifest says so in its capabilities.
 
-**Train and test split.** 3D boxes and semantic point clouds are released only for the **training** sequences. The test sequences (0008 and 0018, to be confirmed when packing) have sensor data and poses but no annotations. The packer records what a sequence has as **capabilities** (§4.7), and the Driver reports them in its catalogue ([02 §5.2](02-communication.md#52-describe)):
-
-| Capability | Source | Needed by | Without it |
-|---|---|---|---|
-| `boxes` | `data_3d_bboxes` | `ground_truth_oracle` | Loading the oracle is an **error**. Learned perception plug-ins still work. |
-| `semantics` | `data_3d_semantics` (→ ground tiles, §4.6a) | `jolt_wheeled` shadow dynamics | Loading `jolt_wheeled` is an **error**. |
-| `semantics` | (same) | `kinematic_bicycle` ground height | **Warning**: the ground height falls back to the recorded ego height (nearest pose, minus the vehicle-frame offset), and the Jolt collision world has no ground. |
+**Licence**: KITTI-360 and every world built from it are CC BY-NC-SA 3.0 (D-09).
 
 ### 3.2 Class mapping
-
-Classes are used inside the Driver and in the plug-in ABI. The Workbench receives them only as text properties (for example `perception.classification`).
-
-| Avis class | KITTI-360 labels |
-|---|---|
-| `car` | car |
-| `truck` | truck |
-| `bus` | bus |
-| `bicycle` | bicycle |
-| `motorcycle` | motorcycle |
-| `pedestrian` | person |
-| `rider` | rider |
-| `trailer` | trailer, caravan |
-| `other_vehicle` | train, unknown vehicle |
-| `static_structure` | building, pole, traffic sign, traffic light, … (static boxes, rendered only if enabled) |
-| `animal` | — (not available) |
+The `kitti360` adapter maps KITTI-360's labels onto Avis's class table ([04a §5](04a-mesh-world.md#5-classes-ground-and-drivable)): `road`, `sidewalk`, `parking`, `rail track`, `building`, `wall`, `fence`, `guard rail`, `bridge`, `tunnel`, `pole`, `traffic sign`, `traffic light`, `vegetation`, `terrain` and the vehicle and person classes map one to one; `ground` maps to `terrain`, KITTI-360's other static classes to `other static object`, `unknown vehicle` and `train` to `other static object` unless boxed. KITTI-360 has no kerb class; kerbs come from geometry (the slope rule) and the `sidewalk` border. The mapping table lives in the adapter's configuration.
 
 ## 4. Sequence pack format
+
+A sequence pack holds one recording as packed streams: the input of the conversion's canonical recording ([04b §2.2](04b-world-conversion.md#22-the-canonical-recording)) and the source of recorded frames for the World. It's written by `tools/data-trace`.
 
 ### 4.1 Layout
 
 ```
-<kitti360-pack-root>/
+<pack-root>/
   2013_05_28_drive_0000_sync/
-    manifest.yaml            # metadata + per-file xxh3 hashes + manifest content hash
-    calibration.yaml         # all sensor extrinsics in vehicle frame + intrinsics (§4.8)
-    frames.avs               # reference timeline: image_00 timestamp + has_pose per frame index (§4.2a)
-    poses.avs                # ground-truth poses, timestamped with the reference timeline
-    oxts.avs                 # GNSS/IMU records
-    image_00.avs             # perspective camera records (encoded PNG bytes as in source)
-    image_01.avs
-    image_02.avs             # fisheye camera records (PNG), MEI model (§4.8)
-    image_03.avs
-    velodyne.avs             # lidar sweeps
-    sick.avs                 # SICK line scans converted to 3D points (lidar_xyzi)
-    boxes.avb                # static objects + dynamic object instances (capability `boxes`)
-    pointcloud/              # capability `semantics`
-      tiles.avt              # tile index
-      tile_<index_x>_<index_y>.avp     # per-tile progressive point data
-    ground/                  # capability `semantics`
-      ground.avt             # ground tile index
-      ground_<index_x>_<index_y>.avg   # per-tile height grid (§4.6a)
+    manifest.yaml            # metadata, products, per-file xxh3 hashes, content hash (§4.7)
+    rig.yaml                 # the rig in Avis's convention (§4.8)
+    frames.avs               # reference timeline (§4.2a), for sources with frames
+    poses.avs                # provided poses, with quality
+    ins.avs                  # INS / OXTS records
+    image_00.avs + image_00.avd   # camera records: index stream + blob file (§4.2)
+    velodyne.avs + velodyne.avd   # lidar sweeps
+    sick.avs + sick.avd
+    boxes.avb                # provided boxes (§4.3)
+    pointcloud/              # provided fused points (§4.6)
+    ground/                  # derived ground grids (§4.6a)
 ```
 
 ### 4.2 Pack file (`.avs`)
-A paged container of one or more **streams** of fixed-size, timestamped records, made to be read sequentially and streamed into memory. Each `.avs` file in §4.1 is a pack file; one file may hold several streams. It's written by the `pack` command of `tools/data-trace` (`data_trace/formats/format_pack.py`, which documents the same layout). The current format version is **3**. All values are little-endian, and nothing is aligned.
+A paged container of one or more **streams** of fixed-size, timestamped records, made to be read sequentially and streamed into memory. Each `.avs` file is a pack file; one file may hold several streams. It's written by the `pack` command of `tools/data-trace` (`data_trace/formats/format_pack.py`, which documents the same layout). The current format version is **3**. All values are little-endian, and nothing is aligned.
 
 | Section | Contents |
 |---|---|
-| File header (14 B) | `signature` 4 ASCII bytes `"AVIS"`, `version u8` (3), `page_size u32` (bytes per page, page header included; default 8192), `page_count u32` (pages in the file), `stream_count u8` |
-| Stream descriptors | `stream_count ×` { `first_page u32` (`0xFFFFFFFF` for an empty stream), `field_count u8`, `field_count ×` { `offset u8` (bytes from the start of the record), `size u8` (bytes), `data_type u8` } }, in the order of the pack configuration |
-| Pages | `page_count ×` pages of exactly `page_size` bytes, directly after the last descriptor. Page `n` starts at `data_offset + n · page_size`, where `data_offset` is the end of the descriptors. A stream's pages are contiguous, and streams follow one another in descriptor order. |
+| File header (14 B) | `signature` 4 ASCII bytes `"AVIS"`, `version u8` (3), `page_size u32` (bytes per page, page header included; default 8192), `page_count u32`, `stream_count u8` |
+| Stream descriptors | `stream_count ×` { `first_page u32` (`0xFFFFFFFF` for an empty stream), `field_count u8`, `field_count ×` { `offset u8`, `size u8`, `data_type u8` } } |
+| Pages | `page_count ×` pages of exactly `page_size` bytes, directly after the last descriptor. A stream's pages are contiguous, and streams follow one another in descriptor order. |
 
-**Page:** `previous_page u32` and `next_page u32` (page indices within the same stream; `0xFFFFFFFF` before the first and after the last page), `record_count u32`, then `record_count` records packed back to back, then zero padding up to `page_size`. A page holds at most `⌊(page_size − 12) / record_size⌋` records; every page of a stream but its last is full.
+**Page:** `previous_page u32` and `next_page u32` (`0xFFFFFFFF` before the first and after the last page), `record_count u32`, then `record_count` records packed back to back, then zero padding. A page holds at most `⌊(page_size − 12) / record_size⌋` records; every page of a stream but its last is full.
 
-**Record:** field 0 is always the **timestamp**, `i64` nanoseconds since the Unix epoch, described in the descriptor as offset 0, size 8, `INT_64`. The stream's own fields follow in declaration order. Timestamps are **strictly increasing** within a stream; the packer rejects a stream that isn't. Field offsets and sizes are single bytes, so a record is at most 255 bytes up to the start of its last field, and a stream has at most 255 fields including the timestamp.
+**Record:** field 0 is always the **timestamp**, `i64` nanoseconds since the Unix epoch. The stream's own fields follow in declaration order. Timestamps are **strictly increasing** within a stream. Field offsets and sizes are single bytes.
 
 **Data types** (`data_type`): 1 `BOOL`, 2–5 `INT8`/`INT16`/`INT32`/`INT64`, 6–9 `UINT8`/`UINT16`/`UINT32`/`UINT64`, 10 `FLOAT` (`f32`), 11 `DOUBLE` (`f64`).
 
-The file stores neither stream names nor type names: a reader identifies a stream by its position, and checks its field layout against what it expects. The manifest (§4.7) names the file and carries its xxh3 hash; the pack file itself has no checksums.
+The file stores neither stream names nor type names: a reader identifies a stream by its position and checks its field layout. The manifest names the file and carries its xxh3 hash.
 
-**Timestamps.** Each stream's timestamps come from its sensor's `timestamps.txt` (one line per data file, `YYYY-MM-DD HH:MM:SS.fffffffff`). Line `i` belongs to the data file whose name is `i` (for example `0000000042.txt`), so a missing data file doesn't shift the others. KITTI-360 writes local time without a zone; the packer converts it as if it were UTC, and parses the fraction as an integer so no nanoseconds are lost. Only differences between timestamps matter. Timestamps are stored **absolute**: a reader measures them from the pack's `time_base_ns` in the manifest (§4.7), the reference timestamp of frame 0 (§4.2a).
+**Variable-size records** (images, sweeps): a stream of fixed-size **index records** `{timestamp, offset u64, size u32}` points into a companion **blob file** (`<stream>.avd`), which holds the payloads back to back. The blob file has a 16-byte header (`"AVBL"`, `version u32`, `payload_count u64`) and no other structure; the index stream is authoritative. Payload layouts:
+- **Camera image**: the source's encoded bytes unchanged (PNG for KITTI-360, A-14), decoded with WIC; optional `exposure_us f32` and `gain f32` in the index record.
+- **Lidar sweep**: `u32 point_count`, `u8 channel_mask` (`intensity`, `ring`, `time_offset`), then `f32x3` positions in the sensor frame as one block, then one block per present channel in bit order (`f32` intensity, `u8` ring, `i32` time offset in ns from the record's timestamp). Per-point time and ring are **optional channels** from the start, so recordings that have them never need re-packing.
 
-**Stream types.** A stream's record layout is a *type declaration* in the packer (`data_trace/types/`); its fields are filled from the source records through the pack configuration's field mapping. Declared:
-- **gps**: `x, y, z` as `f64` (latitude, longitude in degrees and altitude in metres from OXTS). `f64` because `f32` resolves only about 4×10⁻⁶° (about 0.4 m) at KITTI-360's latitude.
-- **orientation**: `rotation_x, rotation_y, rotation_z` as `f32` (OXTS roll, pitch, yaw in radians).
+**Timestamps.** Each stream's timestamps come from its sensor's own timestamps; KITTI-360 writes local time without a zone, which the packer converts as if it were UTC, parsing the fraction as an integer. Timestamps are stored **absolute**; a reader measures them from the manifest's `time_base_ns`.
 
-To be declared as the packer grows (same container, fixed-size records):
-- **frame**: `u8 has_pose`; the record's timestamp is the reference timestamp of that frame index (§4.2a).
-- **pose**: `f64[12]` row-major 3×4 transform, vehicle (IMU) → world, with the reference timestamp of its frame index (`poses.txt` itself has no timestamps). At 104 bytes with its timestamp, it fits the 8-bit field offsets.
-- **oxts**: the 30 OXTS fields in KITTI order: `lat, lon, alt, roll, pitch, yaw, vn, ve, vf, vl, vu, ax, ay, az, af, al, au, wx, wy, wz, wf, wl, wu, pos_accuracy, vel_accuracy` as `f64`, then `navstat, numsats, posmode, velmode, orimode` as `i32`. The same layout is `avis_oxts_record` in the plug-in ABI ([05 §5.3](05-driver.md#53-c-interface-avis_pluginh-abridged)). This record is 228 bytes with its timestamp; its last field starts at offset 224, so it fits the 8-bit field offsets (barely).
+**Stream types** (`data_trace/types/`): `gps`, `orientation` (existing); `frame` (`u8 has_pose`); `pose` (`f64[12]` row-major 3×4 transform, vehicle → source frame, plus `quality u8` and `sigma f32[6]`, position and attitude standard deviations, for later stages to down-weight bad segments); `ins` (the 30 OXTS fields as `f64` and `i32`, 228 bytes with the timestamp); `camera_index` and `lidar_index` (the index records above).
 
-**Open:** camera images (the original PNG bytes, decoded by the Driver with WIC so packing has no lossy step) and lidar sweeps (`u32 point_count`, then `f32[4]` per point in the sensor frame; the SICK stream would use the same schema, its line scans converted to 3D points with intensity 0 where the source has none) are **variable-size** records, which this container doesn't hold. They need either a variable-size record extension or a separate file kind.
-
-**Lookup by time.** The Driver's replay asks for every record with a timestamp in `(t_{k-1}, t_k]`. Because pages are fixed-size and a stream's pages are contiguous, a reader binary-searches the stream's pages by the timestamp of each page's first record, then the records within the page. Sequential replay follows `next_page`.
+**Lookup by time.** A reader binary-searches a stream's pages by the timestamp of each page's first record, then the records within the page.
 
 ### 4.2a Reference timeline (`frames.avs`)
-KITTI-360's synchronised data shares a **frame index** across sensors, but each sensor's timestamps differ by a few milliseconds (the cameras are triggered by the rotating lidar), and `poses.txt` has only frame indices. A single reference clock is needed to define simulation time:
-
-- **The reference timestamp of a frame is its `image_00` timestamp.** `image_00` is the canonical KITTI-360 frame clock, and the poses are indexed by it. `frames.avs` holds one record per frame index in the sequence. It's always packed, even if a scenario disables `image_00`.
-- **t = 0** is the reference timestamp of `frames.start`. **`t_end`** is the reference timestamp of `frames.end`. All stream timestamps are measured from the same zero, so a velodyne sweep 3 ms before frame `start`'s camera image has `t = −3 ms`.
-- **Steps:** step `k` covers `(t_{k−1}, t_k]` with `t_k = k · Δt`. **Step 0 covers `(−Δt, 0]`**, so the data at exactly t = 0 is delivered at step 0 ([02 §6.2](02-communication.md#62-rules)). Samples before `−Δt` are never delivered.
-- **`step_count = ceil(t_end / Δt) + 1`**: steps 0 to `K = ceil(t_end / Δt)`, with `t_K ≥ t_end`. Step K returns `end_of_data` ([02 §5.4](02-communication.md#54-load_scenario)).
-- A frame range is valid only if both `frames.start` and `frames.end` have a reference record. Dropped frames inside the range are fine: the timeline simply has a larger gap there.
+For sources with a frame index shared across sensors (KITTI-360), the **reference timestamp of a frame is its `image_00` timestamp**; `frames.avs` holds one record per frame index. A world setup's `window.frames` refers to this timeline of the main drive (§2.3). Sources without frames have no `frames.avs`, and their windows are given in time.
 
 ### 4.3 Box file (`.avb`)
-- A static object table: `object_id u32`, `class u8`, `semantic_id u16`, `instance_id u32`, `center f64x3`, `extent f32x3`, `rotation f32x4` (quaternion), and the 8 corner vertices for exact rendering.
+- A static object table: `object_id u32`, `class u8`, `semantic_id u16`, `instance_id u32`, `center f64x3`, `extent f32x3`, `rotation f32x4`, and the 8 corner vertices.
 - Dynamic instance stream: an index of `(timestamp_ns, first_instance, count)` per frame, plus instance records `object_id`, `center`, `extent`, `rotation`.
-- Object ids are stable per sequence. The Driver uses them as source-local entity ids ([02 §5.7](02-communication.md#57-common-types)), which keeps ordering deterministic.
+- Object ids are stable per sequence; the conversion uses them as actors' track ids.
 
-### 4.4 Coordinate frames and precision
-- KITTI-360 world coordinates are large (hundreds of metres to kilometres). Packs store them in `f64`.
-- At scenario load, the Driver picks the **scenario origin** `O`, the ego position at `frames.start`, and returns it in the `load_scenario` reply ([02 §5.4](02-communication.md#54-load_scenario)). The Driver works in `f64` world coordinates, and messages carry `f64` world positions ([02 §5.7](02-communication.md#57-common-types)). Every Workbench-side position is `f32(p − O)`, and so is every position inside the Driver's Jolt world ([05 §3.3](05-driver.md#33-shadow-vehicle)).
-- Calibration is re-expressed in the Avis vehicle frame (ISO 8855, origin at the rear axle on the ground). The fixed vehicle-to-IMU offset is a pack constant derived from the KITTI-360 sensor layout.
+### 4.4 Coordinate frames
+Packs store source coordinates in `f64`, in the source's frame as the manifest declares it. The adapter converts everything to Avis's frames at ingest ([04a §2](04a-mesh-world.md#2-reference-frames), [04b §2.3](04b-world-conversion.md#23-adapters)); nothing at run time sees a source frame. The iteration-1 run origin `O` is gone: the run frame's origin is the only origin.
 
-### 4.5 Ego pose at simulation time
-The Driver publishes the ego vehicle at `pose(t_k)` (open loop: the vehicle is where it was recorded). `pose(t)` interpolates between the two pose records around simulation time `t`, using their reference timestamps (§4.2a). Position uses linear interpolation in `f64`, rotation uses slerp. Frames without poses (KITTI-360 has gaps) are bridged by interpolation, and gaps over 0.5 s produce a load-time warning.
+### 4.5 Recorded poses
+The recorded vehicle's poses become the world's `recorded_drive` route and default spawn, and, through the timed `route` reply ([02a §6.2](02a-world-host-protocol.md#62-world-services)), the `recorded_trajectory` model's input. `pose(t)` interpolates between the two pose records around `t`: position linearly in `f64`, rotation with slerp; gaps over 0.5 s produce a conversion warning.
 
 ### 4.6 Point cloud tiles (`.avt`, `.avp`)
-- The accumulated static `.ply` windows are merged and deduplicated on a 2 cm voxel grid, then split into **25.6 m × 25.6 m XY tiles**.
-- Each point is 12 bytes: `u16x3` position quantised within the tile's AABB (about 0.4 mm on XY), `u8x3` RGB, `u8` semantic label, `u8x2` octahedral normal (estimated offline from 16 nearest neighbours, oriented upward or towards the sensor trajectory).
-- The points in a tile are written in **random (progressive) order**, so any prefix is a uniform subsample.
-- The packer derives the ground tiles (§4.6a) from these points. The Driver doesn't read the point tiles at run time, and they aren't sent to the Workbench: what the Workbench shows of the world is what the vehicle model publishes as belief geometry. They're kept in the pack for plug-ins and tools (for example `avis-pack-inspect`), and for a future world-rendering option.
-- `tiles.avt` holds, per tile, the AABB, point count, file name and xxh3 hash.
+Provided fused points, merged and deduplicated on a 2 cm voxel grid, split into 25.6 m × 25.6 m XY tiles; 12 bytes per point (`u16x3` position quantised in the tile's AABB, `u8x3` RGB, `u8` label, `u8x2` octahedral normal), in progressive order. `tiles.avt` holds per tile the AABB, point count, file name and xxh3 hash. They're a **conversion input** (TSDF input for the first world, the reference cloud of test step T2); the World doesn't read them.
 
 ### 4.6a Ground tiles (`.avt`, `.avg`)
-The shadow vehicle's ground ([05 §3.3](05-driver.md#33-shadow-vehicle)) is built **offline by the packer**, so the Driver only loads small grids.
-
-- **Source points:** the merged semantic points (§4.6) with a ground-like label: `road`, `sidewalk`, `parking`, `ground`, `terrain`.
-- **Grid:** per 25.6 m × 25.6 m tile (aligned with the point tiles), a height grid at **0.2 m** resolution, in `f32` metres relative to the tile's AABB minimum `z` (stored as `f64` in the header). Neighbouring tiles **share one edge row and column** of samples, so there are no cracks. The exact sample count per side (about 128 plus the shared edge) is chosen to meet Jolt's height-field block-size rules; to be checked when implementing.
-- **Height per cell:** the **median** height of the ground points in the cell. That's robust against stray curb and vegetation points.
-- **Holes:** filled by iterative diffusion from neighbouring cells, up to **2 m** from the nearest measured cell. Cells further away are marked **no ground** with Jolt's no-collision sample value, so nothing is invented far from the road.
-- **Limits:** a height field is 2.5D, so bridges and overpasses can't be represented. That's acceptable for KITTI-360's suburban routes.
-- `ground.avt` holds, per tile, the tile index, AABB, sample count, file name and xxh3 hash. Each `.avg` holds a small header (origin, resolution, sample count) and the `f32` samples.
+Height grids at 0.2 m per 25.6 m tile from the ground-labelled points (median per cell, holes diffused up to 2 m). In iteration 2 they're an optional aid of the conversion (for example the fitted surface of hole filling, [04b §6.3](04b-world-conversion.md#63-what-solid-means-per-use)); the ground at run time is the mesh's ground faces ([02a §6.2](02a-world-host-protocol.md#62-world-services)).
 
 ### 4.7 Manifest
 ```yaml
-avis_pack: 1
+avis_pack: 2
 dataset: kitti360
 sequence: 2013_05_28_drive_0000_sync
 source_version: "KITTI-360 v1.0"
-packer_version: "0.1.0"
+packer_version: "0.2.0"
+adapter: { name: kitti360, version: "0.1.0" }
 time_base_ns: 1369730762783950352     # reference timestamp of frame 0 (§4.2a)
+epoch: 2013.41                        # the recording's epoch (04a §2.1)
+geo_frame: { kind: kitti360_mercator, scale_latitude_deg: 48.98 }   # the source frame and its conversion
 frames: { first: 0, last: 11517 }
-split: train                           # train | test
-capabilities: [boxes, semantics]       # what this sequence has (§3.1); empty for test sequences
+split: train
+products: [poses, fused_points, labels, boxes]   # provided products (04b §2.2)
 streams:
   frames:   { file: frames.avs,   records: 11518, xxh3: "c41e..." }
-  image_00: { file: image_00.avs, records: 11518, rate_hz: 10.0, xxh3: "9f1c..." }
-  velodyne: { file: velodyne.avs, records: 11518, rate_hz: 10.0, xxh3: "07ab..." }
+  image_00: { file: image_00.avs, blob: image_00.avd, records: 11518, rate_hz: 10.0, xxh3: "9f1c...", blob_xxh3: "a210..." }
+  velodyne: { file: velodyne.avs, blob: velodyne.avd, records: 11518, rate_hz: 10.0, channels: [intensity], xxh3: "07ab...", blob_xxh3: "e4f1..." }
   ...
-ground: { file: ground/ground.avt, tiles: 412, resolution_m: 0.2, xxh3: "5d20..." }
 content_hash: "3b5e0a7c91d24f60"      # xxh3 over the sorted list of file hashes
 ```
-`content_hash` identifies the pack version. The Driver writes it into the determinism hash file (`--record-hashes`), so two runs can be checked to have used the same data.
 
-### 4.8 Calibration (`calibration.yaml`)
-All extrinsics are expressed in the **Avis vehicle frame** (ISO 8855, rear-axle centre on the ground, [00 §4.1](00-overview.md#41-coordinate-systems-and-units)). Matrices are row-major 4×4.
+### 4.8 Rig (`rig.yaml`)
+The **rig** replaces iteration 1's `calibration.yaml` ([04b §2.2](04b-world-conversion.md#22-the-canonical-recording)): per sensor its kind, model and intrinsics (`pinhole` with distortion, `mei`, `kannala_brandt`), extrinsics to the vehicle frame in Avis's convention (x forward, y left, z up; camera optical axes only inside the camera model), time source and kind-specific properties. The `kitti360` adapter derives KITTI-360's extrinsics by chaining `calib_cam_to_pose.txt`, `calib_cam_to_velo.txt` and `calib_sick_to_velo.txt` with the fixed IMU-to-vehicle offset, and its intrinsics from `perspective.txt` and `image_0{2,3}.yaml` (MEI).
 
-```yaml
-avis_calibration: 1
-imu_to_vehicle: [ ... 16 values ... ]   # pack constant from the KITTI-360 sensor layout (§4.4)
-sensors:
-  image_00:
-    kind: camera
-    sensor_to_vehicle: [ ... ]
-    image: { width: 1408, height: 376 }
-    model: pinhole                       # rectified perspective, no distortion
-    pinhole: { focal_length_x: 552.55, focal_length_y: 552.55, principal_point_x: 682.05, principal_point_y: 238.77 }
-  image_02:
-    kind: camera
-    sensor_to_vehicle: [ ... ]
-    image: { width: 1400, height: 1400 }
-    model: mei                           # MEI unified camera model (fisheye)
-    mei: { xi: 2.21, k1: 0.017, k2: 1.65, p1: 0.0, p2: 0.0, gamma1: 1336.9, gamma2: 1336.4, u0: 716.9, v0: 705.7 }
-  velodyne: { kind: lidar,    sensor_to_vehicle: [ ... ] }
-  sick:     { kind: lidar,    sensor_to_vehicle: [ ... ] }
-  oxts:     { kind: gnss_imu, sensor_to_vehicle: [ ... ] }
-```
-(The numbers are illustrative; the packer copies them from the dataset.)
+## 5. Packer and ingest: `tools/data-trace`
 
-- **Camera models:** `pinhole` for the rectified perspective cameras (`image_00/01`, from `perspective.txt`), and `mei` for the fisheye cameras (`image_02/03`, from `image_0{2,3}.yaml`). The plug-in ABI carries both in `avis_camera_calibration` ([05 §5.3](05-driver.md#53-c-interface-avis_pluginh-abridged)).
-- The packer derives the extrinsics by chaining `calib_cam_to_pose.txt`, `calib_cam_to_velo.txt` and `calib_sick_to_velo.txt` with `imu_to_vehicle`.
-- The Driver loads this file at `load_scenario`, and hands each enabled sensor's calibration to plug-ins (`avis_dataset_information` and with every sample).
-
-## 5. Packer tool: `tools/kitti360-pack`
-
-A Python package managed with `uv`, structured like `tools/data-trace`.
-
-```bash
-uv run kitti360-pack --raw E:/datasets/KITTI-360 --out E:/datasets/kitti360-avis \
-    --sequence 2013_05_28_drive_0000_sync [--streams image_00,image_01,velodyne,oxts] [--no-pointcloud]
-```
-
-| Step | Notes |
-|---|---|
-| Parse timestamps | Per-sensor `timestamps.txt` → int64 ns |
-| Reference timeline | `image_00` timestamps per frame index, plus `has_pose` from `poses.txt` → `frames.avs`; `time_base_ns` = the reference timestamp of frame 0 (§4.2a) |
-| Write streams | Images (perspective and fisheye) are copied byte-for-byte. Lidar `.bin` is wrapped with a point count. SICK scans are converted to 3D `lidar_xyzi`. OXTS text is parsed to binary. Poses get their frame's reference timestamp. |
-| Calibration | Parse `calib_cam_to_pose.txt`, `calib_cam_to_velo.txt`, `perspective.txt`, `image_0{2,3}.yaml` (MEI), `calib_sick_to_velo.txt` and write `calibration.yaml` in the vehicle frame (§4.8) |
-| Split and capabilities | Detect whether boxes and semantics exist for the sequence; write `split` and `capabilities` (§3.1) |
-| Boxes (`boxes` only) | Parse the XML with `lxml`, split static and dynamic, map classes |
-| Point cloud (`semantics` only) | Read `.ply` with `plyfile`, voxel-dedupe and estimate normals with `numpy` and `scipy.spatial.cKDTree`, then tile and shuffle with a fixed seed so output is reproducible |
-| Ground tiles (`semantics` only) | Grid the ground-labelled points per tile (median per 0.2 m cell), fill holes by diffusion up to 2 m, mark the rest no-ground, write `ground/` (§4.6a) |
-| Manifest | Compute xxh3 hashes (`xxhash` package) and write the manifest |
-
-Dependencies: `numpy`, `scipy`, `plyfile`, `lxml`, `pyyaml`, `xxhash`. The tool is idempotent and can resume (it skips files whose hashes already match). Tests use a tiny synthetic sequence fixture.
-
-A companion C++ reader lives in `include/avis/dataset/` (`avis::dataset::stream_reader`, `box_reader`, `tile_reader`, `ground_reader`, `calibration`, `manifest`). Only the Driver uses it. It is built on the IO layer ([07](07-io-layer.md)), using memory mapping for indices and async reads for records.
+A Python package managed with `uv`. Its `pack` command maps source files through an `input_format` adapter and a `type_declaration` into pack streams (`resources/kitti_360.yaml`); iteration 2 adds the rig, the provided products, the blob files and the manifest fields above, and the adapters of [04b §2.3](04b-world-conversion.md#23-adapters). It's idempotent (it skips files whose hashes already match), and tests use a tiny synthetic sequence fixture. The C++ readers in `avis::dataset` are built on the IO layer ([07](07-io-layer.md)), with memory mapping for indices and async reads for records; the World uses them for recorded frames.

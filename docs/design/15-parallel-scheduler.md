@@ -10,7 +10,7 @@
 
 ## 1. Requirements
 
-- **Parallel CPU work** for the use cases identified in the design (command recording, decoding, pipeline creation). Plug-ins don't use it: the plug-in SDK has no host-run parallelism ([05 §5.6](05-driver.md#56-calling-rules)).
+- **Parallel CPU work** for the use cases identified in the design (command recording, decoding, pipeline creation). Driving models don't use it: the Driver Host offers them no host-run parallelism ([05a §5.1](05a-driver-host.md#51-calls)).
 - **Sender/receiver** (stdexec) is the only interface. Library and application code reach parallel work through the **standard parallel scheduler**, `stdexec::get_parallel_scheduler()` (C++26 `std::execution::get_parallel_scheduler()`). No Avis-specific scheduler type appears in call sites, so moving to `std::execution` later only changes the namespace (D-60).
 - The parallel scheduler's backend is an **`exec::static_thread_pool` owned by `avis::runtime`** ([14](14-library-runtime.md)), so its size comes from the runtime configuration and its lifetime is the runtime's (D-60).
 - **Work stealing** is what `exec::static_thread_pool` provides: a queue per worker, own queue first, stealing from other workers (randomised, NUMA-aware). The earlier requirement of round-robin stealing is dropped (D-61).
@@ -27,7 +27,10 @@ Deliberately **not** required (D-62, D-63):
 | Parallel render command recording | `stdexec::bulk` over recording groups, composed into the frame chain | [10 §7](10-render-graph.md#7-execution-phase) |
 | Parallel PSO creation at startup | `bulk` over pipeline descriptions | [18 §11](18-graphics-shaders-and-pipelines.md#11-graphicspipeline_cacheh) |
 | CPU work after IO (PNG/glTF decode, point-cloud tile decode, scenario parsing) | `continues_on(stdexec::get_parallel_scheduler())` after an IO sender | [07 §3](07-io-layer.md#3-execution-model), [08 §5](08-scene-management.md#5-assets-gltf) |
-| Driver sensor decode during prefetch | IO sender → `continues_on` → decode | [05 §3.1](05-driver.md#31-sensor-replay) |
+| World tile loading during prefetch (glTF parse, BVH build) | IO sender → `continues_on` → parse and build | [05 §5.2](05-world.md#52-active-set-and-far-ring) |
+| World per-step work: acceleration-structure inputs, QOI encoding of camera samples, per-host fan-out | `bulk` on the step executor, joined before the step continues; results combined in id order | [05 §2.1](05-world.md#21-threads), [05 §3](05-world.md#3-step-pipeline) |
+| Driver Host: QOI decoding of samples, belief serialisation | `bulk` or `continues_on` on the step executor, joined before the model is called or the reply is sent | [05a §10.1](05a-driver-host.md#101-threads) |
+| Workbench camera frames (raw, QOI, PNG or JPEG decode) | `continues_on` from the sensor observer | [12 §11.1](12-workbench.md#111-sensor-views) |
 
 ## 3. Structure
 
@@ -125,7 +128,7 @@ auto image = avis::io::read_file(path)
 - **Work after stop is not guaranteed** (D-63): an operation whose work was queued but never executed doesn't complete, so a `sync_wait` or scope join on it would hang. Applications therefore finish or cancel their parallel work before destroying the runtime, which is already the rule for their other services ([14 §4.2](14-library-runtime.md#42-destruction)). Scheduling during the runtime's destruction is a programming error.
 
 ## 6. Determinism and priorities
-- Which worker runs a piece of work, and in what order, varies between runs. Driver code on the simulation path that uses the parallel scheduler must therefore reduce per-index results **in index order** ([03 §6](03-simulation-core.md#6-determinism-rules)). Plug-in code never runs on parallel workers.
+- Which worker runs a piece of work, and in what order, varies between runs. World and Driver Host code on the simulation path that uses the parallel scheduler must therefore reduce per-index results **in index order** ([03 §6](03-simulation-core.md#6-determinism-rules)). Plug-in code never runs on parallel workers.
 - **No priorities** in iteration 1: all parallel work is equal. Frame-critical recording competes with background decode. The mitigations are the pool's LIFO local queues (a recording batch issued from the frame chain is picked up first) and keeping decode work small (one image or tile per operation). A priority lane would need a second scheduler and is out of scope.
 - Per-thread state that a component needs on parallel workers (for example the RHI's command allocator pools) is keyed by the component's own per-thread slot, not by a worker index ([09 §7](09-rhi.md#7-command-lists-and-recorders-rhicommand_listh)). The parallel scheduler exposes no worker index.
 

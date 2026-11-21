@@ -1,0 +1,126 @@
+# 19 — RHI Ray Tracing
+
+> The World traces its lidar on the GPU with **DXR 1.1 inline ray queries** (D-262, [05 §8.1](05-world.md#81-raycast_mesh-lidar)). This document adds what the RHI ([09](09-rhi.md)) needs for that: an optional capability, **acceleration structures** as a resource kind, their builds on a recorder, and the binding of a top-level structure to a compute shader. It follows the RHI's own rules: mechanism only, no policy; subsystem views; handles; no D3D12 types in public headers. Ray-tracing pipelines (`DispatchRays`, shader tables) are **not** part of it: inline queries in compute shaders are all the lidar needs. Source: [`idea-world.md`](../idea-world.md) §6.2.
+
+## Code placement
+
+| Feature | Namespace | CMake target | Location |
+|---|---|---|---|
+| Ray-tracing view, acceleration-structure handles and descriptions | `avis::rhi` | `AVIS_LIB` | `include/avis/rhi/ray_tracing.h`, `lib/avis/rhi/ray_tracing.cpp` |
+| D3D12 implementation (prebuild info, builds, compaction) | `avis::rhi::d3d12` (private) | `AVIS_LIB` | `lib/avis/rhi/d3d12/acceleration_structures.*` |
+| Scene-level structures (tiles, actors, vehicles → BLAS/TLAS, per step) | `avis::world::sensors` | `AVIS_WORLD` | `apps/world/sensors/acceleration_scene.*` ([05 §5.4](05-world.md#54-gpu-acceleration-structures)) |
+| Lidar compute shader | — (HLSL, SM 6.6 + `RayQuery`) | `AVIS_WORLD` (`avis_add_shaders`) | `data/shaders/world/lidar/` |
+
+## 1. Principles
+
+- **Optional capability.** The capability gate ([09 §4.4](09-rhi.md#44-capability-gate)) doesn't change for the Workbench. `hardware_capabilities` gains `raytracing_tier`. An application that can't start without ray tracing sets `require_raytracing`, and `create` then fails with `unsupported_hardware` naming the missing feature (§2). The World doesn't set it: it reads `raytracing_tier` after `create`, reports it in `describe` and refuses every load without tier 1.1 ([05 §4](05-world.md#4-loading-a-run)), so a World on the wrong GPU is still listed and says why. With `gpu.adapter: auto` it prefers an adapter with tier 1.1. The Workbench needs neither.
+- **One view, one concern** (interface segregation, [09 §4.3](09-rhi.md#43-subsystem-views)). Everything ray-tracing-specific is in a new view, `rhi::ray_tracing`. Components that don't trace never see it; the World's acceleration scene takes it next to `resources`, `command_lists` and `queue<compute>`.
+- **Mechanism, not policy.** The RHI builds what it's told from buffers the caller owns. Which tiles go into which structure, when to rebuild or refit, and how the lidar uses them is World code ([05 §5.4](05-world.md#54-gpu-acceleration-structures)).
+- **Open for extension.** Ray-tracing pipelines, refits of deformable geometry or opacity micromaps can be added as new members of the view or new views later without changing existing ones.
+
+## 2. Feature check
+
+| Check | Query | Required when `require_raytracing` is set |
+|---|---|---|
+| Raytracing tier | `D3D12_OPTIONS5::RaytracingTier` | ≥ `D3D12_RAYTRACING_TIER_1_1` (inline ray queries) |
+| Interfaces | `QueryInterface` | `ID3D12Device5` (already covered by `ID3D12Device10`), `ID3D12GraphicsCommandList4` (covered by `…List7`) |
+
+```cpp
+namespace avis::rhi
+{
+    enum class raytracing_tier : std::uint8_t { none, tier_1_0, tier_1_1 };
+
+    struct hardware_capabilities
+    {
+        // … existing fields (09 §4.2) …
+        raytracing_tier raytracing = raytracing_tier::none;
+    };
+
+    struct render_hardware_interface_configuration
+    {
+        // … existing fields …
+        bool require_raytracing = false;    // the capability gate adds the §2 checks; adapter selection skips adapters without them
+    };
+}
+```
+
+The World reports the result in `world_describe.gpu` ([02 §5.2](02-communication.md#52-world_describe)).
+
+## 3. Acceleration structures
+
+```cpp
+namespace avis::rhi
+{
+    struct acceleration_structure_handle { /* generational index, like buffer_handle (09 §3) */ };
+
+    enum class build_flags : std::uint8_t { prefer_fast_trace = 1, prefer_fast_build = 2, allow_update = 4, allow_compaction = 8 };
+
+    struct triangle_geometry                         // one bottom-level geometry
+    {
+        gpu_address vertices; std::uint32_t vertex_count; std::uint32_t vertex_stride;   // f32x3 positions
+        gpu_address indices;  std::uint32_t index_count;                                   // u32
+        gpu_address transform = {};                  // optional 3×4 f32, applied at build
+        bool opaque = true;
+    };
+
+    struct bottom_level_description { std::span<const triangle_geometry> geometries; enum_flags<build_flags> flags; };
+
+    struct instance_description                      // one top-level instance, mirrors D3D12_RAYTRACING_INSTANCE_DESC
+    {
+        std::array<float, 12> transform;             // 3×4 row-major, run frame (04a §2.4)
+        std::uint32_t instance_id;                   // 24 bits: the caller's id (tile index, entity index)
+        std::uint8_t  mask;                          // visibility groups, own-vehicle masking (05 §5.4)
+        acceleration_structure_handle bottom_level;
+    };
+
+    struct top_level_description { gpu_address instances; std::uint32_t instance_count; enum_flags<build_flags> flags; };
+
+    struct build_sizes { std::uint64_t result, scratch, update_scratch; };
+
+    class ray_tracing                                // subsystem view (09 §4.3)
+    {
+    public:
+        explicit ray_tracing(render_hardware_interface& rhi);
+
+        build_sizes sizes(const bottom_level_description& description) const;
+        build_sizes sizes(const top_level_description& description) const;
+
+        // Creates the result buffer (acceleration-structure state, default heap) and the SRV in the bindless heap.
+        result<acceleration_structure_handle> create(std::uint64_t result_size, std::string_view name);
+        void destroy(acceleration_structure_handle handle);          // deferred release (09 §23.8)
+
+        bindless_index shader_resource(acceleration_structure_handle handle) const;   // for RaytracingAccelerationStructure
+        gpu_address    address(acceleration_structure_handle handle) const;
+        std::uint64_t  compacted_size(acceleration_structure_handle handle) const;    // after a post-build query resolved
+    };
+}
+```
+
+**Recording.** `command_recorder<compute>` and `<graphics>` gain:
+
+```cpp
+void build(acceleration_structure_handle target, const bottom_level_description& description,
+           gpu_address scratch, std::optional<acceleration_structure_handle> update_source = {});
+void build(acceleration_structure_handle target, const top_level_description& description,
+           gpu_address scratch, std::optional<acceleration_structure_handle> update_source = {});
+void compact(acceleration_structure_handle target, acceleration_structure_handle source);
+void write_compacted_size(acceleration_structure_handle source);   // resolved like timestamps, read with compacted_size
+```
+
+- **Barriers**: a build is followed by a UAV-class barrier on the result before it's used by a build or a trace. Enhanced barriers express it as `global_barrier { sync: BUILD_RAYTRACING_ACCELERATION_STRUCTURE → COMPUTE_SHADING, access: RAYTRACING_ACCELERATION_STRUCTURE_WRITE → _READ }` ([09 §10](09-rhi.md#10-barriers-rhibarriersh)). The render graph declares acceleration structures as a resource kind with these accesses ([10](10-render-graph.md)).
+- **Scratch and instance buffers** are ordinary buffers the caller owns (UAV usage, default heap for scratch; upload or default for instances).
+- **Lifetime** follows the RHI's deferred-release rule: destroying a structure in use by the GPU releases it when the GPU is done.
+
+## 4. Use in shaders
+
+A compute pipeline binds a top-level structure through its bindless SRV index (`ResourceDescriptorHeap[index]` as `RaytracingAccelerationStructure`, SM 6.6) and traces with `RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES>`. The hit's `CommittedInstanceID()` and `CommittedPrimitiveIndex()` give the caller's id and triangle index, from which the shader reads per-face attributes (class, reflectivity) in a bindless buffer. Shaders are compiled offline with DXC to `cs_6_6` like every other shader ([18](18-graphics-shaders-and-pipelines.md)).
+
+## 5. Determinism
+
+DXR specifies ray-triangle tests as watertight, not bit-exact, and **builds are driver-specific**, so which of two equidistant triangles a query commits, and the last bits of a hit distance, can differ between GPUs and drivers. GPU lidar samples are therefore deterministic for the **same GPU and driver** only ([03 §6](03-simulation-core.md#6-determinism-rules)). Even there, repeatability is an **assumption** (A-93), not a guarantee of the API: the World builds from the same inputs in the same order (id order) and expects the same structures and hits, and a test checks it (§6).
+
+## 6. Testing
+
+- Unit tests (GPU, skipped without tier 1.1): build a BLAS of two triangles and a TLAS of two instances, trace known rays in a compute shader, check hit distances, instance ids and primitive indices; update and compaction round trips; deferred release under the debug layer.
+- Repeatability (A-93): build and trace the synthetic test world's tiles ([13 §6](13-build-and-quality.md#6-testing-strategy)) twice, in two fresh devices, and compare the hashes of the hits; a mismatch fails the test and means GPU lidar isn't deterministic on that driver.
+- The World's lidar tests compare `raycast_mesh` against the CPU BVH ([05 §5.3](05-world.md#53-cpu-bvh)) on the synthetic test world: hit positions within 1 mm, same face where no tie exists.

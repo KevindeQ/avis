@@ -156,8 +156,8 @@ namespace avis
 
 **No type erasure in iteration 1 (D-66).** Every pipeline built on an IO sender has its own unnameable type. That's fine while the sender is composed further, or connected and started where it's built. A type-erased sender (`exec::any_sender_of`) would only be needed to keep different pipelines in one container, to return a sender from a virtual function, or to store a sender whose pipeline is chosen at runtime. A container of one sender type (`std::vector<read_at_sender>`) doesn't need it.
 - Type erasure costs a heap allocation and virtual calls per operation, drops environment queries such as the completion scheduler unless listed explicitly, and `exec::any_sender_of` is in stdexec's experimental `exec::` namespace.
-- The likeliest candidate, the Driver's prefetch window ([05](05-driver.md)), stores **results**, not senders: each slot is started straight away into a `stdexec::counting_scope` owned by the prefetcher, and its pipeline writes the decoded sample into the slot the step executor waits on. Polymorphism across sensor types sits above the sender (a virtual `start_prefetch(slot&)`), not in a return type.
-- If a consumer later needs an erased sender (most likely the dataset readers or the plug-in SDK), it's defined **once**, as an alias in `avis/sender_of.h`, so the IO layer doesn't change:
+- The likeliest candidate, the World's tile prefetch ([05 §5.2](05-world.md#52-active-set-and-far-ring)), stores **results**, not senders: each slot is started straight away into a `stdexec::counting_scope` owned by the prefetcher, and its pipeline writes the decoded sample into the slot the step executor waits on. Polymorphism across sensor types sits above the sender (a virtual `start_prefetch(slot&)`), not in a return type.
+- If a consumer later needs an erased sender (most likely the dataset or world-asset readers), it's defined **once**, as an alias in `avis/sender_of.h`, so the IO layer doesn't change:
 
   ```cpp
   template<typename... Values>

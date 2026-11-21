@@ -17,16 +17,17 @@
 | Qt-side blit shaders | — (GLSL → `.qsb`) | `AVIS_WORKBENCH` (`qt_add_shaders`) | `data/shaders/workbench/qt/` |
 
 ## 1. Purpose and scope
-The Workbench is the application a user works in to **open, edit and save a simulation run, connect to a Driver, control the simulation and view the results** ([01 §2.1](01-system-architecture.md#21-workbench-purpose-and-tasks)):
-- open, edit and save scenarios: select the data source and input sensors from the Driver's catalogue, the plug-ins and their parameters (editing only while stopped)
-- discover Drivers with Zenoh scouting and connect to one
-- own the virtual clock: start, pause, single-step, stop and set the speed of the simulation
-- keep the active scene, which starts empty and is filled by the Driver's scene stream ([02 §5.8](02-communication.md#58-scene-stream))
+The Workbench is where a developer **works on a driving model** ([01 §2.1](01-system-architecture.md#21-workbench-purpose-and-tasks)): edits a run, runs it, pauses and steps, reads sensor views, debug layers and plots, changes parameters and runs again. Its tasks:
+- open, edit and save run files: the scenario, the world setup and the host setups it references, as tabs, with worlds, routes and spawns from the World's catalogue and models from each host's (editing only while stopped, §6.1)
+- discover Worlds and hosts with Zenoh scouting and bind them, or start a local World and Driver Host (§6.2, §13)
+- own the virtual clock: start, pause, single step, stop, speed, and pause on marker ([03](03-simulation-core.md))
+- keep the active scene, which starts empty and is filled by the World's and each host's scene streams, committed per step and source ([02 §6](02-communication.md#6-scene-stream))
+- show the world the models drive through, from a local tile cache (§12)
 - render the scene in real time (Avis renderer, [11](11-renderer.md)) in a Qt Quick UI
-- inspect the scene: a tree view of all entities, an entity inspector with synchronised selection, and a free-fly and a follow camera
+- inspect: a tree view of all entities, an entity inspector with synchronised selection, free-fly and follow cameras, sensor views, debug layers, signal plots and a timeline (§11)
 - debug rendering: resource blit selection, GPU timings
 
-It is **agnostic to the vehicle model**. It doesn't read datasets, interpret sensor data or know where a vehicle can drive: it shows what the Driver sends.
+It is **agnostic to the driving models**. It reads no recordings or packs, interprets no sensor data and doesn't know where a vehicle can drive: it shows what the World and the hosts publish.
 
 UI technology: **Qt 6.11.1, Qt Quick / QML**. The 3D viewport uses **`QQuickRhiItem`**. Qt and the Avis RHI each create their D3D12 device, with their own queues, sharing frames through **shared handles and fences** (idea.md). In one process both get the same device object (§3.1).
 
@@ -41,8 +42,7 @@ apps/workbench/
     workbench_configuration.{h,cpp}  # the file: load, parse, save; screenshots, ui, raw sections
     render_settings_yaml.{h,cpp}   # the `render` section ↔ rendering::render_settings (11 §14)
     representation_settings_yaml.{h,cpp}  # the `representation` section ↔ representation_settings (§9)
-  shaders/                         # the renderer's shaders at startup (the HLSL sources are data/, below)
-    shader_manifest_parser.{h,cpp} # manifest.yaml → graphics::shader_manifest (§10)
+  shaders/                         # the renderer's shaders at startup (the HLSL sources are data/, below; the parser is shared, §10)
     renderer_shader_loading.{h,cpp}  # read, parse and load the renderer's shader library (§10.3)
   fonts/                           # the label font atlas (08 §8.1)
     font_atlas.h                   # metrics and texture: header-only, used by representation/ and simulation/
@@ -51,10 +51,19 @@ apps/workbench/
     simulation_thread.{h,cpp}      # tick loop (03), apply_result, snapshot publish
     simulation_command.h, command_queue.h, gui_sink.h   # GUI ↔ simulation (§4)
     demo_scene.{h,cpp}             # --demo-scene: a local scene source for Part A, tests and offline UI work
-    driver_discovery.{h,cpp}       # scouting + describe (02 §2)
-    lockstep_coordinator.{h,cpp}   # connect, load, step, unload (02)
-    scene_stream.{h,cpp}           # stage scene stream messages per step, commit, apply (02 §6.3, 08 §3.1)
-    scenario_model.{h,cpp}         # in-memory scenario + YAML load/save + validation (04)
+    discovery.{h,cpp}              # scouting + describe of Worlds and hosts, binding (02 §2)
+    simulation_endpoint.h          # interfaces the coordinator depends on: world_endpoint, host_endpoint (§6.2)
+    zenoh_endpoints.{h,cpp}        # their Zenoh implementations; fakes live in tests/
+    lockstep_coordinator.{h,cpp}   # load order, step, unload, retries (02 §7)
+    scene_stream.{h,cpp}           # stage scene streams per source and step, commit, apply (02 §7.3, 08 §3.1)
+    sensor_observer.{h,cpp}        # observed sensor keys: lidar into the 3D view, frames for camera panels (§11.1)
+    run_history.{h,cpp}            # signal values and markers of the run so far (§11.3, §11.4)
+    marker_pause.{h,cpp}           # pause on marker (03 §5.3)
+    run_file_model.{h,cpp}         # scenario, world setup and host setups: YAML load/save, validation, hashes (04)
+    local_processes.{h,cpp}        # starting, watching and restarting a local World and Driver Host (§13)
+  world_tiles/                     # tile cache and tile loading (§12)
+    tile_cache.{h,cpp}             # on-disk cache keyed by hash, size limit, LRU
+    tile_fetcher.{h,cpp}           # asset queries to the World for tiles and textures (02 §5.10)
   representation/                  # streamed content → meshes + materials (§9); runs on the simulation thread
     scene_representation.h         # the step-4 interface the simulation thread calls
     presentation_state.{h,cpp}     # what the presentation commands set (§4.1)
@@ -62,11 +71,12 @@ apps/workbench/
     shared_assets.{h,cpp}          # the shared meshes and base materials (procedural vehicle proxy, grid)
     material_cache.{h,cpp}         # materials per role, colour and opacity
     helper_parts.{h,cpp}           # writing a helper's mesh, materials and options; the helpers group
-    shape_representation.{h,cpp}   # box, vehicle, axes, frustum display shapes
+    shape_representation.{h,cpp}   # box, vehicle, mesh_asset (a vehicle's glTF from the host setup), axes, frustum display shapes
     geometry_budget.{h,cpp}        # the budget's planner (§9.1)
     dynamic_mesh.{h,cpp}           # a budgeted mesh and its helper; the progressive shuffle
     geometry_representation.{h,cpp}  # belief geometry chunks
-    lidar_representation.{h,cpp}   # lidar sweeps → point meshes
+    lidar_representation.{h,cpp}   # lidar samples → point meshes
+    world_tile_representation.{h,cpp}  # world tiles → meshes per LOD, debug colouring (§12)
     label_representation.{h,cpp}   # labels → glyph-quad meshes on the font atlas (08 §8.1)
     trail_representation.{h,cpp}   # trails → chunked world-space line meshes (08 §8.2)
     stale_representation.{h,cpp}   # dimmed material variants for stale entities (08 §8.4)
@@ -89,7 +99,7 @@ apps/workbench/
     camera_controller.{h,cpp}
     selection_model.{h,cpp}        # the one selected entity (§6), resolving helpers to their owner
     scene_tree_model.{h,cpp}       # QAbstractItemModel: the entities, lazily paged, and the search filter
-    inspector_model.{h,cpp}        # reflected component values + Driver properties + update stamps, updated in place
+    inspector_model.{h,cpp}        # reflected component values + streamed properties + update stamps, updated in place
     statistics_model.{h,cpp}       # the statistics overlay's text: scene statistics, reduction level, GPU timings
     entity_key.h                   # entity ids as decimal strings for QML (a 64-bit id doesn't fit a QML number)
     render_debug_model.{h,cpp}     # render-graph passes and resources, memory, the debug blit's selection, the pixel inspector
@@ -98,13 +108,18 @@ apps/workbench/
     error_reporter.{h,cpp}         # fatal errors (autosave, dialog, controlled exit) and the banner (§7)
     fatal_error_dialog.{h,cpp}     # the one dialog for startup failures and a lost device: a native message box (§7)
     configuration_store.{h,cpp}    # workbench.yaml while running: UI preferences written on change and on exit (§8)
-    log_model.{h,cpp}              # local + driver logs: the spdlog sink, the ring, the panel's filters
+    log_model.{h,cpp}              # local, World and host logs: the spdlog sink, the ring, the panel's filters
+    timeline_model.{h,cpp}         # markers for the timeline (§11.4)
+    signal_plot_model.{h,cpp}      # plotted signals (§11.3)
+    sensor_view_model.{h,cpp}      # camera panels, sensor checks (§11.1)
+    layer_model.{h,cpp}            # debug layers per host (§11.2)
     simulation_status_model.{h,cpp}  # the simulation bar's text, from the simulation thread's status
     view_options.{h,cpp}           # the View menu's toggles → presentation commands
     commands/                      # QUndoCommand implementations
   qml/
     main.qml, Viewport.qml, SceneTree.qml, Inspector.qml, StatisticsOverlay.qml, SimulationBar.qml,
-    RenderDebugPanel.qml, LogPanel.qml, ScenarioSettings.qml, ConnectDriverDialog.qml, dialogs/,
+    RenderDebugPanel.qml, LogPanel.qml, RunEditor.qml, ConnectDialog.qml, WorldPanel.qml, HostPanel.qml,
+    Timeline.qml, SignalPlots.qml, CameraPanel.qml, dialogs/,
     ScreenshotDialog.qml, ExposureDialog.qml, Toast.qml, Banner.qml
     PendingMenuItem.qml, PanelPlaceholder.qml   # entries and panels whose backend comes later
 ```
@@ -261,7 +276,9 @@ UI commands sent to the simulation thread are of two kinds:
 | Trail on or off, per category (*View* menu) or per entity (scene tree context menu) | Adds or removes `trail` components and their helper entities; a new trail starts empty ([08 §8.2](08-scene-management.md#82-trails)) |
 | Staleness on or off (*View* menu) | Switches stale entities to or from their dimmed materials ([08 §8.4](08-scene-management.md#84-update-stamps-and-staleness)) |
 | `visualization` edits while `stopped` (sun, sky) | Updates the light and `environment` |
-| *Reset* | Destroys all Driver entities, so the republished snapshot has only the helpers |
+| Debug layer on or off, per host ([§11.2](#112-debug-layers)) | Shows or hides the layer's entities; also sends `layers` to the host ([02 §5.9](02-communication.md#59-layers)) |
+| World-tile debug colouring (filled, changed, other drive's lighting) | Re-runs the world-tile representation (§12) |
+| *Reset* | Destroys all streamed entities, so the republished snapshot has only the helpers (and the world tiles while stopped) |
 
 Camera motion, viewport size, debug-blit selection and render settings are **not** presentation commands: they go straight to the renderer as latest-value state (table above) and need no snapshot.
 
@@ -281,7 +298,7 @@ The camera is a **presentation concept**: it isn't part of the simulation state 
 | Mode | Controls |
 |---|---|
 | **Free fly** | Roams through the 3D world. RMB held + WASD/QE to move, mouse to look, Shift ×4 speed, wheel to adjust speed. |
-| **Follow** (default while running) | Chase camera on a vehicle: the `primary` vehicle (the vehicle of the vehicle model) by default, or the selected vehicle entity. Offset and lag are configurable (`visualization.camera.follow`), and LMB drag orbits around the vehicle; the orbit offset is kept while following. |
+| **Follow** (default while running) | Chase camera on a vehicle: a `primary` vehicle (a hosted vehicle; with several hosts a picker chooses, the scenario's `visualization.camera.follow.target` by default), or the selected vehicle entity. Offset and lag are configurable (`visualization.camera.follow`), and LMB drag orbits around the vehicle; the orbit offset is kept while following. |
 
 - Following uses the interpolated vehicle pose at render rate, so the chase stays smooth between ticks. Lag is a critically damped spring on the camera position.
 - **Follow distance from the target's size.** The configured offset is for a reference radius of 2.5 m (a car). It's scaled by the target's bounding radius ([08 §8.3](08-scene-management.md#83-world-bounds)) divided by that, clamped to 0.5–4×, so a truck and a cyclist are both framed well. The simulation thread posts the target's bounds when the target changes and when its extent changes.
@@ -302,35 +319,40 @@ The camera is a **presentation concept**: it isn't part of the simulation state 
 ## 6. Panels and controls
 
 ```
-┌───────────────────────────────────────────────────────────────────────────────┐
-│ File  Edit  Simulation  View  Render  Help                                    │
-├──────────────────┬────────────────────────────────────────┬───────────────────┤
-│ Scene Tree       │                                        │ Inspector         │
-│  ▾ ego_vehicle   │                                        │  identity         │
-│     image_00     │              3D viewport               │  transform        │
-│     velodyne     │           (QQuickRhiItem)              │  vehicle          │
-│  ▸ shadow_vehicle│                                        │  perception       │
-│  ▸ perception(37)│                                        │   classification  │
-│  ▸ belief (5)    │                                        │   confidence      │
-├──────────────────┴────────────────────────────────────────┴───────────────────┤
-│ ▶ ❚❚ ⏭ ■  speed [1.0x ▾]  t = 12.340 s  step 617/6000  effective 0.93x  Driver: ● ok │
-├───────────────────────────────────────────────────────────────────────────────┤
-│ [Log] [Render Debug] [Driver]                                                 │
-└───────────────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────────────────────┐
+│ File  Edit  Simulation  View  Render  Help                                           │
+├──────────────────┬───────────────────────────────────────────┬───────────────────────┤
+│ Scene Tree       │                                           │ Inspector             │
+│  ▸ world (412)   │                                           │  identity             │
+│  ▸ routes        │              3D viewport                  │  transform            │
+│  ▾ host-a vehicle│            (QQuickRhiItem)                │  vehicle              │
+│     roof_lidar   │                                           │  control.steering     │
+│  ▸ actors (37)   │                                           │  collision.state      │
+│  ▸ host-a belief │                                           │                       │
+├──────────────────┴───────────────────────────────────────────┴───────────────────────┤
+│ timeline  ──●────────◆──────▲───────────────│──────────────────────────────          │
+│ ▶ ❚❚ ⏭ ■  speed [1.0x ▾]  t = 12.340 s  step 617/6000  effective 0.93x  World ● host-a ● │
+├──────────────────────────────────────────────────────────────────────────────────────┤
+│ [Log] [Plots] [Cameras] [World] [host-a] [Render Debug]                              │
+└──────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 | Panel | Content |
 |---|---|
-| **Menus** | File: New, Open, Save, Save As, Recent, Screenshot ▸ (viewport, custom resolution…, window with UI), Exit. Edit: Undo, Redo, Scenario Settings. Simulation: Connect Driver, Start, Pause, Step, Stop, Reset, Speed ▸. View: panels, camera mode (free fly, follow), frame selection, helpers (grid, axes), visibility, labels and trails per entity category, stale entities. Render: debug view, AO/TAA/shadows toggles, tonemapper, exposure, statistics overlay (scene statistics, [08 §8.5](08-scene-management.md#85-scene-statistics), next to the representation's reduction level and the GPU timings). Help: About, Open logs folder. |
-| **Scene tree** | `scene_tree_model` (QAbstractItemModel) over all entities, with hierarchy, name, category icon and a visibility toggle. Stale entities get a marker when staleness is on. Its context menu has *Frame selection* and *Show trail*. Has a search filter, and large groups are lazily populated. Workbench helpers for labels and trails are hidden from it. Entities appear and disappear as the Driver creates and deletes them. |
-| **Inspector** | Read-only view of the selected entity: reflected component values ([08 §3](08-scene-management.md#3-components)) and the Driver's properties grouped by their dotted keys, with units (for example the classification the vehicle model gave the entity, or its estimated dimensions), and when the Driver last created or changed it (*"pose: 1.2 s ago (step 1234)"*, [08 §8.4](08-scene-management.md#84-update-stamps-and-staleness)). Values refresh at 20 Hz while running. |
-| **Simulation bar** | Start/Pause/Step/Stop, speed (0.1×, 0.25×, 0.5×, 1×, 2×, 4×, 10×, max), simulation time, step index / `step_count`, effective speed (`s_effective`, [03 §5.1](03-simulation-core.md#51-effective-speed-s_effective)), driver status light (connected, *busy* with the phase and duration from `driver_status` after `long_step_notice` ([02 §6.2](02-communication.md#62-rules)), unresponsive, faulted, disconnected, plus *waiting (debug mode)* and *suspended?* for a Driver in debug mode, [02 §7.1](02-communication.md#71-with-a-driver-in-debug-mode)) with a tooltip |
-| **Scenario settings** | A form over the scenario `simulation`, `dataset`, `driver` and `visualization` sections. The data source, frame range and sensors are picked from the connected Driver's catalogue ([02 §5.2](02-communication.md#52-describe)); without a connected Driver the values can still be edited as text but aren't checked. The **frame range** fields show the approximate time next to each frame (from the catalogue's `duration_ns` and frame count) and also accept input in seconds, which is converted to the nearest frame; the file always stores frames ([04 §2.3](04-scenario-and-dataset.md#23-validation)). The exact end time comes back with `step_count` after `load`. **Plug-in parameters** get a form generated from the module's `parameters_schema` (§6.1). Opening the editor sends `rescan`, so the module list and schemas are current. |
-| **Render debug** | The render graph's passes (queue colour, GPU ms, culled) and resources (qualified name, format, size, aliased). Selecting a resource adds the debug blit with mode, channel, range, mip/slice and fullscreen/PiP options ([11 §11](11-renderer.md#11-debug-blit-pass)). Also: memory statistics (aliased vs non-aliased). |
-| **Log** | Local and driver logs with level filter, logger filter and text search. Faults are highlighted. |
-| **Driver** | Connection details, debug-mode indicator, the plug-in catalogue (loadable modules; rejected and pinned plug-ins with their reasons; *"plug-ins locked: run loaded"* while a run is loaded), a **Rescan plug-ins** button ([02 §5.6a](02-communication.md#56a-rescan)), data sources (from `describe`), per-step timing breakdown chart (replay/perception/model/physics/publishing), scene stream rate |
+| **Menus** | File: New, Open, Save, Save As, Export Run, Recent, Screenshot ▸, Exit. Edit: Undo, Redo, Run Settings. Simulation: Connect, Start Local Processes, Start, Pause, Step, Stop, Reset, Speed ▸, Pause On ▸ (marker kinds). View: panels, camera mode, frame selection, helpers, visibility, labels and trails per entity category, stale entities, debug layers ▸ per host, world tiles ▸ (LOD bias, debug colouring). Render: debug view, AO/TAA/shadows toggles, tonemapper, exposure, statistics overlay. Help: About, Open logs folder. |
+| **Scene tree** | `scene_tree_model` over all entities, with hierarchy, name, category icon and a visibility toggle; world tiles under one collapsed `world` group. Stale entities get a marker when staleness is on. Context menu: *Frame selection*, *Show trail*. Search filter, lazily populated large groups. Entities appear and disappear as the World and the hosts create and delete them. |
+| **Inspector** | Read-only view of the selected entity: reflected component values ([08 §3](08-scene-management.md#3-components)) and its properties grouped by their dotted keys, with units, and when its source last created or changed it ([08 §8.4](08-scene-management.md#84-update-stamps-and-staleness)). Numeric properties have a *Plot* button (§11.3). Values refresh at 20 Hz while running. |
+| **Timeline** | Under the viewport: markers of the run so far, the current step, pause-on-marker kinds (§11.4) |
+| **Simulation bar** | Start/Pause/Step/Stop, speed (0.1× … 10×, max), simulation time, step index / `step_count`, effective speed ([03 §5.1](03-simulation-core.md#51-effective-speed-s_effective)), one status light for the World and one per host (connected, *busy* with the phase and duration from `world_status` after `long_step_notice`, *waiting for host-a*, unresponsive, faulted, disconnected, *waiting (debug mode)*, *suspended?*, [02 §8](02-communication.md#8-failure-handling)), with a tooltip |
+| **Run editor** | Tabs for the scenario, the world setup and each host setup (§6.1). Worlds, windows, routes and spawns come from the World's catalogue; models and their schemas from each host's; sensor models and their schemas from the World's. Without a bound World or host the values can still be edited as text but aren't checked. |
+| **Plots** | Signal plots (§11.3) |
+| **Cameras** | One panel per camera sensor, and the sensor check view (§11.1) |
+| **World** | Connection details, debug-mode indicator, the world catalogue, GPU and its features, the run frame (anchor cell, WGS84 origin), tile residency and prefetch, per-step timing breakdown (actors, advance wait, compose, contacts, sensors, observe wait, publishing), scene stream rate |
+| **Host panel** (one per host) | Connection, `build_id`, debug-mode indicator, the model and its effective parameters, the sensors with their effective parameters and keys, privileged requests used this run (marked) and switched off, actuation delay when not 0, debug layers (§11.2), per-step timings (advance, observe, publishing) |
+| **Render debug** | The render graph's passes and resources; the debug blit ([11 §11](11-renderer.md#11-debug-blit-pass)); memory statistics |
+| **Log** | Local, World and host logs, tagged by source and step, with level, logger and source filters and text search. Faults are highlighted. Clicking a marker on the timeline filters to that step. |
 
-**Selection is shared** by the scene tree, the inspector and viewport picking: one selected entity id lives in a `selection_model`, and all three follow it. Selecting in the tree shows that entity in the inspector, and picking in the viewport selects it in the tree (expanding its parents). When the Driver deletes the selected entity, the selection clears.
+**Selection is shared** by the scene tree, the inspector and viewport picking: one selected entity id lives in a `selection_model`, and all three follow it. Selecting in the tree shows that entity in the inspector, and picking in the viewport selects it in the tree (expanding its parents). When its source deletes the selected entity, the selection clears.
 
 > **As implemented** (task 12.13, `qml/main.qml`, `ui/selection_model.h`, `ui/log_model.h`):
 > - **The window** is an `ApplicationWindow`: the menu bar, a horizontal `SplitView` (scene tree, viewport, inspector) above the simulation bar, and a vertical `SplitView` with the bottom tabs. *View → Panels* shows and hides the scene tree, the inspector, the simulation bar and the bottom tabs. The window's geometry, which panels are shown, the splitters (`SplitView.saveState`) and the bottom tab persist with `QSettings` (§8). The Driver tab is a placeholder until Part B.
@@ -358,15 +380,18 @@ The camera is a **presentation concept**: it isn't part of the simulation state 
 
 ### 6.1 Editing workflow
 - Editing is available only in `stopped`. Controls are disabled otherwise, and a banner explains why.
-- Every edit is a `QUndoCommand` on the scenario model. The dirty flag is shown in the title.
-- *Start* validates the scenario ([04 §2.3](04-scenario-and-dataset.md#23-validation)). Errors open the problems list, and clicking an entry jumps to the field. The Driver's `load_scenario` diagnostics (parameter-schema errors and warnings with their paths) land in the same list.
-- **Plug-in parameter forms:** when the selected module publishes a `parameters_schema` ([05 §5.8](05-driver.md#58-parameter-schema)), its parameters are edited in a generated form. Each field shows its type-appropriate control, default, range, unit and description, and is checked as you type. Values equal to the default are still written to the scenario, so the file is self-describing. A module without a schema, or YAML the schema doesn't cover, falls back to the raw YAML editor.
-- **Rebuilding plug-ins:** stopping the run unloads the plug-ins, so their DLLs can be rebuilt; *Start* rescans and loads the new build ([05 §5.4](05-driver.md#54-host-side)).
+- The run editor shows the **scenario, the world setup and each host setup as tabs** ([04 §2.7](04-scenario-and-dataset.md#27-editing-rules)). Every edit is a `QUndoCommand` on the run-file model, across tabs; each tab shows its dirty flag. *Save* writes every changed file. Files whose pinned hash differs on open are marked **changed** and need accepting before *Start* ([04 §2.6](04-scenario-and-dataset.md#26-hashes-and-changed-files)).
+- *Start* validates the run files ([04 §2.5](04-scenario-and-dataset.md#25-validation)). Errors open the problems list, and clicking an entry jumps to the field in its tab. The World's and hosts' `load` diagnostics land in the same list.
+- **Parameter forms**: the model's parameters and each sensor's model parameters are edited in a form generated from their schema ([05a §4](05a-driver-host.md#4-parameter-schemas)): type-appropriate controls, default, range, unit and description, checked as you type. YAML a schema doesn't cover falls back to the raw YAML editor.
+- **Rebuilding a model**: the model is part of the Driver Host binary. After a rebuild, *Start* restarts a local Driver Host whose binary changed (§13) and rebinds it; a remote host is restarted by the user and rebound at the next load. The World stays up.
+- **Window and spawns**: the window's frame fields show the approximate time next to each frame and accept seconds; spawns and routes are chosen from the world setup, and a spawn can be picked by clicking on the world mesh while stopped (it becomes a `pose` spawn on the ground below the click).
 
-### 6.2 Driver connection
-- *Connect Driver* runs Zenoh **scouting** (the Workbench initiates it, [02 §2](02-communication.md#2-zenoh-topology-and-discovery)), connects to the peers that reply and sends `describe` to each. The dialog lists every Avis Driver found with its id, host, version, plug-ins and whether it's already bound to another session. *Refresh* scouts again.
-- Choosing a Driver runs `connect`. The status shows the Driver id, host name, version and plug-ins. *Start* requires a connected Driver with no run loaded.
-- At startup the Workbench scouts once in the background and reconnects the last used Driver if it's available and unbound.
+### 6.2 Connecting a World and hosts
+- *Connect* runs Zenoh **scouting**, connects to the peers that reply and sends `describe` to each ([02 §2](02-communication.md#2-zenoh-topology-discovery-and-binding)). The dialog lists every World and host found, with id, machine, version, catalogue (worlds, or models), debug mode and whether it's bound to another session; the user picks one World and, for each host id the scenario names, a host. Two peers reporting the same World or host id are shown as a conflict and can't be bound until one is restarted with another id ([02 §2](02-communication.md#2-zenoh-topology-discovery-and-binding)). *Refresh* scouts again.
+- Choosing runs `connect` on each, telling each host the scenario id it takes for the session (`as_host_id`, [02 §5.4](02-communication.md#54-connect--disconnect)); a host's own id can differ. *Start* requires a bound World and every host the scenario names, with matching World–host API majors.
+- At startup the Workbench scouts once in the background and rebinds the last used World if it's available and unbound, or starts local processes when configured (§13). It doesn't open a scenario, so hosts are connected once one is opened: for its host ids, the last used hosts are picked when they're available and unbound.
+- **A host's slot is fixed while it's bound** (A-98). When the open scenario names a bound host differently (another scenario opened, or the id edited), the Workbench disconnects it and connects it again with the new `as_host_id`; this happens only in `stopped`, like any edit.
+- **Dependency direction**: the lockstep coordinator, the run-file validation and the panels depend on two small interfaces, `world_endpoint` (describe, connect, load, step, unload, asset) and `host_endpoint` (describe, connect, load, unload, layers), not on Zenoh. `zenoh_endpoints` implements them; tests use fakes (the fake World and fake host of [13 §6](13-build-and-quality.md#6-testing-strategy)). The coordinator holds one `world_endpoint` and a list of `host_endpoint`s, so a second host is a second list entry, not new code.
 
 ### 6.3 Screenshots
 Available in every clock state, from *File → Screenshot* and a toolbar button over the viewport:
@@ -385,7 +410,7 @@ Available in every clock state, from *File → Screenshot* and a toolbar button 
     custom: { width: 3840, height: 2160 }   # last used custom resolution
     include_debug_view: false
   ```
-- **Video capture** of the viewport is out of scope for this iteration ([00 §3](00-overview.md#3-scope-of-iteration-1)).
+- **Video capture** of the viewport is out of scope for this iteration ([00 §3](00-overview.md#3-scope-of-iteration-2)).
 
 > **As implemented** (task 12.15, `ui/screenshot_controller.h`):
 > - **The commands** are *File → Screenshot* actions with the shortcuts, also in a *Screenshot* menu over the viewport's top-right corner. *Include Debug View* is a checkable entry there too, kept as `screenshots.include_debug_view`; F12 sends it with the viewport request. Shift+F12 opens `ScreenshotDialog.qml` (the presets, or the last used size, up to 7680 × 4320); its size and tick are written back to `workbench.yaml` as `screenshots.custom` and `screenshots.include_debug_view` when they change.
@@ -397,7 +422,8 @@ Available in every clock state, from *File → Screenshot* and a toolbar button 
 ## 7. Error presentation
 - Startup capability failure ([09 §4.4](09-rhi.md#44-capability-gate)): a modal dialog naming the missing feature (for example *"Shader Model 6.6 is required; your GPU/driver reports 6.5"*), then exit.
 - Startup shader failure (§10): a missing or malformed `manifest.yaml`, a missing blob, a hash mismatch or a missing shader. A modal dialog with the message (file, line and key path for manifest errors) and the log path, then exit (§10.3).
-- Lockstep failures ([02 §7](02-communication.md#7-failure-handling)), meaning silence for `communication_timeout` or a fault, not slowness: the simulation pauses, a non-modal banner over the viewport offers *Retry step*, *Reload plug-ins* or *Stop*, and the detail goes to the log. *Reload plug-ins* re-sends `load`, which rescans first. A pinned plug-in (abandoned after an SEH fault) reloads from the same build, and the banner says a Driver restart is needed to pick up a rebuild. With a Driver in debug mode, timeouts and liveliness loss don't pause ([02 §7.1](02-communication.md#71-with-a-driver-in-debug-mode)).
+- Lockstep failures and faults ([02 §8](02-communication.md#8-failure-handling)), meaning silence or a fault, not slowness: the simulation pauses, a non-modal banner over the viewport names the World or host and offers *Retry step*, *Reload run* (re-sends `load` to the World and every host, restarting at step 0) or *Stop*, and the detail goes to the log. A `host_fault` also puts a marker on the timeline, so the step stays inspectable. With a process in debug mode, timeouts and liveliness loss don't pause ([02 §8.1](02-communication.md#81-with-a-process-in-debug-mode)).
+- A World without DXR 1.1: *Start* is refused with the World's `gpu_unsupported` diagnostic.
 - Unrecoverable render error (device lost): a modal dialog with the log path, then a controlled exit. The scenario is autosaved first if dirty.
 
 > **As implemented** (task 12.16, `ui/error_reporter.h`, `ui/fatal_error_dialog.h`, `qml/Banner.qml`):
@@ -407,7 +433,7 @@ Available in every clock state, from *File → Screenshot* and a toolbar button 
 > - **The banner** (`Banner.qml`) sits across the top of the viewport. It shows the message and one button per action, plus ✕. A new banner replaces the one shown. An action hides the banner, then runs. The message is logged as a warning. A fatal error takes the banner down. Part B's lockstep failures (12.19) are its first users.
 
 ## 8. Settings persistence
-`workbench.yaml` ([01 §7](01-system-architecture.md#7-configuration)) holds the render settings, Zenoh configuration (scouting timeout), the last used Driver and recent files. Window geometry and panel layout are kept with `QSettings` (registry), since they're per-user UI state.
+`workbench.yaml` ([01 §7](01-system-architecture.md#7-configuration)) holds the render settings, Zenoh configuration (scouting timeout), the tile cache, local processes, inspection defaults (pause-on-marker kinds, signal history limit), the last used World and hosts and recent files. Window geometry and panel layout are kept with `QSettings` (registry), since they're per-user UI state.
 
 > **As implemented** (task 12.16, `ui/configuration_store.h`):
 > - **The store** owns the configuration `main()` loaded. Every change goes through `update()`, and a change that makes a difference starts a 500 ms timer, so a burst (the exposure slider) is one write. `QCoreApplication::aboutToQuit` and the store's destructor flush what's left. Writes use `save_workbench_configuration` (a temporary file renamed over the old one). A failed write is logged once until one succeeds, and the change stays pending.
@@ -417,12 +443,12 @@ Available in every clock state, from *File → Screenshot* and a toolbar button 
 > - **Screenshots** write `screenshots.custom` and `include_debug_view` through the same store.
 
 ## 9. Scene representation
-The **scene representation** (`avis::workbench::representation`, `apps/workbench/representation/`) is the layer between the Driver-streamed scene and the scene-agnostic renderer ([11 §2.1](11-renderer.md#21-scene-agnostic-boundary)). It runs on the simulation thread at the end of `apply_result` ([03 §4.3](03-simulation-core.md#43-apply_resultk)). For each streamed component it ensures the entity, or helper child entities, carry `mesh`, `material` and `render_options` components. The snapshot then picks those up like any other mesh. It never interprets what an entity *means*: it only looks at display shapes, geometry and sweeps.
+The **scene representation** (`avis::workbench::representation`, `apps/workbench/representation/`) is the layer between the streamed scene (World and hosts) and the scene-agnostic renderer ([11 §2.1](11-renderer.md#21-scene-agnostic-boundary)). It runs on the simulation thread at the end of `apply_result` ([03 §4.3](03-simulation-core.md#43-apply_resultk)). For each streamed component it ensures the entity, or helper child entities, carry `mesh`, `material` and `render_options` components. The snapshot then picks those up like any other mesh. It never interprets what an entity *means*: it only looks at display shapes, geometry and sweeps.
 
 | Streamed content | Representation | Draw layer |
 |---|---|---|
 | `display_shape` `box` | Instance of the shared unit-cube mesh scaled to `extent`, with a translucent material in the entity's colour and opacity (`alpha_mode = blend`), **plus** a child instance of the shared unit-cube **edge line mesh** with an unlit material in the same colour | faces: `world`; edges: `overlay` |
-| `display_shape` `vehicle` | The proxy glTF mesh (`data/assets/vehicle_proxy.glb`) scaled to `extent`. Opacity below 1 (for example the shadow vehicle) uses a translucent "ghost" material. | `world` |
+| `display_shape` `vehicle` | The proxy glTF mesh (`data/assets/vehicle_proxy.glb`) scaled to `extent`. Opacity below 1 (for example a ghost host's vehicle) uses a translucent "ghost" material. | `world` |
 | `display_shape` `axes` | Small shared axes line mesh | `overlay` |
 | `display_shape` `frustum` | Line mesh built from the horizontal and vertical field of view and range | `overlay` |
 | `belief_geometry` chunk | One mesh per chunk, created or rewritten through `asset_cache::create_mesh` / `update_mesh` with the chunk's topology, vertex colours and normals; material from the chunk `style` (colour, opacity, lit or unlit, line width, point size). `points` chunks are progressive point meshes. | `world` or `overlay` from the style |
@@ -457,7 +483,7 @@ The **scene representation** (`avis::workbench::representation`, `apps/workbench
 > **As implemented** (task 12.11, `representation/trail_representation.h`, `stale_representation.h`):
 > - **A trail's helper holds no mesh:** each block of 128 samples is a child helper with its own mesh, aligned to the trail's sample sequence, so only the blocks whose samples changed (the newest and the oldest) are rebuilt. The representation owns Driver entities' `trail` components, as it does their labels. Blocks count against the budget as `budget_kind::trail`.
 > - **Staleness is measured against the snapshot's simulation time**, which `scene_representation::update` now takes, and runs after every other part, swapping materials for cached variants (labels excluded). The stale entities reach the GUI through `gui_sink::stale_changed`, which `simulation_bridge` keeps as a set for the tree's marker and the inspector.
-- All visual choices that the Driver doesn't specify (edge widths, lidar colouring, which helpers are visible from the *View* menu) live here, so changing how something looks never touches the renderer.
+- All visual choices that the World and the hosts don't specify (edge widths, lidar colouring, which helpers are visible from the *View* menu) live here, so changing how something looks never touches the renderer.
 - Configuration (`workbench.yaml` → `representation`):
   ```yaml
   representation:
@@ -487,8 +513,8 @@ The representation creates all dynamic geometry, so it is the place that knows w
   1. **Drop the oldest lidar sweeps first.** Each lidar sensor's kept sweeps are lowered below their `retention` count, oldest first, down to a minimum of the newest sweep per sensor. The `lidar_points` component keeps its configured retention, and the reduction is undone as soon as there's room again.
   2. **Shrink progressive point meshes.** Progressive meshes (lidar sweeps, belief point chunks) are stored in random order, so their vertex lists are truncated to a prefix, largest mesh first, down to 25% of their points. That's still a uniform subsample, so the picture thins out evenly instead of losing regions.
   3. **Skip new geometry.** If that's still not enough, the new mesh or chunk isn't created (an update keeps the previous version), and a rate-limited warning goes to the log and the statistics overlay.
-- The current reduction level (sweeps dropped, prefix fraction, chunks skipped) is shown in the statistics overlay, so a thinned-out picture is never mistaken for missing Driver data.
-- These choices are presentation only: they never change what the Driver sends, so determinism is unaffected.
+- The current reduction level (sweeps dropped, prefix fraction, chunks skipped) is shown in the statistics overlay, so a thinned-out picture is never mistaken for missing streamed data.
+- These choices are presentation only: they never change what the World or the hosts send, so determinism is unaffected.
 
 > **As implemented** (task 12.9, `representation/geometry_budget.h`):
 > - **One plan for every dynamic mesh**, whenever one changes: a pure function that takes each mesh's full size and current version and returns what to build, keep or release. Each plan starts from the full sizes, so the reduction is always the smallest that fits, and it's undone in reverse order as room returns.
@@ -499,15 +525,16 @@ The representation creates all dynamic geometry, so it is the place that knows w
 
 ## 10. Shader loading
 
-The Workbench owns where its shaders come from. The graphics layer loads a `graphics::shader_library` from a `graphics::shader_manifest` and creates pipelines from it through its pipeline cache [18](18-graphics-shaders-and-pipelines.md); the RHI only sees bytecode. Neither knows the build's `manifest.yaml` (D-73). The Workbench reads and parses that file itself, with its own parser. This section was designed as 12a and folded in here once task 11 had built it.
+The Workbench owns where its shaders come from. The graphics layer loads a `graphics::shader_library` from a `graphics::shader_manifest` and creates pipelines from it through its pipeline cache [18](18-graphics-shaders-and-pipelines.md); the RHI only sees bytecode. Neither knows the build's `manifest.yaml` (D-73). The applications read and parse that file themselves, with one parser shared by the Workbench and the World in a small application library, `AVIS_SHADER_LOADING`. This section was designed as 12a and folded in here once task 11 had built it.
 
 | Feature | Namespace | CMake target | Location |
 |---|---|---|---|
-| Manifest parser | `avis::workbench::shaders` | `AVIS_WORKBENCH` (its sources are compiled by `AVIS_TESTS` too) | `apps/workbench/shaders/shader_manifest_parser.{h,cpp}` |
+| Manifest parser | `avis::shader_loading` | `AVIS_SHADER_LOADING` (static library for applications; linked by `AVIS_TESTS` too) | `apps/shared/shader_loading/shader_manifest_parser.{h,cpp}` |
+| Loading a shader directory (read the manifest, verify the blobs, load a `graphics::shader_library`) | `avis::shader_loading` | `AVIS_SHADER_LOADING` | `apps/shared/shader_loading/shader_directory_loading.{h,cpp}` |
 | Startup load | `avis::workbench::shaders` | `AVIS_WORKBENCH` | `apps/workbench/shaders/renderer_shader_loading.{h,cpp}` |
 | Shader ids and directory | `avis::workbench::rendering` | `AVIS_WORKBENCH_RENDERING` | `apps/workbench/rendering/renderer_shaders.{h,cpp}` |
 
-The parser depends only on `AVIS_LIB` (`avis::error`, `graphics::shader_manifest`, [18](18-graphics-shaders-and-pipelines.md)) and yaml-cpp. The renderer doesn't read YAML: `render_system::create` takes the loaded `graphics::shader_library`. The parser stays in the Workbench, the only application with shaders. If a second application (a tool, an offline renderer) loads the build's shaders, the parser moves to a small shared application library. The library stays free of the format either way.
+The parser depends only on `AVIS_LIB` (`avis::error`, `graphics::shader_manifest`, [18](18-graphics-shaders-and-pipelines.md)) and yaml-cpp. The renderer doesn't read YAML: `render_system::create` takes the loaded `graphics::shader_library`. The Workbench isn't the only application with shaders: the World loads its lidar shaders ([19 §4](19-rhi-ray-tracing.md#4-use-in-shaders)) and, for camera sensors, its copy of the renderer's ([11 §16](11-renderer.md#16-sensor-views)). So the parser lives in `AVIS_SHADER_LOADING`, a small application library that links yaml-cpp, and the Workbench's `renderer_shader_loading` uses it for the renderer's directory. `AVIS_LIB` and `AVIS_WORKBENCH_RENDERING` stay free of the format.
 
 ### 10.1 The manifest format
 `avis_add_shaders` writes `manifest.yaml` next to the blobs, through `dt shader-manifest` from `tools/data-trace` ([13 §3](13-build-and-quality.md#3-shader-build-pipeline)). The build writes **format 2**, which adds `bindings` per entry ([18 §6](18-graphics-shaders-and-pipelines.md#6-reflection-data-sources)). The parser also reads format 1.
@@ -591,10 +618,75 @@ The renderer starts after the RHI exists (§3.2 step 3) and before the first fra
 - The log is `workbench.log` next to the executable until `workbench.yaml`'s `logging` section is read.
 
 ### 10.4 Testing
-`tests/workbench/rendering/test_shader_manifest_parser.cpp` (`[renderer][unit]`):
+`tests/shader_loading/test_shader_manifest_parser.cpp` (`[renderer][unit]`):
 - hand-written cases in formats 1 and 2 parse into the expected entries (stages, hashes, defines, bindings, order), and an empty `shaders` sequence gives an empty manifest;
 - each rule of §10.1 fails with the expected key path and position, unknown keys included, and a duplicate id names both lines;
 - malformed YAML reports yaml-cpp's position;
 - **build round trip:** the manifest the build wrote for the renderer's shaders parses, so the build's writer and this parser can't drift apart.
 
 `[renderer]` tests also load every id of `renderer_shaders.h` with `load_renderer_shaders` from the built directory, and check that a missing manifest is an IO error naming the directory ([tasks/11](../tasks/11-renderer.md) 11.1).
+
+## 11. Inspection
+
+This is what the Workbench adds for a developer judging a model by watching it. Nothing here is a score: everything is put in front of a human (D-201).
+
+| Question | What shows it | Source |
+|---|---|---|
+| Where did the vehicle go, and how? | Vehicle, trail ([08 §8.2](08-scene-management.md#82-trails)), speed and steering plots | World (`vehicle_state`), host (`control.*`) |
+| What did the model get as input? | Lidar points in 3D, camera panels, the objects it got from `ideal_objects`, sensor frustums | Observed sensor keys and `objects/{host_id}` ([02a §2](02a-world-host-protocol.md#2-key-expressions)) |
+| What did it believe? | Perceived objects and belief geometry next to the world's actors and mesh | Host stream, World stream |
+| What did it intend, and why? | Planned trajectories, candidates, debug layers, labels, signals, log lines at that step | Host stream, logs |
+| When did something notable happen? | Timeline markers | World, hosts, Workbench |
+
+Showing belief and world together is the most useful single view: a missed pedestrian or a phantom car is obvious at a glance. There's no matching and no error metric.
+
+### 11.1 Sensor views
+- **Lidar**: the `sensor_observer` listens on each subscribed lidar key the World reported in the host's `load` reply ([02 §5.8](02-communication.md#58-load--unload-host)) and fills the sensor entity's `lidar_points` ([08 §3.1](08-scene-management.md#31-streamed-entities)), coloured by intensity, height, ring or label (`visualization.lidar`). Lidar samples **hold the commit**: step `k` is committed only when the lidar ranges of `step_result.sensor_ranges` are in, so the 3D view always shows exactly step `k` ([02 §7.3](02-communication.md#73-stream-sequencing-and-commit-per-source)). Showing a lidar is opt-in per sensor; one not shown doesn't hold the commit.
+- **Cameras** (milestone 2): a panel per camera sensor, showing the frames of its key as they arrive (decoding raw, QOI, PNG or JPEG on a parallel worker); camera frames **don't hold the commit**, so while playing a panel may be a frame behind the 3D view and catches up when paused (D-238). The panel shows the frame's step, and dims while it lags. The frustum is drawn in 3D.
+- **Objects**: the `ideal_objects` answers on `objects/{host_id}` are drawn as boxes around the vehicle, part of the World's commit range. Showing them is a Workbench-side toggle per host (host panel, *View → Debug layers*), not a host layer: the World publishes them, so the toggle sends nothing.
+- **What would it see from here**: *Capture* in the viewport's context menu sends a one-shot `capture` ([02a §9](02a-world-host-protocol.md#9-capture)) of a chosen sensor model from the current camera pose; the result opens in the Cameras tab, or as points in 3D. It never changes the run.
+- **Sensor checks**: *Check sensors at recorded frame* steps along the recorded drive and sends `capture` with `recorded_frame`; the synthetic and recorded lidar points are drawn together in two colours, camera images side by side or as a blend ([05 §8.5](05-world.md#85-sensor-checks)).
+
+### 11.2 Debug layers
+Every entity a host creates may name a layer ([02 §6.2](02-communication.md#62-entity_update)). The host panel and *View → Debug layers* list each host's known layers (from `layers` replies and the stream) as toggles, grouped by their `/`-separated prefix. Turning a layer on or off is a presentation command (§4.1) and sends `layers` to the host, which starts or stops publishing it from the next step; a layer off costs nothing on the wire. The scenario's `visualization.layers` sets the start state.
+
+### 11.3 Signal plots
+Every numeric property is a signal ([02 §6.5](02-communication.md#65-entity_properties)). The `run_history` keeps each signal's `(step, value)` pairs for the run so far, up to `inspection.signal_history_limit` values per signal (default 1 M, then the oldest half is decimated by 2). The Plots tab shows plots of chosen signals over simulation time, several per plot with their units, with the current step as a cursor; clicking a plot moves nothing (no rewinding) but shows the value at that step and its marker context. The World's and hosts' per-step timings are signals too (`timing.*`). The scenario's `visualization.plots` opens plots at start.
+
+### 11.4 Timeline
+- A strip under the viewport with the markers of the run so far, by kind (contacts, leaving and entering the drivable area, `no_ground`, host faults and warnings, long steps, sensor `degraded`/`no_data`, `privileged_use`, model events), coloured per kind and source.
+- Clicking a marker shows what happened, when and in which host, selects the entity it concerns and filters the log to that step.
+- **Pause on marker**: *Simulation → Pause On* chooses the marker kinds (and model-event names) that pause the run as soon as they're committed ([03 §5.3](03-simulation-core.md#53-pause-on-marker)); defaults from `workbench.yaml`, overridden by the scenario's `visualization.pause_on`.
+- The Workbench adds its own markers: `host_fault` from `step_result`, and long steps (a step over `long_step_notice`).
+
+### 11.5 Iterating on a model
+The loop the Workbench makes short: watch → the run pauses on a marker, or the developer pauses → inspect → change a parameter, or rebuild the Driver Host → *Start* again from step 0 → the same marker pauses at the same step, because the run is deterministic ([03 §6](03-simulation-core.md#6-determinism-rules)).
+
+## 12. World mesh and tile cache
+
+The world mesh is large, static and shared by every run in an area, so it never travels in the scene stream (D-270). The World publishes the world's tile list once, at step 0 (`world_tiles`, [02 §6.7](02-communication.md#67-world_tiles)); the Workbench loads tiles **by hash** from a local cache and fetches missing ones from the World (`asset`, [02 §5.10](02-communication.md#510-asset)). It never opens pack files and needs no asset root: it reads no recordings, and world assets only through the World.
+
+- **Cache**: `tile_cache` under the data folder (`workbench.yaml → tile_cache: { path, size_limit }`, default 8 GiB), one file per glTF and texture, keyed by hash, least-recently-used eviction. A hash identifies content, so a cached tile is valid for every world and run that uses it.
+- **Loading**: the `world_tile_representation` chooses a LOD per tile by its screen-space size (level 20 near, down to 17 far, with a configurable bias) and loads it through the asset cache ([08 §5](08-scene-management.md#5-assets-gltf)) on parallel workers; missing tiles, and then the textures they name that the cache lacks, are fetched in priority order (visible and near first), at most 4 fetches in flight. Until a tile is loaded, its bounds are drawn as a faint box.
+- **Frames**: each tile is placed with its anchor's `anchor_to_run` transform from `world_tiles`, so tiles stay in their anchor frame in the cache and land in the run frame on screen.
+- **While stopped** the tiles of the last run stay visible, so a spawn can be picked on the mesh (§6.1).
+- **Debug colouring** (*View → World tiles*): faces flagged `filled` or `changed`, tiles textured from another drive than the main drive, and the actors' height offsets ([04a §7](04a-mesh-world.md#7-actors-routes-and-spawns)), so what was invented or differs is always visible.
+- **Sun**: the run's sun from `world_tiles`, unless `visualization.environment.sun` overrides it.
+
+## 13. Local processes
+
+For the single-machine case the Workbench starts a local World and Driver Host itself (D-241), so the rebuild loop of §11.5 needs no terminal:
+
+```yaml
+# workbench.yaml
+local_processes:
+  enabled: true                                   # start them at startup and with Simulation → Start Local Processes
+  world:       { executable: ../world/avis_world.exe,             configuration: ../world/world.yaml }
+  driver_host: { executable: ../driver_host/avis_driver_host.exe, configuration: ../driver_host/driver_host.yaml }
+```
+
+- `local_processes` spawns each with `--world-id` / `--host-id` set to `local-world` and the scenario's first host id, waits for its liveliness token and binds it like a scouted one (§6.2).
+- Their stdout and stderr are collected into the log panel, tagged by source; the World's and host's own `log` keys carry the structured records.
+- **Restart after a rebuild**: before every *Start*, the Workbench compares the Driver Host executable's last-write time and size with those of the running process; if they changed, it stops the process (after `unload`), starts the new one and rebinds it. The World is restarted only when its own binary changed.
+- They're stopped with the session (on exit, after `disconnect`); a local process that dies is reported like any lost peer, and *Start* restarts it.
+- Remote Worlds and hosts are still found by scouting. There's no launcher script and no combined World-and-host build.

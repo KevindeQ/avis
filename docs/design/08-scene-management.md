@@ -9,6 +9,8 @@
 | Scene (`scene`, registry ownership), scene graph, common types and errors | `avis::scene` | `AVIS_LIB` | `include/avis/scene/scene.h`, `scene_graph.h`, `types.h`, `error.h` |
 | Components (mesh, material, vehicle, sensor, …) and reflection | `avis::scene::components`, `avis::scene` | `AVIS_LIB` | `include/avis/scene/components/`, `reflection.h` |
 | Asset cache, glTF import | `avis::scene` | `AVIS_LIB` | `include/avis/scene/assets/`, `lib/avis/scene/assets/` |
+| Avis glTF extensions in the importer (`AVIS_texture_ktx2`, handing `AVIS_face_attributes` on), texture resolver (§5) | `avis::scene` | `AVIS_LIB` | `lib/avis/scene/assets/avis_extensions.*`, `include/avis/scene/assets/texture_resolver.h` |
+| KTX2 reader (BC7, BC5, BC4 with stored mips, §5.3) | `avis::scene` | `AVIS_LIB` | `lib/avis/scene/assets/ktx2_reader.*` |
 | Snapshots (`snapshot`, `snapshot_buffer`) | `avis::scene` | `AVIS_LIB` | `include/avis/scene/snapshot.h` |
 | Viewing aids: `aabb`, world bounds, label formatting, trail sampling, update stamps, statistics (§8) | `avis::scene` | `AVIS_LIB` | `include/avis/scene/bounds.h`, `statistics.h`, components in `include/avis/scene/components/`; `lib/avis/scene/labels.cpp`, `trails.cpp` |
 | Simulation time types the scene uses (`simulation_duration`, `step_index`, `time_anchor`) | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/time.h`: the types only; the clock's state machine belongs to the simulation core ([03 §2](03-simulation-core.md)) |
@@ -22,7 +24,7 @@
 - A **separate scene graph** for positional relations and **world-transform propagation**.
 - Simulation → renderer synchronisation through a **snapshot with double-buffering semantics**.
 
-Namespace `avis::scene`. It's generic: no KITTI-360 or Driver knowledge. In the Workbench, almost every entity is created from the Driver's scene stream ([02 §5.8](02-communication.md#58-scene-stream)), and the Workbench layer maps those messages onto the components below (§3.1).
+Namespace `avis::scene`. It's generic: no KITTI-360 or World or host knowledge. In the Workbench, almost every entity is created from the World's and hosts' scene streams ([02 §6](02-communication.md#6-scene-stream)), and the Workbench layer maps those messages onto the components below (§3.1).
 
 ## 2. Structure
 
@@ -63,8 +65,8 @@ classDiagram
 - `scene` owns one `entt::registry` and one `scene_graph`. Only the **simulation thread** touches them ([01 §4.1](01-system-architecture.md#41-workbench)).
 - The **scene graph is the source of truth for transforms**. ECS entities hold a `node_reference` component pointing at their graph node, and each graph node stores its `entt::entity`. That two-way link is kept consistent by `scene`; clients never manipulate the graph directly for entities.
 - Entities without a spatial meaning (scenario settings, environment) have no node.
-- **`scene` keeps an id index** (`identity.id → entt::entity`) for every entity with an `identity`, Driver entities and Workbench helpers alike. `find(id)` resolves picking results (`render_instance::object_id`) and UI selections (tree, inspector) without knowing where an entity came from. The Workbench's `driver_entity_index` (§3.1) only maps the Driver's `entity_id`s and is kept in step with it.
-- **Destruction reports the subtree.** `destroy_entity` destroys the entity's whole subtree and returns every destroyed entity, so callers that keep their own indices (the `driver_entity_index`, §3.1) can remove all of them, not only the root they asked for.
+- **`scene` keeps an id index** (`identity.id → entt::entity`) for every entity with an `identity`, streamed entities and Workbench helpers alike. `find(id)` resolves picking results (`render_instance::object_id`) and UI selections (tree, inspector) without knowing where an entity came from. The Workbench's `streamed_entity_index` (§3.1) only maps the streamed `entity_id`s and is kept in step with it.
+- **Destruction reports the subtree.** `destroy_entity` destroys the entity's whole subtree and returns every destroyed entity, so callers that keep their own indices (the `streamed_entity_index`, §3.1) can remove all of them, not only the root they asked for.
 - **Component lifetime.** Components that hold asset handles (`mesh`, `material`) release them when they are removed or their entity is destroyed: `scene` connects EnTT's `on_destroy` signals for these components to `asset_cache::release`, so no caller has to remember it.
 
 ## 3. Components
@@ -73,44 +75,49 @@ All components are plain aggregates in `include/avis/scene/components/`. The **r
 
 | Component | Fields | Notes |
 |---|---|---|
-| `identity` | `object_id id`, `std::string name`, `entity_category category` | Stable id for UI selection: the Driver's `entity_id` for streamed entities, a reserved range for Workbench helpers. `entt::entity` values are runtime-only. |
+| `identity` | `object_id id`, `std::string name`, `entity_category category` | Stable id for UI selection: the streamed `entity_id` for streamed entities, a reserved range for Workbench helpers. `entt::entity` values are runtime-only. |
 | `represents` | `entity owner` | Marks a helper the representation created for another entity (box edges, a label, a trail). Picking it selects the owner, and the scene tree hides it (§9.2). |
 | `node_reference` | `node_handle node` | Link to the scene graph |
 | `previous_world` | `Eigen::Affine3f world` | The node's world transform at the end of the previous tick, for `render_instance::world_previous` (§6.3). Written by `scene`, never by clients. |
 | ★ `mesh` | `mesh_handle asset`, `std::uint32_t primitive_first`, `primitive_count` | A glTF mesh; primitives map to sub-ranges |
 | ★ `material` | `std::vector<material_handle> materials` | One per mesh primitive, PBR metallic-roughness ([11 §3.3](11-renderer.md#33-materials-pbr-metallic-roughness)) |
-| ★ `vehicle` | `bool primary`, `vehicle_state state` (pose time, linear and angular velocity, acceleration, speed, steering angle) | Filled from `vehicle_state` messages. `primary` marks the vehicle of the vehicle model, the follow camera's default target. |
-| ★ `sensor` | `sensor_kind kind` (camera, lidar, gnss_imu) | A `sensor` entity from the Driver, mounted as a child node of its vehicle with the calibration extrinsic as the local pose. Intrinsics arrive as properties. |
+| ★ `vehicle` | `bool primary`, `vehicle_state state` (pose time, linear and angular velocity, acceleration, speed, steering angle) | Filled from `vehicle_state` messages. `primary` marks a hosted vehicle (the `primary` flag of [02 §6.2](02-communication.md#62-entity_update)), the follow camera's default target. |
+| ★ `sensor` | `sensor_kind kind` (camera, lidar, gnss_imu) | A `sensor` entity from the World ([05 §9](05-world.md#9-world-state-and-scene-publishing)), mounted as a child node of its vehicle with the mount as the local pose, or a root entity at its pose for a `world`-bound sensor. The effective calibration arrives as `sensor.*` properties. |
 | `light` | `light_kind` (directional, point, spot), colour, intensity, range, cone angles, `bool casts_shadows` | The sun is a Workbench helper set from the scenario's `visualization.environment` |
-| `driver_entity` | `entity_category category`, `avis::flags<driver_entity_flags> flags` | Marks an entity created by the Driver. Read-only in the UI. |
-| `display_shape` | `shape` (none, box, vehicle, axes, frustum), `Eigen::Vector3f extent`, colour, opacity, frustum angles and range | How the entity itself is drawn (`entity_update.display`, `transform_update.extent`). Semantic-free, but given mesh/material by the scene representation. The extent never becomes the entity node's scale (§4.3). |
-| `properties` | Ordered `key → {property_value, unit}` map | Driver properties for the inspector (`entity_properties`) |
+| `streamed_entity` | `entity_category category`, `avis::flags<streamed_entity_flags> flags` | Marks an entity created by a scene stream (World or host). Read-only in the UI. |
+| `display_shape` | `shape` (none, box, vehicle, `mesh_asset`, axes, frustum), `Eigen::Vector3f extent`, colour, opacity, frustum angles and range, the mesh hash for `mesh_asset` | How the entity itself is drawn (`entity_update.display`, `transform_update.extent`). Semantic-free, but given mesh/material by the scene representation. The extent never becomes the entity node's scale (§4.3). For `mesh_asset` the representation loads the glTF with that hash, which the Workbench read from the host setup, through the asset cache (§5). |
+| `properties` | Ordered `key → {property_value, unit}` map | Streamed properties for the inspector (`entity_properties`) |
 | `belief_geometry` | `chunk_id → {topology, origin, positions, indices, normals, colours, style}` | Chunked geometry from `geometry_update`. The scene representation turns each chunk into a mesh. |
-| `lidar_points` | Ring of the last `retention` sweeps: sensor pose, positions, channels | From `lidar_sweep`. The scene representation turns each sweep into a point mesh. |
+| `world_tile` | `std::uint64_t tile_id`, `anchor_cell`, LOD hashes, bounds, `filled`/`changed` debug flags | A tile of the world mesh ([02 §6.7](02-communication.md#67-world_tiles)); the representation picks its LOD and loads it from the tile cache |
+| `lidar_points` | Ring of the last `retention` sweeps: sensor pose, positions, channels | From the lidar's sensor samples ([02a §5](02a-world-host-protocol.md#5-sensor-samples)). The scene representation turns each sweep into a point mesh. |
 | `render_options` | `draw_layer layer`, `std::uint8_t layer_priority`, `avis::flags<instance_flags> flags`, `float maximum_view_distance` | Generic render settings for an entity that has `mesh` + `material`. Optional (defaults: `world`, visible, casts shadows, pickable, no distance limit). `screen_aligned` and `maximum_view_distance` are used by labels (§8.1). |
 | `visibility` | `bool visible`, `render_layer_mask layers` | UI toggles per entity or class |
-| `label` | `std::string text_template`, `Eigen::Vector3f anchor_offset`, `Eigen::Vector2f pixel_offset`, `label_style style` | A text label above the entity (§8.1). Added by the scene representation from its configuration, never by the Driver. |
+| `label` | `std::string text_template`, `Eigen::Vector3f anchor_offset`, `Eigen::Vector2f pixel_offset`, `label_style style` | A text label above the entity (§8.1). Added by the scene representation from its configuration, never by the World or a host. |
 | `trail` | `trail_settings settings` (duration, spacing, colour, width), ring of `trail_sample` | The entity's recent path in world space (§8.2) |
-| `update_stamp` | `simulation_duration created`, `pose`, `properties`, `geometry`, each with its `step_index` | When the Driver last created or changed the entity, per kind of change (§8.4). Written by the Workbench's `scene_stream`. |
+| `update_stamp` | `simulation_duration created`, `pose`, `properties`, `geometry`, each with its `step_index` | When its source last created or changed the entity, per kind of change (§8.4). Written by the Workbench's `scene_stream`. |
 
 Component reflection: every component the inspector shows declares its fields once, in a `reflection<T>` specialisation with a `constexpr` table of field names, units and readers (§9.7). The inspector UI is generated from it, so a new component needs no extra UI code. The `properties` component is shown as its own rows, grouped by the dotted keys.
 
-### 3.1 Driver entities
-The Workbench's `scene_stream` applies committed messages ([02 §6.3](02-communication.md#63-scene-stream-sequencing-and-commit)) through a `driver_entity_index` (`entity_id → entt::entity`):
+### 3.1 Streamed entities
+The Workbench's `scene_stream` applies committed messages ([02 §7.3](02-communication.md#73-stream-sequencing-and-commit-per-source)) through a `streamed_entity_index` (`entity_id → entt::entity`):
 
 | Message | Effect |
 |---|---|
-| `entity_update` create | `create_entity(name, parent)`, then `identity`, `driver_entity`, `display_shape`, the local pose, and `vehicle` or `sensor` by category |
+| `entity_update` create | `create_entity(name, parent)`, then `identity`, `streamed_entity`, `display_shape`, the local pose, and `vehicle` or `sensor` by category |
 | `entity_update` delete | `destroy_entity` (subtree), then remove **every** destroyed entity from the index, using the list `destroy_entity` returns (§2) |
 | `transform_update` | `set_local` on the node, with `discontinuity` when the message marks a jump (§4.1); `display_shape.extent` when present |
-| `vehicle_state` | `set_local` from the pose (a world pose; vehicles are always root entities, [02 §5.8.1](02-communication.md#581-entity_update), so world equals local), with `discontinuity` when the message marks a jump; `vehicle.state` |
-| `entity_properties` | Set or remove keys in `properties` |
-| `geometry_update` | Replace or remove chunks in `belief_geometry` (the component is created on first use) |
-| `lidar_sweep` | Push the sweep into `lidar_points`, dropping the oldest beyond `retention` |
+| `vehicle_state` | `set_local` from the pose (vehicles are root entities, [02 §6.2](02-communication.md#62-entity_update), so world equals local), with `discontinuity` when the message marks a jump; `vehicle.state` |
+| `entity_properties` | Set or remove keys in `properties`; numeric values also go to the run's signal history ([12 §11.3](12-workbench.md#113-signal-plots)) |
+| `geometry_update` | Replace or remove chunks in `belief_geometry` (the component is created on first use), with its style's `draw_layer` |
+| `world_tiles` | Create one `world_tile` entity per tile under a `world` group, with its anchor transform, bounds and LOD hashes; the representation loads the meshes from the tile cache ([12 §12](12-workbench.md#12-world-mesh-and-tile-cache)) |
+| `timeline_event` | Append to the run's marker history; contacts also set `collision.*` properties on the vehicle |
+| Lidar sample (observed on a sensor key, [02a §5](02a-world-host-protocol.md#5-sensor-samples)) | Push the points into `lidar_points` of the lidar's `sensor` entity, dropping the oldest beyond `retention`. The sensor entity is created by the World with the vehicle, from the subscription ([12 §11.1](12-workbench.md#111-sensor-views)) |
 
-Every message also stamps the entity's `update_stamp` with the step and simulation time it was committed in (§8.4): `entity_update` create sets every field, `transform_update` and `vehicle_state` set `pose`, `entity_properties` sets `properties`, and `geometry_update` and `lidar_sweep` set `geometry`.
+Messages are applied source by source in the order of `step_result.sources[]`, each in sequence order ([02 §7.3](02-communication.md#73-stream-sequencing-and-commit-per-source)). The `layer` of an `entity_update` create is kept in `streamed_entity`, so the representation can hide a layer's entities without destroying them.
 
-The Workbench creates only its own helpers (grid, axes, sun). At the start of each run all Driver entities are destroyed, so the scene starts empty.
+Every message also stamps the entity's `update_stamp` with the step and simulation time it was committed in (§8.4): `entity_update` create sets every field, `transform_update` and `vehicle_state` set `pose`, `entity_properties` sets `properties`, and `geometry_update` and lidar samples set `geometry`.
+
+The Workbench creates only its own helpers (grid, axes, sun). At the start of each run all streamed entities are destroyed, so the scene starts empty.
 
 ## 4. Scene graph
 
@@ -120,7 +127,7 @@ The existing `scene_graph` (generational slot map, first-child/next-sibling link
 |---|---|
 | `create_node(entity, parent)` | Allocates a slot (free list reuse, generation++) and links it as the first child of `parent`, or as a root |
 | `destroy_node(h)` | Destroys the **subtree** (children first), unlinks, frees slots, and reports the destroyed entities so `scene` can destroy them in the registry |
-| `reparent(h, p, keep_world)` | Unlinks and relinks. Rejects cycles. With `keep_world = true`, the local transform is recomputed so the world transform stays the same. That is exact only when the new parent's world transform has uniform scale, since TRS can't represent shear; otherwise the closest TRS is kept and a debug warning is logged. **No caller in iteration 1:** the scene stream sets parents at creation only ([02 §5.8.1](02-communication.md#581-entity_update)). It stays because the scene graph is generic and the operation is small, but only unit tests cover it. |
+| `reparent(h, p, keep_world)` | Unlinks and relinks. Rejects cycles. With `keep_world = true`, the local transform is recomputed so the world transform stays the same. That is exact only when the new parent's world transform has uniform scale, since TRS can't represent shear; otherwise the closest TRS is kept and a debug warning is logged. **No caller in iteration 1:** the scene stream sets parents at creation only ([02 §6.2](02-communication.md#62-entity_update)). It stays because the scene graph is generic and the operation is small, but only unit tests cover it. |
 | `set_local(h, t, discontinuity = false)` | Stores the TRS and marks the node dirty (see below). With `discontinuity = true`, the node is also marked as having jumped (§4.1). |
 | `update_transforms()` | Recomputes `world` for dirty nodes in **parent-before-child order** |
 
@@ -128,30 +135,33 @@ The existing `scene_graph` (generational slot map, first-child/next-sibling link
 - `transform` is TRS (`Vector3f position`, `Quaternionf rotation`, `Vector3f scale`). Composition order is `T · R · S`.
   > The existing `transform::to_matrix()` composes `scale → rotate → translate` through `Eigen::Affine3f`, which applies them in the wrong order for TRS. The target implementation builds the matrix as `Translation · Rotation · Scaling`.
 - **Dirty propagation:** `set_local` flags only the node. `update_transforms` walks from the roots depth-first with an explicit stack, carrying an "ancestor dirty" bit, so it touches every node at most once per update and skips clean subtrees.
-- **Discontinuities.** The renderer blends each instance from `world_previous` to `world_current` ([03 §5](03-simulation-core.md#5-render-interpolation)) and derives motion vectors from the pair. That is wrong for a jump: the shadow vehicle's re-synchronization to the recorded pose ([05 §3.3](05-driver.md#33-shadow-vehicle)), a large pose correction, or a reset. The car would slide across the gap and TAA would smear it. So `set_local(h, t, true)` flags the node, `update_transforms` carries the flag down the subtree like the dirty bit, and at the end of the tick every flagged node's `previous_world` is set to its new world transform, so `world_previous == world_current` in the next snapshot and the instance doesn't interpolate. The flag is cleared after the tick. The Driver marks jumps with `transform_update.discontinuous[]` and `vehicle_state.discontinuity` ([02 §5.8.2–5.8.3](02-communication.md#582-transform_update)).
+- **Discontinuities.** The renderer blends each instance from `world_previous` to `world_current` ([03 §5](03-simulation-core.md#5-render-interpolation-and-pausing)) and derives motion vectors from the pair. That is wrong for a jump: a model that resets its vehicle ([02a §3.2](02a-world-host-protocol.md#32-advance)), a recorded actor appearing, or a large correction of an estimate. The car would slide across the gap and TAA would smear it. So `set_local(h, t, true)` flags the node, `update_transforms` carries the flag down the subtree like the dirty bit, and at the end of the tick every flagged node's `previous_world` is set to its new world transform, so `world_previous == world_current` in the next snapshot and the instance doesn't interpolate. The flag is cleared after the tick. The World and the hosts mark jumps with `transform_update.discontinuous[]` and `vehicle_state.discontinuity` ([02 §6.3–5.8.3](02-communication.md#63-transform_update)).
 - Iteration 1 runs propagation single-threaded on the simulation thread; at 10k nodes it costs about 0.1 ms. Root-level subtrees could later be split across the parallel scheduler with `bulk` ([15](15-parallel-scheduler.md)).
-- World transforms are stored as `Eigen::Affine3f` relative to the scenario origin ([04 §4.4](04-scenario-and-dataset.md#44-coordinate-frames-and-precision)); the snapshot converts them to `Matrix4f`.
+- World transforms are stored as `Eigen::Affine3f` in the run frame, whose origin is the only origin ([04a §2.4](04a-mesh-world.md#24-precision)); the snapshot converts them to `Matrix4f`.
 
 ### 4.2 Typical hierarchy
 ```
-world (root, scenario origin)
-├── ego_vehicle            [vehicle(primary), display_shape(vehicle), properties(estimate.*)]
-│   ├── image_00           [sensor(camera), display_shape(frustum)]
-│   ├── image_01           [sensor(camera), display_shape(frustum)]
-│   ├── velodyne           [sensor(lidar), display_shape(axes), lidar_points]
-│   └── oxts               [sensor(gnss_imu), display_shape(axes)]
-├── shadow_vehicle         [vehicle, display_shape(vehicle, ghost), properties(control.*, planner.*)]
-│   └── trajectory         [belief_geometry(line_strip)]
-├── perception             (group)
-│   └── car 1042           [display_shape(box), properties(perception.*)]
-├── belief                 (group, vehicle model)
+world (root, run frame)
+├── world                  (group, World: world_tile entities [world_tile, mesh per LOD from the tile cache])
+├── routes                 (group, World)
+│   └── recorded_drive     [belief_geometry(line_strip)]
+├── host-a vehicle         [vehicle(primary), display_shape(mesh_asset), properties(collision.*, control.*, planner.*)]   World entity
+│   ├── roof_lidar         [sensor(lidar), display_shape(axes), lidar_points]                                          World entity
+│   ├── front_camera       [sensor(camera), display_shape(frustum)]                                                    World entity
+│   ├── gnss               [sensor(gnss_imu), display_shape(axes)]                                                     World entity
+│   └── trajectory         [belief_geometry(line_strip), layer planner/trajectory]                                     host-a entity
+├── actors                 (group, World)
+│   ├── car 1042           [display_shape(box), properties(actor.*)]
+│   └── parked car 77      [display_shape(box)]
+├── host-a belief          (group, host-a)
+│   ├── car 9              [display_shape(box), properties(perception.*)]
 │   ├── drivable_area      [belief_geometry(triangles, chunked)]
-│   └── lane_boundaries    [belief_geometry(lines)]
+│   └── planner/candidates [belief_geometry(lines), layer planner/candidates]
 └── helpers                (Workbench: grid, axes, sun)
 ```
 
 ### 4.3 Extent is not scale
-An entity's node carries only its pose, with unit scale. The size of what represents it (`display_shape.extent`, scaled proxy meshes, unit cubes) is applied to a representation-owned child node or directly to the instance's world matrix, never to the entity's own node. Otherwise the scale would propagate to the entity's children: the sensors under `ego_vehicle` would be moved and their frustums stretched by the vehicle's extent. The scene representation ([12 §9](12-workbench.md#9-scene-representation)) follows this rule, and `scene` asserts in debug builds that the nodes of Driver entities have unit scale.
+An entity's node carries only its pose, with unit scale. The size of what represents it (`display_shape.extent`, scaled proxy meshes, unit cubes) is applied to a representation-owned child node or directly to the instance's world matrix, never to the entity's own node. Otherwise the scale would propagate to the entity's children: the sensors under `ego_vehicle` would be moved and their frustums stretched by the vehicle's extent. The scene representation ([12 §9](12-workbench.md#9-scene-representation)) follows this rule, and `scene` asserts in debug builds that the nodes of streamed entities have unit scale.
 
 ## 5. Assets (glTF)
 
@@ -176,7 +186,7 @@ public:
 };
 ```
 - Assets are deduplicated by canonical path plus a content hash.
-- Loading pipeline: **IO layer** read → **fastgltf** parse (parallel worker) → image decode via **WIC** (parallel workers, one operation per image). Direct use of DDS/KTX2 BCn images is planned, not implemented (below). The decoded CPU data stays in the cache. GPU upload and mip generation (compute downsample for PNG/JPEG) are done by the renderer's residency cache when the asset first appears in a snapshot ([11 §3.6](11-renderer.md#36-gpu-residency)).
+- Loading pipeline: **IO layer** read → **fastgltf** parse (parallel worker) → image decode via **WIC** (parallel workers, one operation per image). KTX2 images with BCn data (the world's tile textures) are read directly by Avis's own reader with their stored mips (§5.3, D-304); direct use of DDS is planned, not implemented. The decoded CPU data stays in the cache. GPU upload and mip generation (compute downsample for PNG/JPEG) are done by the renderer's residency cache when the asset first appears in a snapshot ([11 §3.6](11-renderer.md#36-gpu-residency)).
 - **Bounds.** `create_mesh`, `update_mesh` and the glTF import compute each version's local axis-aligned bounding box (`aabb`, §8.3) once, on the CPU, and store it in `mesh_data` (per primitive and for the whole mesh). The renderer's residency cache takes it from there for culling, sort depth and progressive point counts ([11 §3.2](11-renderer.md#32-geometry)), so the renderer never scans vertices itself. An empty mesh has empty bounds and is culled.
 - `mesh_asset` holds the geometry already converted to the Avis vertex format ([11 §3.2](11-renderer.md#32-geometry)) and the axis convention (glTF Y-up → Avis Z-up, [00 §4.1](00-overview.md#41-coordinate-systems-and-units)).
 - `material_asset` = glTF `pbrMetallicRoughness` + `normalTexture` + `occlusionTexture` + `emissiveTexture` + `alphaMode`/`alphaCutoff`/`doubleSided`. The `KHR_materials_emissive_strength`, `KHR_materials_unlit` and `KHR_texture_transform` extensions are supported (the last one partly, below), and other extensions are ignored with a warning.
@@ -185,7 +195,9 @@ public:
 
 **As implemented** (task 10.6):
 - **Extensions.** `KHR_materials_emissive_strength`, `KHR_materials_unlit` (→ `shading_model::unlit`), `KHR_mesh_quantization` and `KHR_texture_transform`. A texture transform works on the base colour texture only, for offset and scale (rotation is ignored with a warning), and is baked into the primitive's uvs; when a primitive's textures use different transforms, it's ignored with a warning. Other extensions in use are ignored with a warning; a *required* extension outside this set fails with `gltf_unsupported`.
-- **Images.** PNG and JPEG only, decoded by WIC into `rgba8_srgb` (colour) or `rgba8_unorm` (data), with `generate_mips`. COM is initialised once per worker thread by a `thread_local` guard. DDS (`MSFT_texture_dds`) and KTX2 (`KHR_texture_basisu`) images are ignored with a warning, or fail with `gltf_unsupported` when the extension is required.
+- **Images.** PNG and JPEG are decoded by WIC into `rgba8_srgb` (colour) or `rgba8_unorm` (data), with `generate_mips`. COM is initialised once per worker thread by a `thread_local` guard. KTX2 images referenced through `AVIS_texture_ktx2` are read by the KTX2 reader (§5.3).
+- **Avis glTF extensions** (D-305). World tiles use `AVIS_face_attributes` and `AVIS_texture_ktx2` ([04a §6.2](04a-mesh-world.md#62-index-and-manifest)). They're listed in `extensionsUsed` only, never in `extensionsRequired`, so fastgltf loads the file without knowing them; the importer reads their contents from the document's JSON itself (with simdjson, already vendored for fastgltf) and hands `AVIS_face_attributes` to `avis::world_asset`. An early spike confirms how fastgltf treats unknown extensions.
+- **Textures by hash.** A tile references each texture by its xxh3 hash, not by a path. The caller supplies a **texture resolver** (`hash → bytes`): the World's reads from the pack's `textures/` folder, the Workbench's from its tile cache ([12 §12](12-workbench.md#12-world-mesh-and-tile-cache)), so the same tile file loads in both places. DDS (`MSFT_texture_dds`) and Basis Universal (`KHR_texture_basisu`) images are ignored with a warning, or fail with `gltf_unsupported` when the extension is required.
 - **Geometry.** Strips, fans and line loops become lists. Flat normals are generated for a primitive without normals, and tangents for a normal-mapped primitive without tangents. Indices are relative to the primitive's `vertex_first`.
 - **Deduplication** is by canonical path plus the XXH3-64 hash of the file's bytes: a second load of an unchanged file retains every handle and completes with a copy of the set, without parsing.
 - A cache constructed without an IO context (procedural assets, unit tests) fails `load_gltf` with a generic `logic_error`. The Workbench's cache uses the runtime's IO context, and loads `vehicle_proxy.glb` at startup when the file exists (it comes with the representation, 12).
@@ -199,6 +211,7 @@ public:
 ### 5.3 Texture formats
 - Runtime formats: BC7 (colour), BC5 (normals), BC4 (single channel), uncompressed RGBA8 as fallback.
 - PNG/JPEG from glTF files are decoded and uploaded uncompressed (RGBA8 with GPU-generated mips) in iteration 1. Offline BC compression can be added later in the Python asset tool.
+- **KTX2 (D-304).** A small reader of Avis's own (`avis::scene::ktx2_reader`, no dependency) reads KTX2 files without supercompression whose format is BC7 (sRGB or linear), BC5 or BC4, with their full mip chain, checks the level sizes against the header, and hands the blocks to the renderer's residency cache for a direct upload, without mip generation ([11 §3.6](11-renderer.md#36-gpu-residency)). Anything else (supercompression, Basis Universal, other formats, a missing mip level) fails with `gltf_unsupported`. The world builder writes the world's tile textures this way ([04b §8.1](04b-world-conversion.md#81-textures)).
 
 ## 6. Simulation → render synchronisation (snapshots)
 
@@ -260,7 +273,7 @@ public:
 - Publishes happen on step commits and on presentation-only republishes ([03 §4.4](03-simulation-core.md#44-presentation-only-republish)). A republish carries the same step fields as the snapshot it replaces and a higher `publish_sequence`.
 
 ### 6.3 Building the snapshot
-`scene::make_snapshot(snapshot&)` iterates **only** the generic EnTT views `view<node_reference, mesh, material>` (plus `render_options` for layer and flags) and `view<node_reference, light>`, in **stable entity order** (sorted by `identity` once per structural change) and fills `instances`. `world_previous` comes from the `previous_world` component written at the end of each tick: the previous tick's world transform, or the current one for a node that jumped (§4.1). An entity created during the tick has no `previous_world` yet, so it pops in ([03 §5](03-simulation-core.md#5-render-interpolation)): its instances get `world_previous = world_current` and `instance_flags::history_invalid`, which also tells TAA to drop the instance's history ([11 §3.1](11-renderer.md#31-render-snapshot)). It collects the distinct mesh, material and texture handles and writes their `asset_cache::current(...)` entries into `meshes`, `materials` and `textures`, sorted by handle. That's a reference-count increment per entry, no geometry copy.
+`scene::make_snapshot(snapshot&)` iterates **only** the generic EnTT views `view<node_reference, mesh, material>` (plus `render_options` for layer and flags) and `view<node_reference, light>`, in **stable entity order** (sorted by `identity` once per structural change) and fills `instances`. `world_previous` comes from the `previous_world` component written at the end of each tick: the previous tick's world transform, or the current one for a node that jumped (§4.1). An entity created during the tick has no `previous_world` yet, so it pops in ([03 §5](03-simulation-core.md#5-render-interpolation-and-pausing)): its instances get `world_previous = world_current` and `instance_flags::history_invalid`, which also tells TAA to drop the instance's history ([11 §3.1](11-renderer.md#31-render-snapshot)). It collects the distinct mesh, material and texture handles and writes their `asset_cache::current(...)` entries into `meshes`, `materials` and `textures`, sorted by handle. That's a reference-count increment per entry, no geometry copy.
 
 **As implemented** (task 10.11): the sorted entity order is cached and rebuilt only when `scene_version` changed or an entity gained or lost `mesh` or `material` (EnTT signals set a flag). Each entity gives one instance per primitive of its range, clamped to the current version's primitives, with the matching material, the last one repeating when there are fewer. `visibility.visible == false` clears `instance_flags::visible`. Once the snapshot's vectors have grown, a build allocates nothing: the scratch handle lists are `scene` members, and the `shared_ptr` copies only change reference counts.
 
@@ -268,11 +281,11 @@ public:
 - After each structural change (entity created, destroyed or reparented), the simulation thread posts a **tree diff** (added/removed/moved nodes with names and ids) to the GUI thread through a queued Qt signal.
 - For the **selected entity only**, the simulation thread posts reflected component values at up to 20 Hz, together with its `update_stamp` (§8.4) and its world bounds (§8.3).
 - **Scene statistics** (§8.5) go to the GUI at 2 Hz, through the same kind of queued signal.
-- The inspector is read-only: every entity comes from the Driver or is a Workbench helper, so there's nothing to edit there. Scenario edits go through the scenario model instead ([04 §2.4](04-scenario-and-dataset.md#24-editing-rules)).
+- The inspector is read-only: every entity comes from the World or a host or is a Workbench helper, so there's nothing to edit there. Scenario edits go through the scenario model instead ([04 §2.7](04-scenario-and-dataset.md#27-editing-rules)).
 
 ## 8. Viewing aids
 
-Features that make the scene easier to read without adding meaning to it. The scene library provides the generic parts (components, queries, counters); the Workbench's scene representation ([12 §9](12-workbench.md#9-scene-representation)) turns labels and trails into meshes, like every other visual. Toggling any of them is a presentation command ([12 §4.1](12-workbench.md#41-presentation-commands)), so it works in every clock state and never touches the Driver.
+Features that make the scene easier to read without adding meaning to it. The scene library provides the generic parts (components, queries, counters); the Workbench's scene representation ([12 §9](12-workbench.md#9-scene-representation)) turns labels and trails into meshes, like every other visual. Toggling any of them is a presentation command ([12 §4.1](12-workbench.md#41-presentation-commands)), so it works in every clock state and never touches the World or a host.
 
 ### 8.1 Labels
 A short text above an entity, for example `car 1042 · 8.3 m/s`, readable without selecting it.
@@ -319,7 +332,7 @@ struct label
 - **Bounds.** Labels are `screen_aligned`, so they're excluded from world bounds (§8.3).
 
 ### 8.2 Trails
-The recent path of an entity, as a line in world space. It shows where the shadow vehicle drifts from the recorded path (99 Q-08), and whether a perceived object's track jumps.
+The recent path of an entity, as a line in world space. It shows where a hosted vehicle went, and whether a perceived object's track jumps.
 
 ```cpp
 struct trail_settings
@@ -344,7 +357,7 @@ struct trail
 };
 ```
 
-- **Sampling** is generic and part of `scene`: at the end of each tick, after `update_transforms`, `scene::update_trails(time)` visits `view<node_reference, trail>`, appends the node's world origin when it moved at least `minimum_spacing` from the last sample (or is the first one), and drops samples older than `duration_seconds`. A node that jumped this tick (§4.1) appends a sample with `starts_segment`, so a re-synchronised shadow vehicle doesn't draw a line across the jump. No tick, no sample: a paused scene keeps its trails.
+- **Sampling** is generic and part of `scene`: at the end of each tick, after `update_transforms`, `scene::update_trails(time)` visits `view<node_reference, trail>`, appends the node's world origin when it moved at least `minimum_spacing` from the last sample (or is the first one), and drops samples older than `duration_seconds`. A node that jumped this tick (§4.1) appends a sample with `starts_segment`, so a vehicle reset by its model doesn't draw a line across the jump. No tick, no sample: a paused scene keeps its trails.
   **As implemented** (task 10.12): `update_world_transforms` records the entities that jumped, and `end_tick` clears the set. Debug builds assert a second `update_trails` in one tick and one before the transforms are propagated. EnTT's signals fire per component, not per field, so they can't guard `trail::samples`: `update_trails` keeps each trail's sample count and checks that nothing else changed it since its last call (§9.2). The sample count in the statistics follows what's there.
 - **Rendering.** The trail is in world space, so its mesh must not move with the entity. The representation gives each trailed entity a helper entity at the world root, under `helpers` (named `<name> trail`, hidden from the scene tree), with line meshes in world coordinates in the `overlay` layer.
 - **Chunked meshes.** Rewriting the whole line every tick would create a new version of a large mesh each step. Instead, samples go into blocks of 128: completed blocks are immutable meshes, only the newest block is rewritten with `update_mesh` each tick, and consecutive blocks share their boundary sample so the line has no gaps. The oldest block is rewritten when samples expire from it and dropped when it's empty. That bounds the per-tick work to two small mesh updates per trail, whatever its length. Trail meshes count against the representation's geometry budget ([12 §9.1](12-workbench.md#91-geometry-budget-and-eviction)), with the same priority as belief geometry.
@@ -384,14 +397,14 @@ struct update_stamp
     update_time created;
     std::optional<update_time> pose;          // transform_update, vehicle_state
     std::optional<update_time> properties;    // entity_properties
-    std::optional<update_time> geometry;      // geometry_update, lidar_sweep
+    std::optional<update_time> geometry;      // geometry_update, lidar samples
     update_time latest() const noexcept;      // the newest of the four
 };
 ```
 
 - `scene_stream` stamps every message (§3.1). The inspector shows each kind as *"pose: 1.2 s ago (step 1234)"*, relative to the current simulation time, so it's clear whether an object is being tracked or was left behind.
 - **Staleness** (optional): with `representation.stale: { after_seconds: 2.0, categories: [object] }`, an entity whose `latest()` is older than `after_seconds` is drawn with a dimmed variant of its materials (opacity × 0.4, desaturated; one variant per material, created on first use and cached), and the scene tree shows a stale marker. It's evaluated once per tick over the listed categories.
-- **Off by default.** The Driver sends a `transform_update` only when a pose changes ([02 §5.8.2](02-communication.md#582-transform_update)), so a tracked object that stands still gets no updates and would look stale. Staleness is only meaningful for a Driver that refreshes its objects every step, for example through a property like `perception.confidence`. The stamps themselves are always kept and shown.
+- **Off by default.** A source sends a `transform_update` only when a pose changes ([02 §6.3](02-communication.md#63-transform_update)), so a tracked object that stands still gets no updates and would look stale. Staleness is only meaningful for a host that refreshes its objects every step, for example through a property like `perception.confidence`. The stamps themselves are always kept and shown.
 
 ### 8.5 Scene statistics
 ```cpp
@@ -457,14 +470,14 @@ namespace avis::scene
 {
     using entity = entt::entity;                         // runtime only; never stored across runs or sent anywhere
 
-    // identity.id: the Driver's entity_id (02 §5.7) for streamed entities; helpers use source 0xFF in bits 63–56
+    // identity.id: the streamed entity_id (02 §5.7) for streamed entities; helpers use source 0xFF in bits 63–56
     using object_id = std::uint64_t;
     inline constexpr std::uint64_t helper_source = 0xFF;
     constexpr bool is_helper(object_id id) noexcept { return (id >> 56) == helper_source; }
 
-    // the Driver's entity categories (02 §5.8.1), plus helpers
-    enum class entity_category : std::uint8_t { group, vehicle, sensor, object, geometry, helper };
-    inline constexpr std::size_t entity_category_count = 6;
+    // the streamed entity categories (02 §6.2), plus world tiles and helpers
+    enum class entity_category : std::uint8_t { group, vehicle, actor, sensor, object, geometry, route, world_tile, helper };
+    inline constexpr std::size_t entity_category_count = 9;
 
     struct color                                         // linear RGBA; conversions from the protocol's sRGB u8x4
     {
@@ -535,14 +548,14 @@ Plain aggregates in `avis::scene::components`, one header per group, with the fi
 | `components/rendering.h` | `mesh`, `material`, `render_options`, `visibility`, `light` |
 | `components/vehicle.h` | `vehicle`, `vehicle_state` |
 | `components/sensor.h` | `sensor`, `sensor_kind` |
-| `components/driver.h` | `driver_entity`, `display_shape`, `properties`, `property_value`, `belief_geometry`, `lidar_points` |
+| `components/driver.h` | `streamed_entity`, `display_shape`, `properties`, `property_value`, `belief_geometry`, `lidar_points` |
 | `components/viewing.h` | `label`, `label_style`, `trail`, `trail_settings`, `trail_sample`, `update_stamp`, `update_time` (§8) |
 
 Additions beyond the table of §3:
-- **`identity::category`** is set for every entity (helpers get `helper`), so statistics, visibility per category and the tree don't need `driver_entity` to know it.
+- **`identity::category`** is set for every entity (helpers get `helper`), so statistics, visibility per category and the tree don't need `streamed_entity` to know it.
 - **`represents`** marks a helper entity that the representation created for another entity: a box's edges, a label, a trail. Picking a helper selects its owner (`scene::selection_target`, §9.5), and the tree hides entities with `represents`. Each helper keeps its own `identity` in the helper range, so every `render_instance::object_id` stays unique and the renderer's per-object history (motion vectors) never mixes two instances.
-- **`property_value`** is `std::variant<bool, std::int64_t, double, std::string, Eigen::Vector3d>`, the five types of [02 §5.7](02-communication.md#57-common-types). `properties` keeps insertion order: `std::vector<property_entry>` with `{ std::string key; property_value value; std::string unit; }` and a sorted index for lookups by key.
-- **Flags** use `avis::flags<E>` (`avis/enum_flags.h`): `render_options::flags` is `avis::flags<instance_flags>`, `driver_entity::flags` is `avis::flags<driver_entity_flags>`.
+- **`property_value`** is `std::variant<bool, std::int64_t, double, std::string, Eigen::Vector3d>`, the five types of [02 §6.1](02-communication.md#61-common-types). `properties` keeps insertion order: `std::vector<property_entry>` with `{ std::string key; property_value value; std::string unit; }` and a sorted index for lookups by key.
+- **Flags** use `avis::flags<E>` (`avis/enum_flags.h`): `render_options::flags` is `avis::flags<instance_flags>`, `streamed_entity::flags` is `avis::flags<streamed_entity_flags>`.
 
 ```cpp
 namespace avis::scene
@@ -557,10 +570,10 @@ namespace avis::scene
         history_invalid = 1 << 5      // set by make_snapshot only: no previous_world yet (§6.3)
     };
     enum class draw_layer : std::uint8_t { world, overlay, overlay_on_top };
-    enum class driver_entity_flags : std::uint16_t { primary = 1 << 0, pickable = 1 << 1, hidden_by_default = 1 << 2 };
+    enum class streamed_entity_flags : std::uint16_t { primary = 1 << 0, pickable = 1 << 1, hidden_by_default = 1 << 2 };
 }
 ALLOW_FLAGS_FOR_ENUM(avis::scene::instance_flags)
-ALLOW_FLAGS_FOR_ENUM(avis::scene::driver_entity_flags)
+ALLOW_FLAGS_FOR_ENUM(avis::scene::streamed_entity_flags)
 ```
 
 **As implemented** (task 10.7): these enums, with `light_kind` and `render_layer_mask` (the visibility toggles' bits), are in `scene/flags.h`. `trail::samples` is a `std::deque`, whose move constructor isn't `noexcept` on MSVC, so `trail` is the one component that isn't nothrow-move-constructible.
@@ -889,9 +902,9 @@ namespace avis::scene
 ```
 
 - **Assets and components.** `scene` connects EnTT's signals for `mesh` and `material`: emplacing or replacing one retains its handles and releases the previous ones, and removing it or destroying its entity releases them (§2). Code that creates an asset holds its own reference until it calls `release`.
-- **Unit scale.** `set_local` on an entity with `driver_entity` asserts in debug builds when the scale isn't 1 (§4.3).
+- **Unit scale.** `set_local` on an entity with `streamed_entity` asserts in debug builds when the scale isn't 1 (§4.3).
 - **`clear`** destroys every entity, including helpers; the Workbench recreates its helpers after it. Trails and update stamps go with their entities.
-- **`find`** and the id index cover every entity with an `identity`. `destroy_entity` and `clear` remove the ids, and the returned `destroyed_entity` list carries them, so the Workbench's `driver_entity_index` can drop them without looking them up first.
+- **`find`** and the id index cover every entity with an `identity`. `destroy_entity` and `clear` remove the ids, and the returned `destroyed_entity` list carries them, so the Workbench's `streamed_entity_index` can drop them without looking them up first.
 
 **As implemented** (tasks 10.9–10.12):
 - **Shadow copies.** EnTT's `on_update` runs after the new value is stored, so it can't hand over the previous handles. `scene` keeps the handles each entity's `mesh` and `material` retained in two private storages, and releases those on replace, patch, remove or destroy. `replace` and `patch` stay allowed.
@@ -1053,8 +1066,8 @@ namespace avis::scene
 ## 10. Testing
 - Scene graph: create/destroy subtree, reparent with keep-world (exact with uniform scale, closest TRS with a warning otherwise), cycle rejection, dirty propagation correctness (comparison against brute-force recomputation), generation checks on stale handles.
 - Transforms: `T · R · S` composition against a hand-computed matrix (the order fix of §4.1). A discontinuity on a parent gives `world_previous == world_current` for it and its whole subtree in the next snapshot, and normal interpolation the tick after.
-- Scene: `destroy_entity` returns the whole subtree; `find(id)` works for Driver entities and helpers and fails after destruction; destroying an entity releases its mesh and material handles (asset refcounts); debug builds assert on a non-unit scale on a Driver entity's node.
-- Driver mapping (§3.1, tested with the Workbench, 12), on a scripted message sequence: create, transform, vehicle state, properties, geometry and lidar messages produce the expected components; deleting a vehicle removes it, its sensors and their index entries.
+- Scene: `destroy_entity` returns the whole subtree; `find(id)` works for streamed entities and helpers and fails after destruction; destroying an entity releases its mesh and material handles (asset refcounts); debug builds assert on a non-unit scale on a streamed entity's node.
+- Stream mapping (§3.1, tested with the Workbench, 12), on a scripted message sequence: create, transform, vehicle state, properties, geometry and lidar messages produce the expected components; deleting a vehicle removes it, its sensors and their index entries.
 - Snapshot building: instances come out in stable `identity` order across structural changes; each mesh and material appears once in `meshes`/`materials`; `world_previous` is the previous tick's transform, and an entity created this tick has `history_invalid`.
 - Interface: every public scene header compiles on its own and pulls in no `<windows.h>`, fastgltf or WIC header; the components are default-constructible and nothrow-movable (`static_assert`s); writing a scene-owned component (§9.2) from outside `scene` asserts; the tick order of §9.6 is asserted (`make_snapshot` after a change without a transform update, `end_tick` twice); a second concurrent `acquire` on the snapshot buffer asserts.
 - Snapshot buffer: a concurrency stress test with a writer at 1 kHz and a reader at 240 Hz under TSAN-like checking (Visual Studio's `/fsanitize=address`, plus a custom invariant checker), with no torn reads. As implemented, the invariant checker is the test itself: every instance carries its snapshot's `publish_sequence`, and the reader checks that they match and never go backwards, in every build.

@@ -23,19 +23,19 @@ cmake/
 external/CMakeLists.txt         # vendored dependencies (EXCLUDE_FROM_ALL)
 lib/avis/CMakeLists.txt         # AVIS_LIB: the single Avis library target (all library features)
 apps/workbench/CMakeLists.txt  # AVIS_WORKBENCH (Qt, AVIS_LIB)
-apps/driver/CMakeLists.txt      # AVIS_DRIVER (AVIS_LIB, Jolt)
-include/avis/driver_sdk/        # AVIS_DRIVER_SDK: header-only INTERFACE target for plug-ins
-apps/driver/plugins/*/          # example plug-ins (SHARED libraries)
+apps/world/CMakeLists.txt       # AVIS_WORLD (AVIS_LIB, AVIS_WORKBENCH_RENDERING from milestone 2)
+apps/driver_host/CMakeLists.txt # AVIS_DRIVER_HOST (AVIS_LIB; models built in)
 apps/stepper/CMakeLists.txt     # AVIS_STEPPER (headless lockstep CLI for tests, AVIS_LIB)
+apps/shared/shader_loading/CMakeLists.txt  # AVIS_SHADER_LOADING (shader manifest parser, AVIS_LIB + yaml-cpp)
 tests/CMakeLists.txt            # AVIS_TESTS (Catch2)
 ```
 
 ### 2.1 Library targets
-All Avis library features build into **one CMake target, `AVIS_LIB`** (a static library defined in `lib/avis/CMakeLists.txt`). There are no per-feature sub-targets or object libraries. Features are separated by **namespace and directory**, not by CMake target.
+All Avis library features build into **one CMake target, `AVIS_LIB`** (a static library defined in `lib/avis/CMakeLists.txt`). Within it there are no per-feature sub-targets or object libraries; the applications' component object libraries (§2.1.1) are separate targets. Features are separated by **namespace and directory**, not by CMake target.
 
-`AVIS_LIB` links: stdexec, asio, spdlog, zenoh-cpp/zenoh-c, EnTT, Eigen, fastgltf, yaml-cpp, xxHash, D3D12MemoryAllocator, `d3d12.lib`, `dxgi.lib`, `dxguid.lib`. Public include directory: `include/`. Dependencies no public header includes are `PRIVATE`: D3D12MemoryAllocator (and through it `d3d12.lib`, `dxgi.lib`, `dxguid.lib`), fastgltf, yaml-cpp. A static library's private dependencies still reach the executables as link-only ones. `AVIS_TESTS` links them directly where white-box tests include private headers (`lib/avis/rhi/d3d12/` needs D3D12MemoryAllocator).
+`AVIS_LIB` links: stdexec, asio, spdlog, zenoh-cpp/zenoh-c, EnTT, Eigen, fastgltf, simdjson (for Avis's glTF extensions, 08 §5), yaml-cpp, xxHash, D3D12MemoryAllocator, `d3d12.lib`, `dxgi.lib`, `dxguid.lib`. Public include directory: `include/`. Dependencies no public header includes are `PRIVATE`: D3D12MemoryAllocator (and through it `d3d12.lib`, `dxgi.lib`, `dxguid.lib`), fastgltf, simdjson, yaml-cpp. A static library's private dependencies still reach the executables as link-only ones. `AVIS_TESTS` links them directly where white-box tests include private headers (`lib/avis/rhi/d3d12/` needs D3D12MemoryAllocator).
 
-spdlog is linked `PUBLIC`, because `include/avis/log.h` exposes `spdlog::logger`. yaml-cpp and fastgltf are linked `PRIVATE`: no public Avis header includes them, so applications and tests don't inherit their include paths. An application that parses its own YAML (`workbench.yaml`, `driver.yaml`, [01 §7](01-system-architecture.md#7-configuration)) links `yaml-cpp::yaml-cpp` itself. In the Workbench only the application target does (its `configuration/`, `shaders/` and `fonts/` readers, compiled by the tests too); its Qt-free libraries (rendering, representation, simulation) take loaded settings, and a configure-time check rejects a yaml-cpp link there.
+spdlog is linked `PUBLIC`, because `include/avis/log.h` exposes `spdlog::logger`. yaml-cpp and fastgltf are linked `PRIVATE`: no public Avis header includes them, so applications and tests don't inherit their include paths. An application that parses its own YAML (`workbench.yaml`, `world.yaml`, `driver_host.yaml`, [01 §7](01-system-architecture.md#7-configuration)) links `yaml-cpp::yaml-cpp` itself. In the Workbench only the application target does (its `configuration/` and `fonts/` readers, compiled by the tests too), and `AVIS_SHADER_LOADING` does for the shader manifest ([12 §10](12-workbench.md#10-shader-loading)); its Qt-free libraries (rendering, representation, simulation) take loaded settings, and a configure-time check rejects a yaml-cpp link there.
 
 | Feature | Namespace | Location | Document |
 |---|---|---|---|
@@ -43,11 +43,13 @@ spdlog is linked `PUBLIC`, because `include/avis/log.h` exposes `spdlog::logger`
 | Library runtime | `avis` | `include/avis/runtime.h` | [14](14-library-runtime.md) |
 | Thread pool, parallel scheduler backend (independent) | `avis::threading` | `include/avis/threading/` | [06](06-thread-pool.md), [15](15-parallel-scheduler.md) |
 | Async IO | `avis::io` | `include/avis/io/` | [07](07-io-layer.md) |
-| Networking (Zenoh wrapper, framing, protocol messages) | `avis::network`, `avis::network::protocol` | `include/avis/network/` | [02](02-communication.md) |
-| Simulation time, clock state, scenario model | `avis::simulation` | `include/avis/simulation/` | [03](03-simulation-core.md), [04](04-scenario-and-dataset.md) |
-| Sequence-pack readers (used by the Driver only) | `avis::dataset` | `include/avis/dataset/` | [04 §4](04-scenario-and-dataset.md#4-sequence-pack-format) |
+| Networking (Zenoh wrapper, framing, protocol messages, sensor payload codecs) | `avis::network`, `avis::network::protocol` | `include/avis/network/` | [02](02-communication.md), [02a](02a-world-host-protocol.md) |
+| Frames, datum, quadtree, anchors | `avis::geo` | `include/avis/geo/` | [04a §4](04a-mesh-world.md#4-avisgeo) |
+| World asset pack reader | `avis::world_asset` | `include/avis/world_asset/` | [04a §6](04a-mesh-world.md#6-world-asset-pack) |
+| Simulation time, clock state, run-file model, parameter schemas | `avis::simulation` | `include/avis/simulation/` | [03](03-simulation-core.md), [04](04-scenario-and-dataset.md) |
+| Sequence-pack readers (used by the World and tests) | `avis::dataset` | `include/avis/dataset/` | [04 §4](04-scenario-and-dataset.md#4-sequence-pack-format) |
 | Scene, components, scene graph, assets, snapshots | `avis::scene`, `avis::scene::components` | `include/avis/scene/` | [08](08-scene-management.md) |
-| RHI (public API; D3D12 implementation private) | `avis::rhi` (`avis::rhi::d3d12` internal) | `include/avis/rhi/`, `lib/avis/rhi/d3d12/` | [09](09-rhi.md) |
+| RHI (public API; D3D12 implementation private), ray tracing | `avis::rhi` (`avis::rhi::d3d12` internal) | `include/avis/rhi/`, `lib/avis/rhi/d3d12/` | [09](09-rhi.md), [19](19-rhi-ray-tracing.md) |
 | Render graph | `avis::graphics` | `include/avis/graphics/` | [10](10-render-graph.md) |
 
 Sources mirror the headers under `lib/avis/<feature>/`.
@@ -55,21 +57,23 @@ Sources mirror the headers under `lib/avis/<feature>/`.
 ### 2.1.1 Other targets
 | Target | Kind | Namespace | Links | Document |
 |---|---|---|---|---|
-| `AVIS_WORKBENCH` | executable | `avis::workbench` | `AVIS_LIB`, Qt | [12](12-workbench.md), [11](11-renderer.md) |
-| `AVIS_DRIVER` | executable | `avis::driver` | `AVIS_LIB`, Jolt, `AVIS_DRIVER_SDK` | [05](05-driver.md) |
+| `AVIS_WORKBENCH` | executable | `avis::workbench` | `AVIS_LIB`, `AVIS_SHADER_LOADING`, Qt | [12](12-workbench.md), [11](11-renderer.md) |
+| `AVIS_WORLD` | executable | `avis::world` | `AVIS_LIB`, `AVIS_SHADER_LOADING`; `AVIS_WORKBENCH_RENDERING` for camera sensors | [05](05-world.md) |
+| `AVIS_SHADER_LOADING` | static library (applications only) | `avis::shader_loading` | `AVIS_LIB`, yaml-cpp | [12 §10](12-workbench.md#10-shader-loading) |
+| `AVIS_DRIVER_HOST` | executable | `avis::driver_host` (models in `avis::driver_host::models::*`) | `AVIS_LIB` | [05a](05a-driver-host.md) |
 | `AVIS_STEPPER` | executable (headless test CLI) | `avis::stepper` | `AVIS_LIB` | §6 |
-| `AVIS_DRIVER_SDK` | header-only `INTERFACE` | C ABI (`avis_` prefix), `avis::sdk` (C++ wrapper) | — | [05 §5](05-driver.md#5-plug-in-sdk) |
-| `AVIS_PLUGIN_EXAMPLE_*` | `SHARED` | plug-in specific | `AVIS_DRIVER_SDK` only | [05 §5.7](05-driver.md#57-example-plug-ins) |
-| `AVIS_TESTS` | executable | test code | `AVIS_LIB`, Catch2 | §6 |
+| `AVIS_TESTS` | executable | test code | `AVIS_LIB`, `AVIS_WORKBENCH_RENDERING`, Catch2; the World's and Driver Host's components through object libraries of their apps | §6 |
 
-**Why the SDK isn't part of `AVIS_LIB`:** plug-ins only need the C header and must **not** link the Avis library (D-06: any compiler, any language). `AVIS_DRIVER_SDK` contains no compiled code. It just exposes `include/avis/driver_sdk/` as an include path, and it's the one CMake target outside `AVIS_LIB` that has headers under `include/avis/`.
+**No plug-in SDK.** Driving models are compiled into the Driver Host (D-217), so the iteration-1 `AVIS_DRIVER_SDK` and `AVIS_PLUGIN_EXAMPLE_*` targets are gone. A model is a directory under `apps/driver_host/models/` added to `AVIS_DRIVER_HOST`'s sources; the registry collects it ([05a §3](05a-driver-host.md#3-model-registry)).
+
+**Testable applications.** `AVIS_WORLD` and `AVIS_DRIVER_HOST` each build their components as an object library (`AVIS_WORLD_COMPONENTS`, `AVIS_DRIVER_HOST_COMPONENTS`) that the executable and `AVIS_TESTS` link, as the Workbench does with its Qt-free libraries, so components are tested against the fakes of §6 without the executable's `main`.
 
 ### 2.2 Options
 Options declared in the root `CMakeLists.txt`. Each component has an *include* switch (are its targets generated at all) and a *build* switch (are they part of the default `all` build):
 
 | Option | Default | Effect |
 |---|---|---|
-| `AVIS_INCLUDE_APPS` | ON | Generates the application targets (`add_subdirectory(apps)`): the subdirectories listed in `apps/CMakeLists.txt`. Today that's only `workbench`; the Driver, stepper and example plug-ins are added there as they're built. |
+| `AVIS_INCLUDE_APPS` | ON | Generates the application targets (`add_subdirectory(apps)`): the subdirectories listed in `apps/CMakeLists.txt`. Today that's only `workbench`; the World, the Driver Host and the stepper are added there as they're built. |
 | `AVIS_BUILD_APPS` | ON | Builds the application targets by default. If OFF, the targets are generated but built only on request. **Declared but not wired up yet:** nothing reads it. |
 | `AVIS_INCLUDE_TESTS` | ON | Generates `AVIS_TESTS` (`add_subdirectory(tests)`) |
 | `AVIS_BUILD_TESTS` | **OFF** | Builds the unit tests by default. **Declared but not wired up yet:** nothing reads it, so the tests build whenever `AVIS_INCLUDE_TESTS` is ON. |
@@ -85,10 +89,10 @@ Planned options, not in `CMakeLists.txt` yet:
 | `AVIS_SHADER_DEBUG` | ON in Debug | `-Zi -Qembed_debug -Od` for DXC (§3) |
 | `AVIS_ENABLE_ASAN` | OFF | `/fsanitize=address` on Avis targets |
 
-There are no per-application switches: the Workbench, Driver, stepper and example plug-ins are all covered by `AVIS_INCLUDE_APPS` / `AVIS_BUILD_APPS`.
+There are no per-application switches: the Workbench, World, Driver Host and stepper are all covered by `AVIS_INCLUDE_APPS` / `AVIS_BUILD_APPS`.
 
 ## 3. Shader build pipeline
-`avis_add_shaders(TARGET <target> SOURCES <files> OUTPUT_DIRECTORY <directory> [DEFINES …] [INCLUDE_DIRECTORIES …])`. Shaders are application data: the Workbench calls it with `OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/data/shaders/workbench` and `INCLUDE_DIRECTORIES data/shaders/workbench/include` ([11 §13](11-renderer.md#13-shaders-location-and-build)). The Avis library contains no shaders.
+`avis_add_shaders(TARGET <target> SOURCES <files> OUTPUT_DIRECTORY <directory> [DEFINES …] [INCLUDE_DIRECTORIES …])`. Shaders are application data: the Workbench calls it with `OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/data/shaders/workbench` and `INCLUDE_DIRECTORIES data/shaders/workbench/include` ([11 §13](11-renderer.md#13-shaders-location-and-build)). The World calls it for its lidar shaders (`data/shaders/world/`, [19 §4](19-rhi-ray-tracing.md#4-use-in-shaders)) and deploys a copy of the renderer's shaders for camera sensors. The Avis library contains no shaders.
 - Each `.hlsl` file declares its entry points in a header comment, parsed by the CMake function:
   ```hlsl
   // @avis-shader entry=main stage=cs
@@ -120,7 +124,8 @@ There are no per-application switches: the Workbench, Driver, stepper and exampl
 ## 4. Dependency management
 - Vendored sources live in `external/<name>-<version>/` with pinned versions. Each gets an entry in `external/README.md` with its version, licence and upstream URL.
 - **zenoh-c** needs Rust to build from source. Iteration 1 vendors the **prebuilt release** of zenoh-c (DLL + import lib + headers) plus header-only **zenoh-cpp**. The DLL is copied next to the executables by a post-build step.
-- **Jolt** is built from source with `CROSS_PLATFORM_DETERMINISTIC=ON`, `DOUBLE_PRECISION=OFF`, and the floating-point exception checks turned off in release. Single precision works because the Driver hands Jolt only coordinates relative to the run origin ([05 §3.3](05-driver.md#33-shadow-vehicle)).
+- **Jolt is no longer a dependency** (D-211): Avis ships no physics engine. **H3** is unused and is removed from `external/` (D-203).
+- **QOI** is implemented in `avis::network` from its one-page specification; nothing is vendored.
 - **xxHash** is vendored, built as a static library through upstream's CMake (`xxHash::xxhash`), and used for every xxh3 hash on the C++ side, so C++ and the Python tools (`xxhash` package) produce identical values. The shader manifest's hashes are computed in Python by `dt shader-manifest` (§3).
 - **CRC-32** (IEEE 802.3 polynomial, as `zlib.crc32` in Python) for the `.avs` record index is a small table-driven function in `AVIS_LIB` (`include/avis/dataset/crc32.h`). It needs no dependency.
 - **fastgltf** brings simdjson. That JSON parser is internal to glTF loading (glTF is a JSON format) and isn't used for any Avis file format: Avis's own files are YAML or binary.
@@ -128,7 +133,7 @@ There are no per-application switches: the Workbench, Driver, stepper and exampl
   - Options: `FASTGLTF_COMPILE_AS_CPP20=ON`, `FASTGLTF_ENABLE_INSTALL=OFF`; tests, examples and docs stay off (their defaults).
 - **spdlog** is built as a compiled static library (`spdlog::spdlog`) with `SPDLOG_USE_STD_FORMAT=ON`, so Avis uses `std::format` only and the bundled fmt isn't compiled. `SPDLOG_INSTALL=OFF`, `SPDLOG_BUILD_EXAMPLE=OFF`.
 - **yaml-cpp** is built as a static library (`yaml-cpp::yaml-cpp`) with `YAML_CPP_BUILD_TOOLS=OFF`, `YAML_CPP_BUILD_CONTRIB=OFF`, `YAML_CPP_BUILD_TESTS=OFF`, `YAML_CPP_INSTALL=OFF`, `YAML_CPP_FORMAT_SOURCE=OFF`, `YAML_BUILD_SHARED_LIBS=OFF`. `YAML_MSVC_SHARED_RT` stays `ON` (`/MD`), matching the rest of the build.
-- Third-party option values are set in `external/CMakeLists.txt` right before the matching `add_subdirectory`, as is already done for Eigen, EnTT and H3.
+- Third-party option values are set in `external/CMakeLists.txt` right before the matching `add_subdirectory`, as is already done for Eigen and EnTT.
 - **Configure-time downloads that remain.** A fresh configure still needs the network: `external/stdexec`'s own `CMakeLists.txt` downloads `RAPIDS.cmake` and `execution.bs` with `file(DOWNLOAD)` and pulls rapids-cmake, CPM and icm, and Catch2 comes through `FetchContent` (§6). Once a build folder is populated, re-configuring with `-DFETCHCONTENT_FULLY_DISCONNECTED=ON` works offline. A fully offline fresh configure needs Catch2 vendored and stdexec added through a plain `INTERFACE` target instead of its own CMake project.
 - Qt is deployed with the existing `WinDeployQT.cmake`.
 - Python tools use `uv` lockfiles (`uv.lock`), with one project per tool under `tools/`.
@@ -136,9 +141,9 @@ There are no per-application switches: the Workbench, Driver, stepper and exampl
 ## 5. Python tools
 | Tool | Path | Purpose |
 |---|---|---|
-| `kitti360-pack` | `tools/kitti360-pack` | Raw KITTI-360 → sequence pack ([04 §5](04-scenario-and-dataset.md#5-packer-tool-toolskitti360-pack)) |
-| `avis-pack-inspect` | `tools/kitti360-pack` (second entry point) | Print the manifest, verify hashes, dump records, export a frame to PNG/PLY for checking |
-| `data-trace` | `tools/data-trace` (existing) | Data tracing utility; `dt shader-manifest` writes the shader manifest during the build (§3); `dt font-atlas` bakes the label font into `data/assets/fonts/labels*.png` plus glyph metrics at 1× and 2× ([08 §8.1](08-scene-management.md#81-labels)), run by hand when the font or glyph set changes (`uv run --group fonts dt font-atlas`: Pillow and uharfbuzz are in the `fonts` dependency group), with the output checked in |
+| `data-trace` | `tools/data-trace` (existing) | Packing recordings into sequence packs with the ingest adapters (`kitti360`, `raw_files`) and the canonical recording ([04 §5](04-scenario-and-dataset.md#5-packer-and-ingest-toolsdata-trace), [04b §2](04b-world-conversion.md#2-ingest)); `dt shader-manifest` writes the shader manifest during the build (§3); `dt font-atlas` bakes the label font ([08 §8.1](08-scene-management.md#81-labels)) |
+| `world-builder` | `tools/world-builder` | The conversion of a canonical recording into a world asset pack: plan step, stages, pack writer, the `avis_world.geo` twin of `avis::geo` ([04b](04b-world-conversion.md)). Heavy dependencies (Open3D or VDBFusion, GTSAM, KISS-ICP, pyproj, segmenters) are allowed here only (D-254). |
+| `avis-pack-inspect` | `tools/data-trace` (second entry point) | Print a pack's or world asset pack's manifest, verify hashes, dump records, export a frame or tile to PNG/PLY/glTF for checking |
 | `avis-hashdiff` | `tools/avis-hashdiff` | Compare two `--record-hashes` outputs and report the first diverging step (determinism checks) |
 
 Tools follow the existing `data-trace` layout (`pyproject.toml`, `src/<package>`, `tests/`, `uv_build` backend) and use `pytest`. They're not embedded in the applications (idea.md: no scripting role).
@@ -146,24 +151,28 @@ Tools follow the existing `data-trace` layout (`pyproject.toml`, `src/<package>`
 ## 6. Testing strategy
 | Level | Scope | Tooling |
 |---|---|---|
-| Unit | runtime, thread pool, parallel scheduler backend, IO, FSM, virtual clock, scene graph, snapshot buffer, render-graph compiler (null RHI), serializer, scenario validation, sequence-pack readers | Catch2, `AVIS_TESTS` |
+| Unit | runtime, thread pool, parallel scheduler backend, IO, FSM, virtual clock, scene graph, snapshot buffer, render-graph compiler (null RHI), serializer, scenario validation, sequence-pack readers, the KTX2 reader (valid BC7/BC5/BC4 files with mips; refused supercompressed, Basis Universal and truncated ones) | Catch2, `AVIS_TESTS` |
 | GPU integration | RHI resource and barrier smoke tests, small render-graph executions with readback, GTAO/TAA shader unit tests on synthetic inputs | Catch2 tag `[gpu]`, skipped when the capability gate fails |
 | Golden image | Render a fixed scenario frame (fixed camera, TAA off, fixed exposure) and compare to a reference PNG with a perceptual threshold (FLIP/PSNR). The golden images are produced with the renderer's own screenshot capture (11 §12.1), so that path is exercised too. | `[gpu][golden]`, references in `tests/data/golden/` |
 | Screenshot | The viewport capture equals a direct readback of `ldr_color` byte for byte; a custom-resolution capture has the requested size, its 8-sample accumulation is stable across runs, and its mean luminance matches the viewport capture within a tolerance; the PNG text chunks hold the expected metadata; requests over the size or VRAM limit are refused with a message | `[gpu]` |
-| Protocol | Workbench lockstep coordinator and scene stream ↔ a mock Driver in-process, over a Zenoh loopback session: scouting and `describe`, `connect` (including `busy`), retries with stream re-publication, out-of-order, stream messages arriving before the reply or missing (`stream_incomplete`), liveliness loss. **Inactivity timeout:** a mock step that computes for 20 s while sending heartbeats doesn't pause (busy notice shown); a mock publish that trickles a 30 MB step over 10 s doesn't pause; a mock Driver that goes silent mid-step pauses with `unresponsive` after `communication_timeout`; a late result after that pause is committed by *Retry* without re-executing the step. | Catch2 |
-| Determinism | Run a scenario headless twice (Driver + a headless "stepper" CLI that speaks the Workbench protocol) and compare `--record-hashes` output | CTest script + `avis-hashdiff` |
-| Plug-in fault | A test plug-in that throws, returns errors, dereferences null, returns malformed outputs, or sleeps, to confirm Driver fault reporting and Workbench pause behaviour. After an SEH fault the module is reported in `pinned_plugins[]` and its file stays locked. | CTest |
-| Plug-in workflow | (1) **Unload before rebuild:** with no run loaded, a plug-in DLL can be overwritten; after `load` it's locked; after `unload` it can be overwritten again; the next `load` runs the new build. (2) **Rescan:** a DLL added, changed or removed under the search path shows up in `rescan` and in the next `load` reply. (3) **Parameter schema:** valid parameters load with defaults merged; type, range and enum errors give `invalid_parameters` with the right paths; unknown keys give warnings; a malformed schema rejects the plug-in. (4) **Debug mode:** with `--debug`, a step that freezes the whole process (no heartbeats) for longer than `communication_timeout` and Zenoh's default lease completes without a pause or a disconnect. | CTest + stepper |
-| Plug-in ABI | `avis_plugin.h` compiled as C11 with MSVC and clang-cl (the `_Static_assert` layout checks must pass), the pure-C example plug-in loaded and stepped by the Driver, `AVIS_PLUGIN_ABI_FINGERPRINT` identical under MSVC and clang-cl, and test plug-ins with a different `api_version` (major or minor) or a different fingerprint rejected at scan time with the expected `rejected_plugins[]` reason | CTest |
-| Python | Packer on two synthetic mini-sequence fixtures, a **training** one (boxes and semantics) and a **test-split** one (sensor data and poses only), and a format round trip with the C++ reader (via a small C++ test executable). Checks: the reference timeline (`frames.avs`, per-stream timestamps relative to it, `step_count`, step 0 covering `(−Δt, 0]`); capabilities in the manifest; ground tiles (median per cell, hole filling up to 2 m, no-ground beyond, shared tile edges); `calibration.yaml` for pinhole and MEI cameras; and MEI `project` / `unproject` round trips against reference values computed with the KITTI-360 devkit formulas. | pytest + Catch2 |
-| Dataset capabilities | Loading `ground_truth_oracle` or `jolt_wheeled` on the test-split fixture fails with the expected diagnostic; `kinematic_bicycle` loads with a warning and follows the recorded height | CTest + stepper |
+| Protocol (Workbench ↔ World) | The lockstep coordinator and scene stream against a **fake World** in-process over a Zenoh loopback session: scouting and `describe` of Worlds and hosts, `connect` (including `busy`), the load order (World, then hosts, then step 0; `not_ready` before), retries with stream re-publication, `out_of_order`, per-source ranges and lidar ranges arriving before or after the reply, `stream_incomplete`, liveliness loss, `host_unresponsive` and a retry that re-sends only the silent host's phase. **Inactivity timeout:** a fake World that waits 20 s for a host while sending `world_status` doesn't pause; one that goes silent pauses after `communication_timeout`. | Catch2 |
+| Protocol (World ↔ host) | The World's host coordinator against a **fake host**, and the Driver Host's service against a fake World: two phases in order, host-index ordering of replies, cached phase results on retry, validation of reported states (`host_fault`), `register_vehicle` and `subscribe` only during load, refused privileged requests, `ideal_objects` request indices and published answers | Catch2 |
+| World components | The step executor with `fake_host_channel` and `recording_scene_sink` ([05 §2.2](05-world.md#22-components-and-dependencies)); the active-set rule; the CPU BVH and its tie-break; the `ground` rule (bridges, `no_ground`); contacts (tolerance, kerb, start/end events, drivable area); actor interpolation; sensor-model conformance (every registered model: same inputs → same bytes, effective-parameter reporting) | Catch2, `[gpu]` for lidar and cameras |
+| Model conformance | Every registered driving model against `fake_world`, twice with the same seed: the contract of [05a §2.1](05a-driver-host.md#21-narrow-interfaces-for-models) and bit-identical outputs; the parameter schema parses | Catch2 |
+| Determinism | Run a scenario headless twice (World + Driver Host + the stepper) and compare `--record-hashes` per process; camera and lidar hashes compared on the same GPU and driver only | CTest script + `avis-hashdiff` |
+| Model fault | A test model that throws, returns errors, dereferences null, reports a NaN pose or a time other than `t_k`, or sleeps: the Driver Host reports `host_fault`, the World pauses the run, the Workbench shows a marker; after an SEH fault the instance is abandoned and a reload creates a fresh one. **Debug mode:** with `--debug`, a host frozen longer than the timeouts and Zenoh's default lease completes without a pause. | CTest + stepper |
+| Geo | `avis::geo` and `avis_world.geo` against the shared golden vectors ([04a §4](04a-mesh-world.md#4-avisgeo)) | Catch2 + pytest |
+| Conversion | The world builder's degraded variants on a short KITTI-360 window, the plan step's fallbacks, determinism regardless of thread count, and C++ tests reading its output tiles and manifest ([04b §11](04b-world-conversion.md#11-configuration-and-testing-with-kitti-360-alone)) | pytest + Catch2 |
+| Python | Packer on synthetic mini-sequence fixtures (training and test split), blob files and lidar channels, rig files, and a format round trip with the C++ reader | pytest + Catch2 |
 
-A small **headless stepper** (`apps/stepper`, a CLI) implements the Workbench side of the lockstep protocol without UI or rendering. It's used for determinism tests and CI.
+**Synthetic test world.** `tests/data/worlds/synthetic/` is a small world asset pack ([04a §6](04a-mesh-world.md#6-world-asset-pack)) made for tests: a few leaf tiles in one anchor cell with road, a kerb, a wall, a bridge deck over a road and a hole in the mesh, two recorded actors and a stationary one, a route and two spawns. Every face has a class and a reflectivity, and each class a small procedural texture, so the manifest lists every capability (`textures`, `semantics`, `reflectivity`, `recorded_actors`, `stationary_actors`) and every sensor model can run on it ([02a §4.2](02a-world-host-protocol.md#42-sensor-models)). It's written by a world-builder test (`tools/world-builder/tests/test_synthetic_world.py`) from procedural geometry, so it needs no dataset, and checked in with its manifest hash; regenerating it must give the same bytes ([04b §10](04b-world-conversion.md#10-determinism-and-repeatable-builds)), which the test checks. The World's component and protocol tests, the `ground` and contact tests, the lidar tests ([19 §6](19-rhi-ray-tracing.md#6-testing)), the C++ pack-reader tests and the determinism test (§10) use it.
+
+A small **headless stepper** (`apps/stepper`, a CLI) implements the Workbench side of the protocol without UI or rendering: it binds a World and hosts, loads run files and steps them. It's used for determinism tests and CI.
 
 ## 7. Logging
-- **spdlog**, with named loggers per component: `core`, `io`, `network`, `rhi`, `graph`, `render`, `scene`, `simulation`, `ui`, `driver`, `plugin.<name>`.
-- Sinks: a rotating file (`logs/<application>-<date>.log`, 5 × 10 MiB), an MSVC debug output sink, a console sink (Driver), and a UI ring-buffer sink (Workbench log panel), which the application adds to every logger with `avis::log::add_output` at the configured levels.
-- The Driver additionally forwards `info` and above to Zenoh (`…/log`).
+- **spdlog**, with named loggers per component: `core`, `io`, `network`, `rhi`, `graph`, `render`, `scene`, `simulation`, `ui`, `world`, `world.sensors`, `driver_host`, `model.<name>`.
+- Sinks: a rotating file (`logs/<application>-<date>.log`, 5 × 10 MiB), an MSVC debug output sink, a console sink (World, Driver Host), and a UI ring-buffer sink (Workbench log panel), which the application adds to every logger with `avis::log::add_output` at the configured levels.
+- The World and the Driver Host additionally forward `info` and above to Zenoh (`…/log`), tagged with the step index.
 - Format: `[2026-10-16 14:03:22.123] [rhi] [warn] [t:avis-worker-3] message`.
 - Levels are configurable per logger in the app configuration.
 
@@ -196,7 +205,7 @@ float y;
 float z;
 ```
 
-This applies to local variables, struct and class members (including one-line C structs in the plug-in SDK), and function-scope statics. Function parameter lists aren't declarations in this sense. clang-tidy's `readability-isolate-declaration` check enforces it.
+This applies to local variables, struct and class members (including one-line C structs), and function-scope statics. Function parameter lists aren't declarations in this sense. clang-tidy's `readability-isolate-declaration` check enforces it.
 
 ### 9.2 No abbreviations in names
 Names are written out in full words: types, functions, variables, members, enumerators, namespaces, files, configuration keys and CLI flags. For example `description` not `desc`, `configuration` not `config`, `context` not `ctx`, `command_list` not `cl`, `simulation` not `sim`, `network` not `net`, `parameters` not `params`, `maximum`/`minimum` not `max`/`min`, `previous`/`current` not `prev`/`curr`, `source`/`destination` not `src`/`dst`, `delta_time` not `dt`, `synchronization` not `sync`, `information` not `info`.
@@ -240,6 +249,6 @@ GitHub Actions on `windows-2025` runners:
 3. Unit tests. Hosted runners have no GPU, so the RHI's device tests run on WARP (`AVIS_TEST_ADAPTER=warp`). The inbox WARP passes the RHI's capability gate on build 26200 ([09 §19.5](09-rhi.md#195-testing-hooks)); the runners' build 26100 is confirmed by the first CI run.
 4. Format and clang-tidy checks.
 5. `uv run pytest` for each tool.
-6. A determinism test with the stepper on the synthetic mini-sequence.
+6. CPU-only World and Driver Host tests: the `ground` rule, contacts, the protocol against fakes and the model conformance suite. GPU tests (DXR lidar, camera renders, and the determinism test with the stepper on the synthetic test world, §6) are tagged `[gpu]`, skipped on hosted runners and run on the developer's machine until a self-hosted GPU runner exists (D-303).
 
 A self-hosted GPU runner can be added later for `[gpu]` and golden-image tests, and for tests too slow on WARP or whose output differs from a hardware GPU.
