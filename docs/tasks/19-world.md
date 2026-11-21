@@ -1,0 +1,229 @@
+# Task 19 — World application
+
+| | |
+|---|---|
+| Milestone | **1** (the first end-to-end run): the World with GPU lidar (R2), `ideal_gnss_imu`, `ideal_objects`, `ground` and contacts (R3), `recorded_frames` for lidar, and `capture` for the sensor check. The rasterised camera and the far ring are milestone 2 ([task 22](22-milestone-2-cameras.md)). |
+| Design | [05 — World Application](../design/05-world.md); [02 §5, §7, §8](../design/02-communication.md#5-message-catalogue) (the Workbench-facing side), [02a](../design/02a-world-host-protocol.md) (the host-facing side), [04 §2.3](../design/04-scenario-and-dataset.md#23-world-setup) (world setup), [04a](../design/04a-mesh-world.md), [19](../design/19-rhi-ray-tracing.md), [03 §6](../design/03-simulation-core.md#6-determinism-rules). Decisions D-201, D-210, D-212, D-215, D-220 to D-226, D-229, D-236, D-243 to D-246, D-262, A-87, A-88, A-91 to A-94 ([99](../design/99-decisions-and-open-questions.md)). |
+| Namespace | `avis::world`, `avis::world::geometry`, `avis::world::sensors` |
+| Targets | `AVIS_WORLD` (executable `avis_world.exe`) and `AVIS_WORLD_COMPONENTS` (an object library with everything but `main`, linked by the executable and `AVIS_TESTS`, 13 §2.1.1); `apps/CMakeLists.txt` adds `world` |
+| New sources | `apps/world/` as in 05 §2: `main.cpp`, `world_configuration.*`, `world_root.*`, `world_service.*`, `step_executor.*`, `host_coordinator.*` (`host_channel.h`, `zenoh_host_channel.*`), `world_store.*`, `geometry/` (`bvh.*`, `two_level_bvh.*`, `ray_caster.*`, `ground_rule.*`), `actors.*`, `routes.*`, `contacts.*`, `sensors/` (`sensor_model.h`, `sensor_model_registry.*`, `acceleration_scene.*`, `raycast_mesh.*`, `ideal_gnss_imu.*`, `recorded_frames.*`, `sample_publisher.*`), `requests/` (`request_dispatcher.*`, `privilege_gate.*`, one handler per request), `world_state.*`, `scene_publisher.*` (`scene_sink.h`, `zenoh_scene_sink.*`), `record_hashes.*`, `crash_handler.*`<br>`data/shaders/world/lidar/` (HLSL), `data/world.yaml` |
+| Tests | `tests/world/`: `test_world_configuration.cpp`, `test_world_service.cpp`, `test_world_store.cpp`, `test_world_bvh.cpp`, `test_world_ground.cpp`, `test_world_load.cpp`, `test_world_actors.cpp`, `test_host_coordinator.cpp`, `test_step_executor.cpp`, `test_world_contacts.cpp`, `test_sensor_conformance.cpp`, `test_ideal_gnss_imu.cpp`, `test_raycast_mesh.cpp` (`[gpu]`), `test_world_requests.cpp`, `test_ideal_objects.cpp`, `test_scene_publisher.cpp`; helpers `tests/world/fake_host_channel.*`, `recording_scene_sink.*` |
+| Prerequisites | [Task 7](07-graphics-frames-and-transfers.md) (`gpu_completion_thread`, upload and readback queues), [Task 8](08-graphics-shaders-and-pipelines.md) (shader library, pipeline cache, `avis_add_shaders`), `AVIS_SHADER_LOADING` (task 11), [Task 13](13-network.md) (network, catalogues, fake host), [Task 14](14-simulation-core.md) (time helpers, seeds), [Task 15](15-scenario.md) (world setup, parameter schema), [Task 16](16-geo-and-world-assets.md) (geo, pack reader, tiles, actors, routes, dataset readers), [Task 17](17-rhi-ray-tracing.md) (ray tracing), and the synthetic test world of [task 18.9](18-world-builder.md) |
+
+The World owns the simulation (05 §1): on each `step k` it moves the recorded actors to `t_k`, has every host `advance` its vehicle, validates and places the vehicles, checks contacts and the drivable area, composes state `k`, produces the subscribed sensor samples, has every host `observe`, publishes its scene stream and replies with one `step_result`. Between and during the phases it answers world services and privileged requests from immutable composed states. It's a headless console application that needs a GPU with DXR 1.1.
+
+The design is a composition of small components behind interfaces they own (05 §2.2), so this task builds and tests each one against fakes before the executable puts them together: the step executor against `fake_host_channel` and `recording_scene_sink`, the request handlers against a composed state, the sensors through one conformance suite.
+
+**Not in this task.**
+- `rasterized_camera`, the far ring at coarse LODs, the renderer's sensor views, camera `capture` and camera recorded frames (task 22).
+- The Driver Host (task 20) and the Workbench's side (task 12 Part B). The headless stepper and the cross-process determinism tests (task 21).
+
+```mermaid
+flowchart LR
+    w1[19.1 Skeleton,<br/>configuration] --> w2[19.2 world_root,<br/>RHI, shaders]
+    w1 --> w3[19.3 Service,<br/>state machine]
+    w2 --> w4[19.4 World store]
+    w4 --> w5[19.5 CPU BVH,<br/>ground rule]
+    w3 --> w6[19.6 Load, register,<br/>subscribe]
+    w5 --> w6
+    w6 --> w7[19.7 Actors, routes,<br/>spawns]
+    w3 --> w8[19.8 Host coordinator]
+    w7 --> w9[19.9 Step executor]
+    w8 --> w9
+    w5 --> w10[19.10 Contacts,<br/>drivable area]
+    w9 --> w11[19.11 Sensor interface,<br/>ideal_gnss_imu]
+    w10 --> w9
+    w11 --> w12[19.12 Acceleration scene,<br/>raycast_mesh]
+    w11 --> w13[19.13 Sample publishing,<br/>recorded_frames]
+    w5 --> w14[19.14 Requests]
+    w9 --> w15[19.15 World state,<br/>scene publisher]
+    w12 --> w16[19.16 Faults, hashes,<br/>logs, docs]
+    w13 --> w16
+    w14 --> w16
+    w15 --> w16
+```
+
+**Order.** Three strands after 19.1: the GPU side (19.2, 19.12), the network side (19.3, 19.6, 19.8), and the CPU world (19.4, 19.5, 19.7, 19.10). The step executor (19.9) joins them; until 19.12 it runs with `ideal_gnss_imu` only. The shared-memory spike (task 13.6) comes before 19.13.
+
+## Conventions for this task
+- **Dependency direction** (05 §2.2). Components depend on interfaces they own or that sit below them, never on Zenoh, the RHI device or each other's internals; only `world_root` knows the concrete types. The step executor contains no sensor, contact or protocol logic. GPU components take only the RHI views they use.
+- **Determinism** (03 §6, 05 §13): host replies in host-index order; actors, tiles and hosts in id order; the BVH tie-break; seeds from 14.7; no `unordered_map` iteration for logic; no wall clock except for pacing, heartbeats and timeouts.
+- **Threads** (05 §2.1): main, Zenoh, service, step executor, two request threads, GPU completion, IO; all except main and Zenoh's are long-running pool threads. Every class documents its thread, checked with `AVIS_CHECK` on the `world` logger.
+- **Tags.** `[world][unit]` for CPU components on fakes; `[world]` for tests with loopback sessions; `[world][gpu]` for lidar and acceleration structures (skipped without DXR 1.1, D-303).
+
+## 19.1 Skeleton and configuration
+05 §2, §10, §12, 01 §7.
+
+- [ ] `apps/world/CMakeLists.txt`: `AVIS_WORLD_COMPONENTS` (object library) and `AVIS_WORLD` (console executable `avis_world`), linking `AVIS_LIB`, `AVIS_SHADER_LOADING` and yaml-cpp; `avis_deploy_runtime_dependencies` (task 13.1); `avis_add_shaders` for `data/shaders/world/` into `<bin>/world/data/shaders/world/`.
+- [ ] `world_configuration.*`: parse `world.yaml` (01 §7's example: `world_id`, `worlds.roots`, `datasets.roots`, `zenoh`, `lockstep.host_communication_timeout`, `lockstep.long_step_notice`, `world_store.memory_budget`, `world_store.prefetch_horizon`, `gpu.adapter`, `runtime`, `logging`, `debug`), with key paths and positions like `workbench.yaml` (task 12.1). `data/world.yaml` is the example.
+- [ ] `main.cpp`: the CLI of 05 §12 (`--configuration`, `--world-id`, `--log-level`, `--record-hashes`, `--debug`); debug mode also when `IsDebuggerPresent()` (05 §10); `avis::runtime` with `io_threads: 2`; console and file log sinks (13 §7); waits for Ctrl+C or a stop event; shuts down in 05 §2.1's order.
+- [ ] `crash_handler.*`: an unhandled-exception filter that writes a minidump to `logs/` (05 §11).
+
+**Tests** (`test_world_configuration.cpp`, `[world][unit]`): the example parses; defaults; key-path errors; the CLI overrides the file.
+
+## 19.2 `world_root`, RHI and shaders
+05 §2.2, §12, 19 §1, 01 §6.3.
+
+- [ ] `world_root.*`: the composition root. Creates the RHI device on `gpu.adapter` (`auto` prefers a DXR 1.1 adapter, task 17.1), **without** `require_raytracing`, reads `raytracing_tier`, and keeps a `gpu_report { adapter_name; features_ok; missing[] }` for `describe` (02 §5.2). Creates the views each component takes, the `graphics::gpu_completion_thread`, and every component of 05 §2.2.
+- [ ] Shader loading: the lidar shaders' library from `<exe>/data/shaders/world/` through `AVIS_SHADER_LOADING` (12 §10), at startup. A missing or broken manifest is a startup error that ends the process with the message (05 §12).
+- [ ] Shutdown: components stop their threads in 05 §2.1's order, then the GPU goes idle, then the completion thread stops, then the device.
+
+**Tests** (`test_world_service.cpp` start-up cases): `world_root` starts and stops cleanly on the development GPU and on WARP (where `gpu_report` says DXR 1.1 is missing), with no live GPU objects at exit.
+
+## 19.3 Service and state machine
+02 §2, §5.2, §5.4, §5.11, §7.1, 05 §2.1, §10.
+
+- [ ] `world_service.*` on the service thread: opens Zenoh with scouting replies and `autoconnect: []` (02 §2); declares `avis/world/{world_id}` liveliness and the `describe`, `connect` and `asset` queryables; answers `describe` in every state with the catalogue from `world_asset::scan_roots` (task 16.5: worlds with routes, spawns, recorded time, main drive, capabilities), the sensor-model catalogue (19.11), world services and privileged requests, `gpu_report` and `debug_mode`.
+- [ ] `connect` with a session id → `ok` (declares the session-scoped queryables and publishers, watches `avis/{session}/workbench`), `busy` to another session, `version_mismatch` on a different major. `disconnect` and the Workbench's liveliness loss unbind (implicit unload).
+- [ ] 02 §7.1's state machine (`unbound`, `connected`, `loading`, `waiting_for_hosts`, `run { ready, stepping, faulted, ended }`) with **deferred** requests (queued and applied when the executor returns), held step retries (`incoming_query` moved into the service, task 13.4), the cached result of `next_step − 1`, and `out_of_order`, exactly per 02 §7.1's table.
+- [ ] `world_status` every 500 ms while a `load` or `step` runs and once when it ends (02 §5.11), with the phase, elapsed time, `waiting_for[]` from the host coordinator (19.8) and the published counts. Debug mode opens Zenoh with `debug.zenoh_lease` and reports itself in `describe`.
+
+**Tests** (`test_world_service.cpp`, `[world]`, loopback, with the executor replaced by a scripted one): describe in every state; connect, `busy`, disconnect, the Workbench's liveliness loss; every row of 02 §7.1's table, including a held retry answered once, deferred `load` during `stepping`, `not_ready` in `waiting_for_hosts`, cached results in `faulted` and `ended`; heartbeats every 500 ms during a 3 s step.
+
+## 19.4 World store
+05 §5.1, §5.2, §3 (prefetch).
+
+- [ ] `world_store.*` implements `tile_source` (read a tile, loading a missing one for the read, used by `ground` outside the active set) and `tile_residency` (make the active set resident); consumers get only `tile_source` (05 §2.2).
+- [ ] Residency: tiles loaded with task 16.6 (load, run-frame conversion, welding against resident neighbours), each with its CPU BVH (19.5) and, when a sensor needs it, its BLAS (19.12). LRU eviction over tiles outside every active set, within `world_store.memory_budget`.
+- [ ] **Active set** (D-221): every tile within `R` of each hosted vehicle and of each `world`-bound sensor; `R` = the largest subscribed lidar range or camera `max_distance` capped at 200 m, plus 25 m, or the setup's `active_radius`; fixed once every host has subscribed. A world that lies within `R` everywhere is loaded whole. Only active tiles, at full detail, take part in lidar, contacts and occlusion.
+- [ ] **Prefetch** on IO threads and parallel workers: tiles around each vehicle's pose extrapolated by its velocity over `prefetch_horizon` (2 s); `ensure_active(poses) → sender` completes when every active tile is resident, so a step waits only for a missing active tile and results never depend on load timing. A restart of the same world keeps resident tiles (05 §4).
+- [ ] Telemetry counters: resident tiles and bytes, prefetch hits and misses, waits.
+
+**Tests** (`test_world_store.cpp`, `[world]`, synthetic test world): the active set for a pose equals a brute-force selection; a step whose active tile isn't resident waits for it and the composed set is the same as with everything preloaded; eviction never evicts an active tile and keeps the budget; a restart keeps tiles.
+
+## 19.5 CPU two-level BVH and the `ground` rule
+05 §5.3, 02a §6.2, D-220, D-222, A-88.
+
+- [ ] `geometry/bvh.*`: a per-tile BVH with an SAH build and a fixed traversal order (no dependency), over `f32` run-frame triangles with per-face flags (ground, drivable, obstacle, class).
+- [ ] `geometry/two_level_bvh.*`: a top level over the active tiles, the actor boxes and the hosted vehicles' contact meshes, rebuilt each step for moving entries.
+- [ ] `geometry/ray_caster.*` (`ray_caster` interface, `bvh_ray_caster`): `cast(rays, filter) → hits` (nearest hit with tile id, triangle index, entity id, distance, normal) and `overlap(mesh, transform, filter, tolerance) → contacts`. **Tie-break** at equal distance: lowest tile id, then lowest triangle index; for entities, lowest entity id. Filters by face flags and by visibility group.
+- [ ] `geometry/ground_rule.*` (D-222): cast down from `h_up` (2 m) above the point; the first **ground** face hit (drivable or not) answers height, normal, class, material and drivable; nothing within `h_down` (5 m) below → `no_ground`. It runs on the **whole world** through `tile_source`, loading a missing tile for the request (A-88).
+
+**Tests** (`test_world_bvh.cpp`, `test_world_ground.cpp`, `[world][unit]`): BVH hits equal a brute-force loop over 10,000 random rays; equal-distance hits follow the tie-break; on the synthetic world, `ground` under the bridge deck answers the road below from below the deck and the deck from above it; a point over the hole is `no_ground`; a kerb top is ground and not drivable; a point outside the active set is answered the same as inside.
+
+## 19.6 Load, `register_vehicle`, `subscribe`
+05 §4, 02 §5.5, §5.7, 02a §3.1, §4.5, 04 §2.3.
+
+- [ ] `load` (02 §5.5) on the executor, with `phase = loading` heartbeats: parse and validate the world setup (task 15) and check its pinned `manifest_hash` against the pack on disk (`world_not_found`, `invalid_setup`); check the GPU (`gpu_unsupported` for **every** load without DXR 1.1, A-87); build the **run frame** from the first spawn's anchor cell or `run_anchor` (warn beyond 10 km); load the kept actors and routes and the tiles under the spawns; resolve spawns into initial states (`at:` distances along a route, oriented along it, height and normal from the `ground` rule; zero velocity); assign vehicle entity ids (source 0); compute `step_count` from `duration` or the recorded window (14.1); reply with the effective setup, diagnostics, run frame, step count and per host its vehicle entity and initial state; enter `waiting_for_hosts`.
+- [ ] `register_vehicle` (only during load, before step 0): check the World–host API major and that the host was listed (`not_expected`); import the contact mesh (glTF through the asset cache, in the vehicle frame), refuse it over `contact_mesh_budget` (2,000 triangles) or not closed (`invalid_mesh`); build its BVH; check the display model's bounds against it and warn beyond 5 cm (05 §7.1); store the privileged switches.
+- [ ] `subscribe` (only during load): per sensor, look the model up in the registry (19.11), check kind and pose binding, the world content it needs (02a §4.2), validate its parameters with the model's schema (task 15.7); compute the effective parameters, the calibration and the **rate** (captures on the steps nearest to `phase_ns + n / rate_hz`, ties to the earlier step; a rate above the step rate is clamped with a warning, A-91); assign `sensor_id` and the key (13.9); seed with `sensor_seed` (14.7). A refusal fails that host's load.
+- [ ] Once every host has subscribed: fix `R` and `R_far`, enter `run`, and start loading the first active sets; step 0 waits for them (05 §4 step 7).
+- [ ] `unload` (02 §5.7): drop the run's state, subscriptions, registrations and GPU resources; keep resident tiles of the same world; stay bound.
+
+**Tests** (`test_world_load.cpp`, `[world]`, synthetic world, fake hosts): a valid load replies with the expected run frame, step count and initial states (a spawn at 20 m along the route lies on the route, on the ground, oriented along it); a wrong manifest hash, an unknown spawn or route, and a World without DXR 1.1 give their statuses; `register_vehicle` refuses an oversized and an open mesh and an unlisted host; `subscribe` clamps a 100 Hz sensor at 50 Hz steps with a warning and refuses an unknown model; registrations after step 0 are refused; `unload` then `load` of the same world reuses resident tiles.
+
+## 19.7 Actors, routes, spawns, run length
+05 §6, 04a §7.
+
+- [ ] `actors.*` (`actor_track_player`): recorded actors at `t_k` with `pose_at` (task 16.7: position `lerp`, orientation `slerp`), existing from their first to their last sample and absent after; never snapped to the mesh (D-225). Stationary actors kept, removed or replaced per the setup; the setup's `added` actors. Times are measured from the window's start (04 §2.3). Each actor gets an entity id under the World's `actors` group, a box display, its class and `actor.height_offset`.
+- [ ] `routes.*`: pack and drawn routes in the run frame (drawn points get heights from the `ground` rule), with length and speed hints; `recorded_drive`'s timed poses for the timed `route` reply.
+- [ ] Visibility groups (05 §6.3): each host's group from the `load` request; a helper `sees(group_a, group_b)` used by sensors, contacts and `ideal_objects`.
+- [ ] Run length (05 §6.4): the last step returns `end_of_data`.
+
+**Tests** (`test_world_actors.cpp`, `[world][unit]`): an actor at a sample time is exactly at the sample, halfway interpolated, absent after its last sample; `stationary: remove` removes them; the window shifts tracks so `t = 0` is the window's start; `step_count` for `duration: recorded` matches the window.
+
+## 19.8 Host coordinator
+02a §3, §3.5, 02 §7.2 rule 5, §8, §8.1.
+
+- [ ] `host_channel.h`: `advance(k, t_k, Δt) → sender of advance_reply`, `observe(k, ranges, contacts, on_drivable) → sender of observe_reply`, `status()` (last heartbeat age, phase, debug mode), `retry_pending()`; retries and timeouts live behind it (05 §2.2).
+- [ ] `zenoh_host_channel.*`: the `advance` and `observe` queries to `avis/{session}/host/{host_id}/rpc/*`, a `host_status` subscriber and the host's session liveliness token (`host_lost`). **Inactivity, not a step timeout**: the timer restarts on every `host_status`, phase reply or stream message from that host; silence for `host_communication_timeout` (5 s) is `host_unresponsive`; a host in debug mode never times out and a lost token reads *suspended?* while waiting (02 §8.1). The Zenoh query timeout (60 s) is only a backstop.
+- [ ] `host_coordinator.*`: runs a phase for every host **concurrently** and processes the replies in **host-index order** (never arrival order); keeps each host's last phase result, so a retry after `host_unresponsive` re-sends the pending phase to the silent host only (02a §3.5); feeds `world_status.waiting_for`.
+- [ ] `fake_host_channel` (tests): scripted replies, delays, silence and faults, with no network.
+
+**Tests** (`test_host_coordinator.cpp`): with two fake hosts replying in reverse order, results are combined in host-index order; a host silent for 5 s gives `host_unresponsive` and a retry re-sends only its phase; heartbeats keep a 20 s phase alive; debug mode never times out; `[world]` with task 13.13's fake host over loopback: the same three cases.
+
+## 19.9 Step executor
+05 §3, §3.1, 02a §3.2, 02 §7.2.
+
+- [ ] `step_executor.*` on its long-running thread runs exactly one step at a time, in 05 §3's order, calling components and nothing else: (0) `ensure_active` for each vehicle's current pose (`phase = loading` while waiting), (1) actors to `t_k`, (2) `advance k` to every host, (3) **validate** each report (02a §3.2: finite numbers, unit quaternion within 1e-6, `time == t_k`, a jump only with `discontinuity`; a violation is `host_fault` with the violation, never a correction; step 0 returns the initial state), place the vehicles, run contacts (19.10), compose **state `k`**, (4) sensors (19.11–19.13), (5) `observe k`, (6) scene publishing (19.15), (7) `step_result` with `sources[]` (the World, then each host's range from its `observe` reply, in host-index order), `sensor_ranges[]` and `timings[]` per process and phase.
+- [ ] **Composed states** (05 §3.1): immutable `composed_state` snapshots `k−1` and `k` (actors, vehicles' poses and shapes, the active tile set, contacts), swapped after step 3, read by the request threads without locks.
+- [ ] **Retry cache**: the last step's `step_result`, its stream messages and lockstep samples, re-published with their original sequences on a retry of `next_step − 1` (02 §7.2 rule 2).
+- [ ] Phases report to the service for `world_status` (`actors`, `advance`, `compose`, `contacts`, `sensors`, `observe`, `publishing`).
+
+**Tests** (`test_step_executor.cpp`, `[world][unit]`, synthetic world, `fake_host_channel`, `recording_scene_sink`):
+- [ ] 100 steps with one fake host driving along the route: the recorded scene stream and step results are identical over two runs.
+- [ ] A NaN pose, a non-unit quaternion, a wrong time and an undeclared jump each give `host_fault` with the violation.
+- [ ] Requests during `advance k` see state `k−1`, during `observe k` state `k`.
+- [ ] A retry of the previous step re-publishes identical messages with the same sequences and doesn't call any component again.
+
+## 19.10 Contacts and the drivable area
+05 §7, D-223, D-258.
+
+- [ ] `contacts.*` (`contact_checker`): each vehicle's contact mesh against the active **obstacle** faces, the actor boxes and other vehicles' contact meshes in its visibility group, within a 2 cm tolerance; obstacle faces of class kerb give type `kerb`, so climbing a kerb isn't a crash; contacts per pair with type, depth and point.
+- [ ] **Drivable area**: the `ground` rule at the four corners of the contact mesh's footprint; any corner not drivable or `no_ground` → off the drivable area.
+- [ ] **Events**: `contact_start` / `contact_end` per pair, `left_drivable` / `entered_drivable`, `no_ground`, as timeline events; `collision.state`, `collision.other`, `collision.type` properties on the vehicle; the current contacts and `on_drivable` for the host's `observe`. Contacts are reported, never resolved.
+
+**Tests** (`test_world_contacts.cpp`, `[world][unit]`, synthetic world): a vehicle 1 cm from the wall is in contact, 3 cm isn't; a vehicle climbing the kerb gets `kerb`, not `obstacle`; a two-second scrape is one start and one end; driving onto the sidewalk gives `left_drivable` and back `entered_drivable`; a vehicle over the hole gives `no_ground`; a vehicle touching an actor box gives `actor`; a ghost host's vehicle in another group gives no contact.
+
+## 19.11 Sensor-model interface, registry, `ideal_gnss_imu`
+05 §8, §8.2, 02a §4, §5.
+
+- [ ] `sensors/sensor_model.h`: created from a subscription and its validated parameters; declares its world-content needs (`mesh`, `textures`, `semantics`, `reflectivity`, `actors`) and its tile radius; `produce(pose, composed_state, step) → sample` on the CPU, or `record_gpu_work(…)` to join the step's one submission and `finish(…)` after it completes; reports effective parameters and calibration.
+- [ ] `sensor_model_registry.*`: built-in models registered by name with their `sensor_model_info` (02a §4.2: kind, pose bindings, world content, schema text, privileged flag, default rate) for `describe`. A new model is a registration, never a change to the executor (open/closed).
+- [ ] `ideal_gnss_imu.*` (D-224): from the reported vehicle state: pose to WGS84 with `avis::geo` (ellipsoidal heights), velocity, angular rates and acceleration as reported, checked against the pose sequence (a disagreement beyond a threshold raises a `warning` marker); the IMU part as a real IMU measures it (specific force: acceleration minus gravity, +9.81 m/s² up at rest; rates in the body frame); compass heading as a separate field; optional seeded noise and a fix type.
+- [ ] **Conformance suite** (`test_sensor_conformance.cpp`): every registered model, on the synthetic world: the same inputs give the same bytes twice; effective parameters are reported for a request it can't honour, with a warning; `no_data` is still published when a capture was due; the schema parses.
+
+**Tests** (`test_ideal_gnss_imu.cpp`, `[world][unit]`): at rest the specific force is +9.81 up; a constant-yaw-rate turn gives the right body rates; a reported velocity that contradicts the poses raises the warning; seeded noise is identical for the same seed and differs for another sensor name.
+
+## 19.12 Acceleration scene and `raycast_mesh` lidar
+05 §5.4, §8.1, 19 §4–§6, D-262, A-92, A-93.
+
+- [ ] `sensors/acceleration_scene.*` (takes `resources`, `command_lists`, `queue<compute>` and `ray_tracing` only): a BLAS per resident active tile (built once at load, compacted), per actor box shape and per contact mesh; a TLAS **rebuilt each step** from the active tiles, the actors at `t_k` and the placed vehicles, in id order, with **instance masks**: bit 0 for tiles and actors, bits 1–7 one per hosted vehicle by host index; beyond seven hosts, shared bits and non-opaque vehicles rejected by instance id in the shader. Per-face attributes (class, reflectivity) of every active tile in one bindless buffer, indexed by instance id and primitive index.
+- [ ] `sensors/raycast_mesh.*` and `data/shaders/world/lidar/raycast_mesh.cs.hlsl`: one thread per beam, `RayQuery` against the step's TLAS with the sensor's mask (bit 0, the vehicles in its visibility group, minus its own vehicle unless `see_own_vehicle`); parameters by schema: a beam table or a preset (`hdl64e`, `vlp16`, `os1_64`, `generic`), `min_range`, `max_range`, `rate_hz`, range noise σ, dropout probability (seeded per sensor, step and beam), the intensity model `gain(ring) × ρ × cos θ / r^p` quantised to `u8`; channels intensity, ring, label, `time_offset` (0 for now); output in the sensor frame, `quantized16` (5 mm) by default.
+- [ ] All lidars of every host in **one submission per step**, waited on before `observe`; readback through the transfer queues.
+
+**Tests** (`test_raycast_mesh.cpp`, `[world][gpu]`, synthetic world): hit positions within 1 mm of the CPU BVH's for the same rays, and the same face where no tie exists (19 §6); the own vehicle is masked out unless `see_own_vehicle`; a ghost's vehicle is invisible to another group; intensity follows the model on a face of known reflectivity; two runs give identical samples (A-93); a 64-beam sweep at 10 Hz fits the step budget on the development GPU (log the time).
+
+## 19.13 Sample publishing and `recorded_frames`
+02a §5, §5.4, 05 §3, §8.4.
+
+- [ ] `sensors/sample_publisher.*`: one publisher per sensor key (reliable, blocking, `shared_memory` per `zenoh.shared_memory.enabled`), its **sample sequence** from 0 after each load, a range `[first, end)` per step (equal values for no sample), samples published **before** `observe k` is sent, `no_data` when a capture was due and nothing came, the last step's samples cached for the retry. Encoding per host (`raw` locally, `qoi` across a LAN for `rgb8`/`rgba8`) is in place for task 22's cameras; lidar is always its own encoding.
+- [ ] `sensors/recorded_frames.*`: serves recorded lidar sweeps (and, from task 22, images) of the main drive's sequence pack (found by recording id under `datasets.roots`, task 16.8) at the recorded poses, for the `recorded_trajectory` model only (05a §7); a vehicle more than 5 cm from the recorded pose gets `degraded`.
+
+**Tests** (`[world]`, loopback): a subscribed lidar at 10 Hz with 20 ms steps publishes on every fifth step and its ranges match the samples received; a retry re-publishes the same samples with the same sequences; `recorded_frames` on the fixture sequence returns the recorded sweep for the matching frame and `degraded` 10 cm off.
+
+## 19.14 World services, privileged requests, `capture`, `asset`
+02a §6, §7, §9, 02 §5.10, 05 §2.2, §3.1, §8.5.
+
+- [ ] `requests/request_dispatcher.*` on the two request threads: one `request_handler` per request kind; static requests in parallel; `ideal_objects` serialised per host in request-index order; an exception in a handler is answered with `internal_error` and logged, and the run continues (05 §11).
+- [ ] World services: `world_info` (02a §6.2: run frame, datum, quadtree levels, extent, class table, `h_up`, `h_down`, material table, per-tile accuracy), `ground` (points; corridor → ground-only tile handles), `route` (polyline, speed hints, length; `timed` in the bulk class). Logged at debug level, not marked.
+- [ ] `privilege_gate`: a decorator around `world_geometry`, `tile` key hand-out and `ideal_objects` that refuses switched-off requests with a diagnostic and emits one `privileged_use` timeline event per host and step (D-236).
+- [ ] `world_geometry` (tile handles not already held, `anchor_to_run` per anchor) and the session-independent `tile` queryable (payloads from task 16.6, bulk reply, shared memory when enabled).
+- [ ] `ideal_objects` (D-229): from the composed state (`k−1` in phase 1, `k` in phase 2): actors and other hosts' vehicles in the visibility group, filtered by range and class; `occlusion: mesh` casts rays from the origin to sample points on each box on the CPU BVH (`min_visible`, default 0.1), with the effective range at most `R` and a diagnostic when more was asked (D-245); `frame` vehicle or run; seeded noise (`ideal_objects_seed`, 14.7); every request and answer published on `objects/{host_id}` with the World's stream sequence, inside the step's range.
+- [ ] `capture` (02a §9; refused for hosts): a one-shot lidar sample at a `world` pose against the **committed** state, with `recorded_frame` returning the recorded sweep of that sensor at that time; payloads on `…/capture/{capture_id}/{sample,recorded}` until the next `capture` or `unload`. Logs simple numbers (missing-return rate, point-to-mesh distance) to point at bad tiles (05 §8.5).
+- [ ] `asset` (02 §5.10): the stored tile glTF or a texture by hash, exactly as in the pack.
+
+**Tests** (`test_world_requests.cpp`, `test_ideal_objects.cpp`): `ground` points match 19.5; a corridor returns only ground tiles; a timed route returns the recorded poses; a switched-off `ideal_objects` is refused with a diagnostic; using it gives one `privileged_use` per step; `ideal_objects` with occlusion hides an actor behind the wall, limits the range to `R` with a diagnostic, and gives identical noise for the same step and request index; requests in phase 1 don't see vehicles at `t_k`; a `capture` with `recorded_frame` returns both payloads; an exception in a handler gives `internal_error` and the next step runs.
+
+## 19.15 World state and scene publisher
+05 §9, 02 §6, 03 §6.
+
+- [ ] `world_state.*`: the published entities per step: hosted vehicles with one `sensor` entity per subscription (mount as local pose, a frustum for cameras, axes otherwise; effective calibration as `sensor.*` properties), `world`-bound sensors as roots, actors under `actors`, routes as `route` geometry entities, world bounds, the tile list.
+- [ ] `scene_publisher.*` behind `scene_sink` (`zenoh_scene_sink`; `recording_scene_sink` for tests): diffs the world state against the previous step and publishes in 02 §6's fixed order (`entity_update`, `world_tiles`, `transform_update`, `vehicle_state`, `entity_properties`, `geometry_update`, `timeline_event`), entities sorted by id, numbered with the World's stream sequence, followed by the step's `objects/{host_id}` records. Step 0 publishes `world_tiles` (anchors, tiles with LOD hashes, the run's sun), the world bounds, the vehicles with their sensors, the actors present at `t = 0` and the routes. `vehicle_state` every step for every hosted vehicle; discontinuities for jumps and appearing actors. The step's messages go into the retry cache. Large geometry is chunked under the stream limit.
+
+**Tests** (`test_scene_publisher.cpp`, `[world][unit]`): step 0's messages create the expected entities; a step with no change publishes only `vehicle_state`; an actor appearing is created with a discontinuity, and its deletion after its track ends; the message order and id order hold; identical runs give identical bytes.
+
+## 19.16 Faults, `--record-hashes`, logs and telemetry, docs
+05 §11, §13, 02 §5.12, 03 §6.
+
+- [ ] Faults (05 §11): invalid vehicle report → `host_fault`; corrupt tile or oversized message → `data_error`; device removed or out of GPU memory → `world_fault` with the RHI's error (the run pauses and needs a reload); an exception in the step executor → `world_fault`.
+- [ ] `record_hashes.*`: with `--record-hashes <file>`, per step an xxh3 of every reply (without `timings`), stream message and sensor sample (decoded pixels for images), one line per item, for task 21's `avis-hashdiff`.
+- [ ] `log_record`s of `info` and above on `…/log`, tagged with the step (13 §7), and `telemetry` (tile residency, prefetch, GPU memory, cumulative timings) on `…/telemetry`, best effort.
+- [ ] Update [05](../design/05-world.md) wherever the implementation differs (the composed-state type, the acceleration scene's compaction, the stationary/recorded rule taken from the pack), add rows to the [README](README.md), and an **As implemented** section here.
+
+**Tests:** a scripted executor exception gives `world_fault`; `--record-hashes` on two identical in-process runs gives identical files; `timings` are excluded.
+
+## Acceptance criteria
+- The World starts headless, reports its GPU and catalogue in `describe`, binds to one session, and follows 02 §7.1's state machine and rules exactly.
+- It loads a world setup on the synthetic world and the first KITTI-360 world, registers and subscribes a host, and steps it in two phases with host replies in host-index order.
+- The active-set rule, the CPU BVH with its tie-break, the `ground` rule (bridges, `no_ground`), contacts (tolerance, kerb, start and end, drivable area) and actor interpolation behave as 05 specifies.
+- `raycast_mesh` matches the CPU BVH within 1 mm on the synthetic world, honours masks and visibility groups, and repeats bit for bit on the same GPU and driver; `ideal_gnss_imu` passes its checks; every model passes the conformance suite.
+- World services, privileged requests (with the gate and its markers), `ideal_objects` with occlusion and published answers, the lidar `capture` and `asset` work.
+- The scene stream follows the fixed order with per-source sequences, and retries re-publish identical messages.
+- All tests pass in Debug, Release and ASan; `[gpu]` tests on the development machine.
+
+## Open points
+- **Composed-state snapshot cost.** Two immutable composed states per step (05 §3.1) can be shared-structure snapshots (actor and vehicle arrays copied, tiles by reference). Recommended: copy the small dynamic parts and reference the static tiles; measure with 37 actors and one host.
+- **Contact-mesh "closed" check.** 05 §7.1 asks for a closed mesh; a strict manifold check may refuse slightly broken artist meshes. Recommended: refuse open boundaries larger than a few edges and warn on small ones.
+- **`no_ground` as an event.** 05 §7.3 lists `no_ground` among the events and 02 §6.8 has a marker kind for it; whether it's per step or start/end is open. Recommended: start/end, like `left_drivable`.
+- **Lidar `time_offset`.** Sweep duration and rolling shutter are ignored at first (05 §8.1); the channel is written as 0 so the payload shape is final.

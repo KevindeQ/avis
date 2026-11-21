@@ -2,22 +2,23 @@
 
 | | |
 |---|---|
-| Design | [03 — Simulation Core](../design/03-simulation-core.md). [02 §6.2, §6.4](../design/02-communication.md#62-rules) cover the lockstep rules the pacing respects; [08 §6.1](../design/08-scene-management.md#61-snapshot-contents) covers the anchor in the snapshot. Decisions D-42, D-56, A-15 ([99](../design/99-decisions-and-open-questions.md)). |
+| Milestone | **1** (the first end-to-end run). Pause on marker (14.5) is part of milestone 1's scope (00 §3). |
+| Design | [03 — Simulation Core](../design/03-simulation-core.md) (iteration 2). [02 §7.2, §7.4](../design/02-communication.md#72-rules) cover the lockstep rules the pacing respects; [08 §6.1](../design/08-scene-management.md#61-snapshot-contents) covers the anchor in the snapshot. Decisions D-42, D-56, D-213, D-215, A-15 ([99](../design/99-decisions-and-open-questions.md)). |
 | Namespace | `avis::simulation`, plus `avis` for the existing clock facade |
-| New public headers | `include/avis/simulation/`: `time.h` (extended; task 10.1 added the types), `clock.h`, `step_pacer.h`, `effective_speed.h`, `time_anchor.h`, `tick_controller.h`, `random.h` |
-| New sources | `lib/avis/simulation/`: `time.cpp`, `clock.cpp`, `step_pacer.cpp`, `effective_speed.cpp`, `time_anchor.cpp`, `tick_controller.cpp`, `random.cpp` |
+| New public headers | `include/avis/simulation/`: `time.h` (extended; task 10.1 added the types), `clock.h`, `step_pacer.h`, `effective_speed.h`, `time_anchor.h`, `pause_on_marker.h`, `tick_controller.h`, `random.h` |
+| New sources | `lib/avis/simulation/`: `time.cpp`, `clock.cpp`, `step_pacer.cpp`, `effective_speed.cpp`, `time_anchor.cpp`, `pause_on_marker.cpp`, `tick_controller.cpp`, `random.cpp` |
 | Changed | `include/avis/virtual_clock_state.h`, `lib/avis/virtual_clock_state.cpp` (reduced to the committed-tick facade, §14.6), `lib/avis/CMakeLists.txt`, `tests/CMakeLists.txt` |
-| Tests | `tests/test_simulation_time.cpp`, `test_simulation_clock.cpp`, `test_step_pacer.cpp`, `test_effective_speed.cpp`, `test_time_anchor.cpp`, `test_tick_controller.cpp`, `test_simulation_random.cpp`, `test_virtual_clock.cpp` |
-| Prerequisites | [Task 1](01-foundations.md) (`avis::error`, `AVIS_CHECK`), [Task 10.1](10-scene-management.md) (`simulation/time.h` with `simulation_duration`, `step_index`, `time_of_step`, `time_anchor`). The existing `avis::finite_state_machine` is used for the clock. |
+| Tests | `tests/test_simulation_time.cpp`, `test_simulation_clock.cpp`, `test_step_pacer.cpp`, `test_effective_speed.cpp`, `test_time_anchor.cpp`, `test_pause_on_marker.cpp`, `test_tick_controller.cpp`, `test_simulation_random.cpp`, `test_virtual_clock.cpp` |
+| Prerequisites | [Task 1](01-foundations.md) (`avis::error`, `AVIS_CHECK`), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash, for the seeds of 14.7), [Task 10.1](10-scene-management.md) (`simulation/time.h` with `simulation_duration`, `step_index`, `time_of_step`, `time_anchor`). The existing `avis::finite_state_machine` is used for the clock. |
 
-The simulation core is the Workbench's virtual clock. It covers time from step indices, the clock state machine (`stopped`, `loading`, `running`, `paused`), the pacing of step requests with silent slowdown, the effective speed, and the time anchor that the renderer interpolates with. It also provides the seeded random number streams that determinism needs (03 §6). Everything is a **pure, single-threaded component** driven by explicit wall times. There are no threads, no network and no sleeping, so all of 03 can be tested deterministically with a fake wall clock.
+The simulation core is the Workbench's virtual clock. It covers time from step indices, the clock state machine (`stopped`, `loading`, `running`, `paused`), the pacing of step requests with silent slowdown, the effective speed, the time anchor that the renderer interpolates with, and **pause on marker**. It also provides the seeded random number streams that the World and the Driver Host need for determinism (03 §6). Everything is a **pure, single-threaded component** driven by explicit wall times. There are no threads, no network and no sleeping, so all of 03 can be tested deterministically with a fake wall clock.
 
-The loop that runs these components is the Workbench's simulation thread. It's assembled in task 12: the presentation path in 12.6, and the step path in 12.19 with the lockstep coordinator of task 13. `tick_controller` (14.5) holds the decisions of 03 §4.2, so 12.19 only wires the inputs and carries out the actions.
+The loop that runs these components is the Workbench's simulation thread. It's assembled in task 12: the presentation path in 12.6, and the step path in Part B with the lockstep coordinator, which talks to the World (task 13's protocol). `tick_controller` (14.5) holds the decisions of 03 §4.2, so Part B only wires the inputs and carries out the actions.
 
 **Not in this task.**
-- The simulation thread, its command queue and condition-variable wait (task 12.6, 12.19).
-- The lockstep coordinator and scene stream (task 12.17–12.18).
-- The Driver's `--record-hashes` determinism check mode (03 §6), which the Driver task builds; 14.7 only provides the seeding helpers.
+- The simulation thread, its command queue and condition-variable wait (task 12.6, Part B).
+- The lockstep coordinator, scene stream and run history (task 12 Part B).
+- The World's and the Driver Host's `--record-hashes` determinism check mode (03 §6, tasks 19–21); 14.7 only provides the seeding helpers.
 - Render interpolation of transforms (task 11.5). This task provides the `alpha` calculation the renderer calls.
 
 ```mermaid
@@ -25,7 +26,7 @@ flowchart LR
     s1[14.1 Time helpers] --> s2[14.2 Clock state machine]
     s1 --> s3[14.3 Step pacer]
     s1 --> s4[14.4 Effective speed,<br/>time anchor]
-    s2 --> s5[14.5 Tick controller]
+    s2 --> s5[14.5 Pause on marker,<br/>tick controller]
     s3 --> s5
     s4 --> s5
     s1 --> s6[14.6 Virtual clock facade]
@@ -48,7 +49,7 @@ flowchart LR
   - `inline constexpr simulation_duration minimum_delta_time = 1ms;`, `maximum_delta_time = 100ms;` and `default_delta_time = 20ms;`
   - `result<simulation_duration> validate_delta_time(simulation_duration)`: between the minimum and maximum, and a whole number of nanoseconds (always true for `nanoseconds`; the check is for the scenario parser's input)
   - `constexpr step_index step_at_or_before(simulation_duration t, simulation_duration delta_time)`: the largest `k` with `t_k ≤ t`, for `t ≥ 0`
-  - `constexpr step_index step_count_for(simulation_duration t_end, simulation_duration delta_time) = ceil(t_end / Δt) + 1` (04 §4.2a), used by the fake Driver and tests
+  - `constexpr step_index step_count_for(simulation_duration duration, simulation_duration delta_time) = ceil(duration / Δt) + 1` (02 §5.5), used by the World, the fake World and tests
   - `std::string format_simulation_time(simulation_duration)` as `12.340 s` for the simulation bar
 - [ ] `time_of_step` has an overflow debug check: `k × Δt` must fit in `int64` nanoseconds, which allows about 292 years. That's never reached, but the check documents the limit.
 
@@ -62,9 +63,9 @@ flowchart LR
 
 - [ ] `simulation/clock.h`: `simulation_clock_state` with the states `stopped`, `loading`, `running` and `paused`, built on `avis::finite_state_machine`, with the transitions of 03 §3's diagram. The events are:
   - `start` (`stopped` → `loading`; the guard is the caller's validation result)
-  - `driver_ready` (`loading` → `running`, after step 0 is committed)
+  - `run_ready` (`loading` → `running`, once the World and every host are loaded and step 0 is committed, 03 §3)
   - `load_failed` (`loading` → `stopped`)
-  - `pause`, `failure` and `fault` (`running` → `paused`)
+  - `pause`, `marker`, `failure` and `fault` (`running` → `paused`)
   - `resume` and `retry_succeeded` (`paused` → `running`)
   - `stop` (`running` or `paused` → `stopped`)
   - `end_of_data` (`running` → `stopped`)
@@ -73,7 +74,7 @@ flowchart LR
   - `state()`
   - `ticks()`: true only in `running`, or while a single step is pending
   - `editing_allowed()`: only `stopped`
-  - `pause_reason()`: user, failure or fault, with the message, for the UI banner
+  - `pause_reason()`: user, marker (with the marker's kind and step), failure or fault, with the message, for the UI banner
 - [ ] Each event returns `result<void>`, with a `logic_error` for an event the state doesn't accept. The current state is unchanged in that case.
 - [ ] State-change listeners: `on_state_changed(std::move_only_function<void(clock_state previous, clock_state next)>)`, called synchronously inside the event call. The tick controller uses it for the anchors.
 
@@ -94,12 +95,12 @@ flowchart LR
   - `on_step_sent()`, `on_step_committed(k)` (sets `k_c`, clears `in_flight`) and `on_step_failed()` (clears `in_flight`; `T` stays clamped).
   - `next_due_wall_time(wall_now) → optional<time_point>`: when `T` will reach `t_{k_c+1}` at the current scale, so the simulation thread knows how long to wait. It's `nullopt` while a step is in flight or the clock is paused.
   - `resume(wall_now)` and `pause()`: `wall_previous` resets on resume, so a pause doesn't advance `T`.
-- [ ] Silent slowdown is the clamp: a slow Driver leaves `T` at `t_{k_c+1}`, so nothing accumulates and there's no catch-up burst (03 §4.2).
+- [ ] Silent slowdown is the clamp: a slow World or host leaves `T` at `t_{k_c+1}`, so nothing accumulates and there's no catch-up burst (03 §4.2).
 
 **Tests** (`test_step_pacer.cpp`, with a fake wall clock):
 - [ ] At 1× with Δt = 20 ms and instant commits, steps are due every 20 ms of wall time over 10 s: 500 steps ± 1.
 - [ ] At 0.5×, due every 40 ms; at 10×, every 2 ms. At `max`, a step is due right after each commit.
-- [ ] A slow Driver (commits take 100 ms at 1×) gives one step per 100 ms. When commits become instant again, the next step is due 20 ms after the last commit, with no burst.
+- [ ] A slow World (commits take 100 ms at 1×) gives one step per 100 ms. When commits become instant again, the next step is due 20 ms after the last commit, with no burst.
 - [ ] A pause of 5 s followed by a resume doesn't advance `T` by 5 s.
 - [ ] A single step is due once while paused and doesn't change `T`'s clamp.
 - [ ] `next_due_wall_time` is exact at 1× and 0.25×.
@@ -135,14 +136,15 @@ flowchart LR
   - resume holds at `t_k` until the next commit's anchor
   - the 03 §5.2 table, row by row: each event's anchor gives the "what you see" column
 
-## 14.5 Tick controller
-03 §4.2, §4.4, §5.2, 02 §6.2, §6.4.
+## 14.5 Pause on marker and the tick controller
+03 §4.2, §4.4, §5.2, §5.3, 02 §7.2, §7.4.
 
+- [ ] `simulation/pause_on_marker.h`: `pause_set { kinds; model_event_names; }` over the marker kinds of 02 §6.8 (`contact_start`, `contact_end`, `left_drivable`, `entered_drivable`, `no_ground`, `host_fault`, `warning`, `sensor_degraded`, `sensor_no_data`, `privileged_use`, `model_event`, plus the Workbench's own `long_step`), with `from_strings` (the `pause_on` lists of `workbench.yaml` and the scenario's `visualization`, 04 §2.2; a scenario list replaces the configured one) and `matches(span<const marker>) → optional<marker>`, which returns the first matching marker in the order given. A `model_event` matches by name when names are listed, otherwise any. The marker type here is a small protocol-independent struct (kind, host id, name, step); task 12 maps `timeline_event` onto it. Faults always pause, whether listed or not (03 §5.3), so the controller handles them separately.
 - [ ] `simulation/tick_controller.h` combines the clock (14.2), the pacer (14.3), the effective speed and the anchors (14.4) into the decisions of 03 §4.2's loop. It has no threads, network or scene.
   - **Inputs:**
-    - `command(simulation_command_kind, wall_now)`: start (with the validation outcome), pause, resume, single step, stop, set scale
-    - `load_completed(ok, step_count)`
-    - `step_committed(k, wall_now)`, `step_failed(reason, message, wall_now)` and `end_of_data(k, wall_now)`
+    - `command(simulation_command_kind, wall_now)`: start (with the validation outcome), pause, resume, single step, stop, set scale, set pause set
+    - `load_completed(ok, step_count)`: the coordinator reports it after the World's and every host's `load` (02 §7.2 rule 4)
+    - `step_committed(k, wall_now, std::span<const marker> markers)`, `step_failed(reason, message, wall_now)` and `end_of_data(k, wall_now)`
     - `presentation_changed()`
     - `update(wall_now)`
   - **Outputs:** a small `tick_actions` value returned from each call:
@@ -153,18 +155,21 @@ flowchart LR
     - `wake_at` (the next due wall time or republish time)
     - `state_changed`
 
-  It never decides on its own to talk to the Driver except through these actions.
+  It never decides on its own to talk to the World except through these actions.
 - [ ] Rules carried over from 03 and 02:
-  - **One step in flight** (02 §6.2 rule 1): `send_step` only when the pacer is due and nothing is in flight.
-  - **Step 0** is sent right after a successful load (02 §6.2 rule 4). The clock moves to `running` once step 0 commits.
-  - `end_of_data` commits the last step, then stops the clock with the anchor held at `t_k` (02 §6.2 rule 6, 03 §3).
+  - **One step in flight** (02 §7.2 rule 1): `send_step` only when the pacer is due and nothing is in flight.
+  - **Step 0** is sent right after a successful load of the World and every host (02 §7.2 rule 4). The clock moves to `running` once step 0 commits.
+  - **Pause on marker** (03 §5.3): at commit, when the step's markers match the pause set, the clock moves to `paused` with `pause_reason = marker` and `anchor_hold` at `t_k`, so step `k` is on screen. A `host_fault` marker always pauses.
+  - `end_of_data` commits the last step, then stops the clock with the anchor held at `t_k` (02 §7.2 rule 6, 03 §3).
   - Failures pause with `anchor_hold` and a republish (03 §4.2: "on failure").
   - Pause, single step, resume and stop set their anchors and republish through the presentation path (03 §5.2).
   - **Presentation republish coalescing:** at most one republish per 16 ms (03 §4.4). A commit clears the dirty flag, since its publish includes the change.
   - `set_scale` takes effect at the next `update` without resetting `T`.
 - [ ] `step_index` and `simulation_time` queries for the simulation bar: `k_c`, `t_{k_c}`, `step_count`, `s_effective`.
 
-**Tests** (`test_tick_controller.cpp`, scripted scenarios with a fake wall clock and a fake Driver that answers through the inputs):
+**Tests** (`test_pause_on_marker.cpp`, `test_tick_controller.cpp`, scripted scenarios with a fake wall clock and a fake World that answers through the inputs):
+- [ ] `pause_set`: each kind matches; model events by name and by kind only; a scenario list replaces the configured one; an unknown kind name is an error with the name.
+- [ ] **Pause on marker:** a commit whose markers match pauses with the anchor at `t_k`, and running again from step 0 with the same commits pauses at the same step. Markers that don't match change nothing.
 - [ ] **Start to end:** start, then a successful load and step 0 committed puts the clock in `running`. Steps follow at Δt. `end_of_data` at `step_count − 1` stops the clock with the anchor held.
 - [ ] **One in flight:** a slow commit never produces a second `send_step` (silent slowdown).
 - [ ] **Pause and resume** follow the 03 §5.2 anchors, and resume doesn't send a step until it's due.
@@ -179,7 +184,7 @@ flowchart LR
 
 - [ ] Reduce `virtual_clock_state` to what 03 §2 describes: `now()` returns the time of the current **committed** tick, set by `set_committed(simulation_duration)`. Remove the wall-clock advancing (`resume`, `pause`, `set_scale`, `update_from_real_time`), which conflicts with determinism (03 §6: no wall clock in simulation logic). `reset()` stays. The mutex becomes an atomic, since one writer (the simulation thread) and possible readers suffice.
 - [ ] `basic_virtual_clock<tls_state_policy>` stays the `std::chrono`-compatible facade. Add `using simulation_now_clock = basic_virtual_clock<tls_state_policy>` in `simulation/time.h`. The tick controller's owner binds the state on the simulation thread. The Workbench's `simulator_clock.h` and its `static_state_policy` alias go (task 12.1 removes them).
-- [ ] `apps/driver/simulator_driver.h` uses `virtual_clock_state`. The Driver isn't built (task 5's Open points), so leave a note for the Driver task. Run `grep -rn "set_scale\|resume()\|pause()" apps` to list the callers.
+- [ ] The iteration-1 Driver prototype that used the wall-clock mode is removed by task 13.14. Run `grep -rn "set_scale\|resume()\|pause()" apps` to check no other caller is left.
 
 **Tests** (`test_virtual_clock.cpp`):
 - [ ] `now()` returns what `set_committed` set, and doesn't move with wall time (sleep 50 ms and check).
@@ -191,16 +196,18 @@ flowchart LR
 
 - [ ] `simulation/random.h`:
   - `constexpr std::uint64_t splitmix64(std::uint64_t&)`
-  - `constexpr std::uint64_t mix_seed(std::uint64_t scenario_seed, std::uint64_t subsystem_id)`: SplitMix64 over the seed XOR a fixed odd multiple of the subsystem id
-  - `std::mt19937_64 make_subsystem_engine(scenario_seed, subsystem_id)`
-  - a `pcg32` (the PCG-XSH-RR 64/32 reference algorithm, a small header implementation with a stream selector)
-  - `subsystem_id` constants for the known subsystems: oracle noise, shadow vehicle, plug-in base. Plug-ins get `plugin_base + index`, in load order.
+  - `constexpr std::uint64_t mix_seed(std::uint64_t seed, std::uint64_t value)`: SplitMix64 over the seed XOR a fixed odd multiple of the value
+  - the seed derivations of 03 §6 and 02a §4.5, §6.3, each a named function so the World, the Driver Host and the Workbench can't drift apart:
+    - `host_seed(scenario_seed, host_id) = mix_seed(scenario_seed, xxh3(host_id))`, with the **scenario's** host id (02 §5.4); the Workbench sends it in the host's `load` (02 §5.8)
+    - `sensor_seed(host_seed, sensor_name) = mix_seed(host_seed, xxh3(sensor_name))`
+    - `ideal_objects_seed(host_seed, step_index, request_index)`
+  - `std::mt19937_64 make_engine(seed)` and a `pcg32` (the PCG-XSH-RR 64/32 reference algorithm, a small header implementation with a stream selector)
 - [ ] A static analysis note in the header: never `std::random_device` in simulation logic (03 §6).
 
 **Tests** (`test_simulation_random.cpp`):
 - [ ] `splitmix64` matches the reference outputs for seed 0 (the first five values from the published reference implementation).
 - [ ] `pcg32` matches its reference sequence for seed 42 and stream 54.
-- [ ] Different subsystems with the same scenario seed produce different first values. The same inputs produce identical sequences across runs and builds.
+- [ ] Different host ids, sensor names, steps and request indices with the same scenario seed produce different seeds. The same inputs produce identical seeds and sequences across runs and builds (golden values in the test).
 
 ## 14.8 Docs and cleanup
 - [ ] Update [03](../design/03-simulation-core.md) wherever the implementation differs:
@@ -208,7 +215,7 @@ flowchart LR
   - `tick_controller` placed in the library rather than only in the Workbench's simulation thread (code placement table)
   - the reduced `virtual_clock_state`
   - the PRNG choice
-- [ ] Update 12.19 in [task 12](12-workbench.md): it wires `tick_controller`'s actions to the coordinator and the simulation thread.
+- [ ] Check task 12 Part B's tick-loop step against what was built: it wires `tick_controller`'s actions to the coordinator and the simulation thread.
 - [ ] Add rows to the [README](README.md), and an **As implemented** section here.
 - [ ] Run the `[simulation]` tests 20 times in random order, in Debug and ASan.
 
@@ -225,5 +232,6 @@ flowchart LR
 - **Where the tick logic lives.** 03's code placement puts the tick loop in `apps/workbench/simulation/simulation_thread.*`. This task puts the pure decision logic (`tick_controller`) in `AVIS_LIB` so it's testable without the Workbench, and leaves the loop (threads, queues, waits) in the Workbench. The alternative is putting the controller in task 12's `AVIS_WORKBENCH_SIMULATION` library.
 - **Rational scales.** 03 §4.2 asks for "integer arithmetic via ratio". A rational per listed scale does that exactly. A free-form scale from a slider would need a denominator such as 1000 (per-mille). Recommended: the fixed list of 12 §6, since the UI only offers those.
 - **`max` speed's first sample.** 03 §5.1 seeds the EMA with `Δt` over the first step's round-trip time at `max`. The round trip is measured by the coordinator (send to commit), so the tick controller takes it as an input.
-- **Removing `virtual_clock_state`'s wall-clock mode.** The Driver's prototype (`simulator_driver.h`) uses it. If the Driver task still wants a free-running clock for tools, it should be a separate type, not a mode of the simulation clock.
-- **PRNG choice per subsystem.** 03 §6 allows `std::mt19937_64` or PCG32. Recommended: PCG32 for the plug-in-facing streams (small state, cheap to fork per object) and `mt19937_64` only where a standard engine is required by a library API.
+- **Removing `virtual_clock_state`'s wall-clock mode.** Its only user, the iteration-1 Driver prototype, is removed by task 13.14. A free-running clock for tools would be a separate type, not a mode of the simulation clock.
+- **PRNG choice per subsystem.** 03 §6 allows `std::mt19937_64` or PCG32. Recommended: PCG32 for the streams models and sensor noise use (small state, cheap to fork per object) and `mt19937_64` only where a standard engine is required by a library API.
+- **Where the pause set lives.** 03's code placement puts pause on marker in `apps/workbench/simulation/marker_pause.*`. This task puts the matching (`pause_set`) in `AVIS_LIB` next to the tick controller, since the controller acts on it, and leaves the marker mapping and the UI in the Workbench. The headless stepper (task 21) reuses it to stop at a marker.

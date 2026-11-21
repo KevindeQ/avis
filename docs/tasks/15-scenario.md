@@ -1,267 +1,205 @@
-# Task 15 — Scenario model, YAML and validation
+# Task 15 — Run files: scenario, world setup, host setup, parameter schemas
 
 | | |
 |---|---|
-| Design | [04 — Scenarios & KITTI-360 Data](../design/04-scenario-and-dataset.md) §1, §2 and §3.1 (capabilities). Related: [05 §5.8](../design/05-driver.md#58-parameter-schema) for the parameter schema, [02 §5.2, §5.4](../design/02-communication.md#52-describe) for the catalogue and `load_scenario`, [03 §2, §3](../design/03-simulation-core.md) for the timestep and editing rules. Decision D-07 ([99](../design/99-decisions-and-open-questions.md)). |
+| Milestone | **1** (the first end-to-end run) |
+| Design | [04 — Run Files & Recordings](../design/04-scenario-and-dataset.md) §1–§2 (run files, validation, hashes, editing rules). Related: [05a §4](../design/05a-driver-host.md#4-parameter-schemas) for the parameter schema (shared by driving models and sensor models, [02a §4.2](../design/02a-world-host-protocol.md#42-sensor-models)), [02 §5.2–§5.8](../design/02-communication.md#52-world_describe) for the catalogues and the `load` messages, [03 §2, §3](../design/03-simulation-core.md) for the timestep and editing rules. Decisions D-07, D-09, D-209, D-232, D-240 ([99](../design/99-decisions-and-open-questions.md)). |
 | Namespace | `avis::simulation` |
-| New public headers | `include/avis/simulation/`: `literals.h`, `diagnostic.h`, `scenario.h`, `scenario_yaml.h`, `scenario_validation.h`, `parameter_schema.h`, `data_catalogue.h`, `scenario_document.h`, `scenario_protocol.h` |
-| New sources | `lib/avis/simulation/`: `literals.cpp`, `scenario_yaml.cpp` (yaml-cpp, private), `scenario_validation.cpp`, `parameter_schema.cpp`, `scenario_document.cpp`, `scenario_protocol.cpp`, `yaml_location.h` (private) |
-| Data | `data/scenarios/example_drive_0000.avis.yaml` (the 04 §2.2 example), test fixtures under `tests/data/scenarios/` |
-| Tests | `tests/test_simulation_literals.cpp`, `test_scenario_yaml.cpp`, `test_scenario_validation.cpp`, `test_parameter_schema.cpp`, `test_scenario_catalogue.cpp`, `test_scenario_document.cpp`, `test_scenario_protocol.cpp` |
-| Prerequisites | [Task 0](00-external-dependencies.md) (yaml-cpp), [Task 1](01-foundations.md), [Task 5](05-io-layer.md) (`read_file`, `write_file` with atomic replace), [Task 14.1](14-simulation-core.md) (timestep limits). Only 15.8 needs [Task 13](13-network.md), for the protocol types. |
+| New public headers | `include/avis/simulation/`: `literals.h`, `diagnostic.h`, `run_files.h` (the three file structs), `run_files_yaml.h`, `run_files_validation.h`, `run_file_hash.h`, `parameter_schema.h`, `catalogue.h`, `run_document.h`, `run_files_protocol.h` |
+| New sources | `lib/avis/simulation/`: `literals.cpp`, `run_files_yaml.cpp` (yaml-cpp, private), `run_files_validation.cpp`, `run_file_hash.cpp`, `parameter_schema.cpp`, `run_document.cpp`, `run_files_protocol.cpp`, `yaml_location.h` (private) |
+| Data | `data/runs/` with `kitti360_0000_lane_follower.avis.yaml`, `worlds/kitti360_0000.yaml`, `hosts/lane_follower.yaml` (04 §2.2–§2.4, with placeholders for the hashes until task 18's first world exists); fixtures under `tests/data/runs/` |
+| Tests | `tests/simulation/`: `test_simulation_literals.cpp`, `test_run_files_yaml.cpp`, `test_run_files_validation.cpp`, `test_run_file_hash.cpp`, `test_parameter_schema.cpp`, `test_run_files_catalogue.cpp`, `test_run_document.cpp`, `test_run_files_protocol.cpp` |
+| Prerequisites | [Task 0](00-external-dependencies.md) (yaml-cpp), [Task 1](01-foundations.md), [Task 5](05-io-layer.md) (`read_file`, `write_file` with atomic replace), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash), [Task 14.1](14-simulation-core.md) (timestep limits), [Task 14.5](14-simulation-core.md) (`pause_set` for `visualization.pause_on`). Only 15.9 needs [Task 13](13-network.md), for the protocol types. |
 
-A scenario is a YAML file (`*.avis.yaml`) that fully describes one run. It names the data source, frame range and sensors, the plug-ins and their parameters, the timestep and seed, and the Workbench's display settings. This task delivers the library side, which both applications use:
-- typed scenario structs
-- a YAML loader that reports every problem with `file:line:column` and a key path
+A run is three kinds of file (04 §1): a **scenario** (`avis_scenario: 2`) that references one **world setup** (`avis_world_setup: 1`) and one **host setup** (`avis_host_setup: 1`) per host, each pinned by its xxh3 content hash. This task delivers the library side that the Workbench, the World and the Driver Host share:
+- typed structs for the three files
+- a YAML loader per file that reports every problem with `file:line:column` and a key path
 - canonical saving
+- hashing, and the *changed file* check of 04 §2.6
 - local, catalogue and parameter-schema validation
-- a small `scenario_document` that the Workbench's undo commands edit
+- a `run_document` the Workbench's undo commands edit across the three files
+- the mapping onto the World's and hosts' `load` messages
 
-The **parameter schema** (05 §5.8) lives here too, because the Workbench validates against it as you type, and the Driver validates against it at `load_scenario` with the same rules.
+The **parameter schema** (05a §4) lives here too: the Workbench validates against it as you type, and the Driver Host (driving models) and the World (sensor models) validate against it at `load` with the same rules.
 
 **Not in this task.**
-- The sequence-pack readers (`avis::dataset`) and the packer tool (04 §4–§5). Only the Driver uses them, so they belong with the Driver and dataset tasks.
-- The Workbench's undo commands, settings form and problems list (task 12.20).
-- Driver-side re-validation and the plug-in scan (design 05). The Driver calls this task's schema code.
+- The sequence-pack readers (`avis::dataset`, task 16) and the packer (task 18).
+- The Workbench's run editor tabs, undo commands, parameter forms and problems list (task 12 Part B).
+- World-side and host-side re-validation (tasks 19, 20), which call this task's functions.
 
 ```mermaid
 flowchart LR
-    s1[15.1 Literals,<br/>diagnostics] --> s2[15.2 Scenario structs]
+    s1[15.1 Literals,<br/>diagnostics] --> s2[15.2 Run-file structs]
     s2 --> s3[15.3 YAML loading]
-    s3 --> s4[15.4 Local validation]
-    s3 --> s5[15.5 Canonical saving]
-    s1 --> s6[15.6 Parameter schema]
-    s4 --> s7[15.7 Catalogue validation]
-    s6 --> s7
-    s7 --> s8[15.8 Protocol mapping]
-    s5 --> s9[15.9 Scenario document]
-    s4 --> s9
-    s8 --> s10[15.10 Example, docs]
-    s9 --> s10
+    s3 --> s4[15.4 Hashes and<br/>changed files]
+    s3 --> s5[15.5 Local validation]
+    s3 --> s6[15.6 Canonical saving]
+    s1 --> s7[15.7 Parameter schema]
+    s5 --> s8[15.8 Catalogue validation]
+    s7 --> s8
+    s8 --> s9[15.9 Protocol mapping]
+    s4 --> s10[15.10 Run document]
+    s6 --> s10
+    s9 --> s11[15.11 Example run, docs]
+    s10 --> s11
 ```
 
-**Order.** The parameter schema (15.6) is independent of the scenario structs and can be done in parallel with 15.2–15.5. Only 15.8 needs task 13.
+**Order.** The parameter schema (15.7) is independent of the run-file structs and can be done in parallel with 15.2–15.6; the World and Driver Host tasks need it early. Only 15.9 needs task 13.
 
 ## Conventions for this task
-- **No yaml-cpp in public headers.** yaml-cpp is a private dependency of `AVIS_LIB` (13 §2). Public functions take and return text (`std::string_view`) and Avis types. Free-form parameter blocks are kept as **YAML text** (`std::string`), as they travel in the protocol (02 §5.4). `scenario_yaml.cpp` and `parameter_schema.cpp` use yaml-cpp internally.
-- **Diagnostics, not first errors.** Loading and validation collect every problem (04 §2.3).
-  - `diagnostic { severity (error, warning); std::string path; std::string message; std::optional<source_location> location; }`, where `source_location` is `{ file, line, column }` from yaml-cpp's `Mark`. This is the parse location, not `std::source_location`.
-  - Paths use dots and indices: `driver.shadow_vehicle.parameters.wheelbase`, `dataset.sensors[2]`.
-- **Results.** 04 §2.3 writes `result<scenario, std::vector<diagnostic>>`, which `avis::result<T>` can't express. Loading returns `scenario_load_result { std::optional<scenario> scenario; std::vector<diagnostic> diagnostics; }`. `scenario` is set when there are no errors; warnings can be present either way. File-level failures, such as IO errors and YAML syntax errors that stop parsing, are still `avis::error` (`error_domain::io` or `error_domain::parse`). See Open points.
-- **Tags.** `[simulation][unit]` for everything, apart from the file round trip through the IO layer, which is `[simulation]` on the runtime fixture.
+- **No yaml-cpp in public headers.** yaml-cpp is a private dependency of `AVIS_LIB` (13 §2). Public functions take and return text and Avis types. Free-form parameter blocks (a model's, a sensor's) are kept as **YAML text**, as they travel in the protocol (02 §5.8, 02a §4.5); a world setup and a host setup travel as their whole text.
+- **Diagnostics, not first errors** (04 §2.5). `diagnostic { severity (error, warning); std::string path; std::string message; std::optional<source_location> location; }`, where `source_location` is `{ file, line, column }` from yaml-cpp's `Mark`. Paths use dots and indices and start with the file's role: `world.spawns[1].on_route`, `host-a.sensors[0].mount`, `host.model.parameters.pid.kp`.
+- **Results.** Loading returns `load_result<T> { std::optional<T> value; std::vector<diagnostic> diagnostics; path_locations locations; }`; `value` is set when there are no errors. File-level failures (IO, a YAML syntax error that stops parsing) are `avis::error`.
+- **Paths are relative to the file that contains them** (04 §2.1). The structs keep them as written; resolving is a function of the file's own path.
+- **Tags.** `[simulation][unit]` for everything, apart from file round trips through the IO layer, which are `[simulation]` on the runtime fixture.
 
 ## 15.1 Literals and diagnostics
-04 §2.2, §2.3.
+04 §2.2–§2.4.
 
 - [ ] `simulation/literals.h`:
-  - `parse_duration(std::string_view) → result<std::chrono::nanoseconds>`: an integer or decimal number followed by `ns`, `us`, `ms` or `s`, with no space (`20ms`, `0.3s`, `10s`). The result must be a whole number of nanoseconds, so `0.0000000001s` is an error.
-  - `format_duration(ns)`: the largest unit that keeps it an integer (`20ms`, `10s`, `250us`).
-  - `parse_angle(std::string_view) → result<double>` in radians: `deg` or `rad` suffixes (`135deg`, `0.61rad`), or a bare number meaning radians (see Open points). `format_angle` always writes `deg` with up to six significant digits.
-  - Errors are `error_domain::parse` with the offending text.
-- [ ] `simulation/diagnostic.h`: `diagnostic`, `diagnostic_severity`, `source_location`, `has_errors(span)`, and `format_diagnostic(const diagnostic&)` as `file:line:column: path: message`, or `path: message` without a location.
+  - `parse_duration` / `format_duration` (`20ms`, `0.3s`, `120s`; whole nanoseconds; no space, no negative values)
+  - `parse_distance` / `format_distance` (`20m`, `250m`, `0.5m`) for spawns and `active_radius`
+  - `parse_angle` / `format_angle` (`90deg`, `0.61rad`; a bare number is radians, see Open points)
+  - `parse_hash` / `format_hash`: 16 hex characters (04 §2.6)
+  - `parse_cell_id` for `run_anchor` (`16/34311/22477`) through `avis::geo::cell_id` once task 16.1 exists; until then a local `z/x/y` parser with the same rules
+  - errors are `error_domain::parse` with the offending text
+- [ ] `simulation/diagnostic.h`: `diagnostic`, `diagnostic_severity`, `source_location`, `has_errors(span)`, `format_diagnostic` as `file:line:column: path: message`.
 
-**Tests** (`test_simulation_literals.cpp`):
-- [ ] Every unit parses (`20ms == 20'000'000ns`, `0.3s == 300ms`, `250us`, `5ns`).
-- [ ] These are rejected: `20 ms` (space), `20min`, `-5ms` (see Open points), `1.5ns` (not whole) and an empty string.
-- [ ] `format_duration(parse_duration(x)) == x` for canonical inputs.
-- [ ] Angles: `135deg` ≈ 2.35619 rad, `0.61rad` and `45` (radians). Formatting round-trips within 1e-9.
+**Tests** (`test_simulation_literals.cpp`): every unit parses and round-trips; `20 ms`, `20min`, `-5ms`, `1.5ns`, `3km`, an empty string, a 15-digit hash are rejected.
 
-## 15.2 Scenario structs
-04 §2.2.
+## 15.2 Run-file structs
+04 §2.2–§2.4.
 
-- [ ] `simulation/scenario.h`, plain aggregates that mirror schema version 1:
-  - `scenario { int schema_version = 1; std::string name; std::string description; simulation_settings simulation; dataset_selection dataset; driver_settings driver; visualization_settings visualization; std::vector<unknown_key> unknown_keys; }`
-  - `simulation_settings { simulation_duration timestep = 20ms; std::uint64_t random_seed = 0; double time_scale = 1.0; }`
-  - `dataset_selection { std::string kind; std::string sequence; frame_range frames; std::vector<std::string> sensors; }` with `frame_range { std::uint32_t start; std::uint32_t end; }` (inclusive)
-  - `driver_settings { std::string id; module_selection perception; module_selection vehicle_model; shadow_vehicle_settings shadow_vehicle; }`
-    - `module_selection { std::string module; std::string parameters_yaml; }`
-    - `shadow_vehicle_settings { bool enabled; shadow_dynamics dynamics; simulation_duration resync_interval; std::string parameters_yaml; }`
-  - `visualization_settings`:
-    - `lidar { lidar_color_mode color_mode; float point_size; }`
-    - `environment { sun { double azimuth; double elevation; double illuminance; }; sky_model sky; }`
-    - `camera { camera_mode mode; follow { Eigen::Vector3f offset; simulation_duration lag; } }`
-- [ ] Enums with `to_string` and `from_string`: `shadow_dynamics` (`kinematic_bicycle`, `jolt_wheeled`), `lidar_color_mode` (`intensity`, `height`, `ring`, `uniform`), `sky_model` (`procedural`), `camera_mode` (`follow`, `free_fly`).
-- [ ] `unknown_key { std::string path; std::string yaml; }` keeps unknown top-level and section keys, so saving doesn't drop them (forward compatibility, 04 §2.3). This is a proposal; see Open points.
-- [ ] Defaults equal the values in 04 §2.2's example where the schema implies one: timestep 20 ms, time scale 1.0, intensity colouring, point size 0.05, the procedural sky and follow mode with its offset and lag.
+- [ ] `simulation/run_files.h`, plain aggregates for the three schema versions:
+  - `scenario { name; description; simulation { timestep = 20ms; random_seed; duration (variant `recorded` | duration); time_scale = 1.0 }; file_reference world { path; hash }; std::vector<host_entry> hosts; visualization_settings visualization; unknown_keys }`
+    - `host_entry { id; file_reference setup; spawn; std::optional<std::string> route; visibility_group = "shared" }`
+    - `visualization_settings { lidar { color_mode (intensity, height, ring, label, uniform); point_size }; environment { sun (variant `world` | { azimuth, elevation, illuminance }); sky }; camera { mode; follow { target; offset; lag } }; layers (host id → layer names); plots (lists of `host/signal`); std::optional<std::vector<std::string>> pause_on }`
+  - `world_setup { name; world { id; manifest_hash }; window (variant frames { start, end } | times { start, end }); actors { recorded = true; stationary (keep, remove); added[] }; routes[] (variant pack route by name | drawn { name; points (x, y); speed_hints }); spawns[] (variant on_route { route; at } | pose { position (x, y, optional z); yaw }); run_anchor (variant auto | cell id); active_radius (variant auto | distance); unknown_keys }`
+  - `host_setup { name; vehicle { file_reference contact_mesh; std::optional<file_reference> display_model }; sensors[] (02a §4.5: name, kind, model, pose_binding, mount `[x, y, z, roll, pitch, yaw]`, rate_hz, phase_ns, kind parameters, parameters YAML); model { name; parameters YAML }; privileged { ideal_objects = true; world_geometry = true }; actuation_delay = 0; unknown_keys }`
+- [ ] Enums with `to_string` and `from_string`.
+- [ ] `unknown_key { path; yaml; }` keeps unknown keys, so saving doesn't drop them (see Open points).
+- [ ] Defaults equal 04 §2.2–§2.4's examples where the schema implies one.
 
 **Tests:** covered with 15.3.
 
 ## 15.3 YAML loading
-04 §2.3.
+04 §1, §2.5.
 
-- [ ] `simulation/scenario_yaml.h`:
-  - `scenario_load_result parse_scenario(std::string_view text, std::string_view source_name)`
-  - a named sender `load_scenario_file(path)` that reads with `io::read_file`, then parses on the parallel scheduler and completes with `scenario_load_result`. IO errors go on `set_error`.
+- [ ] `simulation/run_files_yaml.h`: `parse_scenario`, `parse_world_setup`, `parse_host_setup` (text + source name → `load_result<T>`), and `detect_run_file_kind(text)` from the type key on the first line (04 §1).
+- [ ] A named sender `load_run(scenario_path)` reads the scenario, resolves and reads the world setup and every host setup, and the meshes each host setup names (their bytes, for hashing and for the host's `load`, 02 §5.8), through the IO layer; parses on the parallel scheduler; completes with a `run_files` value (the three kinds of file, their paths, texts, mesh bytes and every diagnostic). A missing referenced file is a diagnostic at the reference's path, not a failure of the whole load.
 - [ ] Parsing:
-  - `avis_scenario` is required and must be 1. Another version is an error naming the supported version.
-  - Every field is read with type checks. A wrong type is an error with the path and location.
-  - Durations and angles use 15.1.
-  - `frames` accepts both the flow form `{ start, end }` and block form.
-  - `parameters` blocks are re-emitted as YAML text with `YAML::Emitter`, so the plug-in sees the values, not the formatting.
-  - Missing required sections (`simulation`, `dataset`, `driver`) are errors. A missing `visualization` gives the defaults.
-- [ ] Unknown keys are **warnings** (04 §2.3), kept in `unknown_keys`. The keys of older drafts (`time:` under `dataset`, `end_behaviour`, `step_timeout`) get a specific warning message saying they're ignored (04 §2.3).
-- [ ] A YAML syntax error is a single error diagnostic with yaml-cpp's location and message. Parsing stops there.
-- [ ] Whether the text contained comments is recorded in `scenario_load_result::had_comments`, by a scan for `#` outside quoted strings using yaml-cpp's scanner positions or a small tokenizer (see Open points). It's used by the save notice (04 §2.4).
+  - the type key is required and must match the file's role and a known version; an `avis_scenario: 1` file is refused with 04 §2.5's message that iteration-1 scenarios aren't converted
+  - every field with type checks; literals through 15.1; flow and block forms
+  - `parameters` blocks are re-emitted as YAML text with `YAML::Emitter`
+  - missing required sections are errors; a missing `visualization` gives the defaults
+- [ ] Unknown keys are **warnings**, kept in `unknown_keys`. A YAML syntax error is one error diagnostic with yaml-cpp's location; parsing of that file stops there.
+- [ ] Whether the text contained comments is recorded (`had_comments`), for the save notice (D-07).
 
-**Tests** (`test_scenario_yaml.cpp`):
-- [ ] The 04 §2.2 example parses to the expected structs, field by field.
-- [ ] Each required section missing gives an error with its path.
-- [ ] A wrong type (`timestep: fast`, `random_seed: -1`, `sensors: velodyne`) gives an error with the path, line and column.
-- [ ] An unknown key gives a warning and is kept. `end_behaviour` gives the "ignored" warning.
-- [ ] A syntax error reports yaml-cpp's line.
-- [ ] Several problems in one file are all reported.
-- [ ] `[simulation]`: `load_scenario_file` reads a fixture and reports a missing file as an IO error.
+**Tests** (`test_run_files_yaml.cpp`):
+- [ ] 04 §2.2–§2.4's three examples parse field by field, including the variant forms (`duration: recorded` and `120s`, `window.frames` and times, both spawn kinds, both route kinds, `sun: world` and an override).
+- [ ] A wrong type key, a scenario of version 1, a missing section, a wrong type each give an error with path, line and column.
+- [ ] An unknown key is a warning and is kept. Several problems in one file are all reported.
+- [ ] `[simulation]`: `load_run` reads a fixture run with relative paths, and reports a missing host setup at `hosts[0].setup`.
 
-## 15.4 Local validation
-04 §2.3, 03 §2.
+## 15.4 Hashes and changed files
+04 §2.6.
 
-- [ ] `simulation/scenario_validation.h`: `std::vector<diagnostic> validate_local(const scenario&)`. It runs always, with no Driver, and checks:
-  - `timestep` is within 1–100 ms and a whole number of ns (14.1)
-  - `frames.start ≤ frames.end`
-  - `dataset.kind`, `sequence` and `sensors` are non-empty, and `sensors` has no duplicates
-  - `driver.perception.module` and `vehicle_model.module` are non-empty
-  - `shadow_vehicle.resync_interval ≥ 0`
-  - `time_scale` is one of the offered scales (task 14.3)
-  - `visualization` values are in range: `point_size > 0`, elevation within ±90°, illuminance ≥ 0, lag ≥ 0
-  - `parameters_yaml` blocks are YAML maps (or empty)
-- [ ] Each problem is an error with its path, plus the location from loading when available. Loading keeps a `path → location` map in `scenario_load_result`, and validation looks paths up in it.
+- [ ] `simulation/run_file_hash.h`: `content_hash(bytes) → std::uint64_t` (xxh3-64 over the file's bytes) and its 16-character form.
+- [ ] `check_pins(const run_files&) → std::vector<pin_status>`: for the world setup and every host setup the scenario references, and for every mesh a host setup names, whether the pinned hash matches the file read. A mismatch is `changed` with both hashes; an absent hash (a new file) is `unpinned`.
+- [ ] `accept_changes(run_files&)` updates the pins in memory so the next save writes them (04 §2.6: "the run proceeds only after the user accepts").
 
-**Tests** (`test_scenario_validation.cpp`):
-- [ ] One test per rule, with the expected path.
-- [ ] A valid scenario gives no diagnostics.
-- [ ] The locations point at the right lines in a fixture file.
+**Tests** (`test_run_file_hash.cpp`): the hash of a fixed byte string matches xxHash's reference; changing one byte of a host setup marks it `changed`; accepting and saving pins the new hash; an unchanged run has no `changed` entry.
 
-## 15.5 Canonical saving
-04 §2.4, D-07.
+## 15.5 Local validation
+04 §2.5, 03 §2.
 
-- [ ] `std::string format_scenario(const scenario&)` writes YAML in **canonical key order**: the order of 04 §2.2's example, with unknown keys appended at the end of their section in their original order. Durations and angles use the canonical literal forms. Parameter blocks are re-emitted from their YAML text in block style.
-- [ ] A named sender `save_scenario_file(path, const scenario&)` writes with the IO layer's atomic replace (task 5).
-- [ ] `autosave_path(path)` returns `<name>.avis.yaml.autosave` (04 §2.4). The 2-minute timer belongs to the Workbench (12.20).
-- [ ] `had_comments` from loading is returned to the caller for the one-time notice. The library doesn't show it.
+- [ ] `simulation/run_files_validation.h`: `validate_local(const run_files&) → std::vector<diagnostic>`. It runs always, without a World or a host, and checks:
+  - `timestep` within 1–100 ms (14.1); `time_scale` one of the offered scales (14.3); a finite `duration` > 0
+  - host ids are unique, valid key-expression ids (`[A-Za-z0-9_-]`, 13.9), and at most one host in iteration 2 is a warning, not an error (01 §3: the protocol allows more)
+  - the referenced files exist; the scenario's spawn, route and visibility-group names exist in the world setup (`shared` always does)
+  - the window is ordered; `active_radius` > 0; `added` actors have positive extents
+  - sensor names are unique per host; mounts are six numbers; `rate_hz > 0`
+  - the contact mesh and display model together fit 32 MiB (02 §4)
+  - `actuation_delay ≥ 0`; `visualization` values in range; `pause_on` kinds are known (14.5); `layers` and `plots` name hosts of the scenario
+- [ ] Each problem carries the path and the location from loading.
 
-**Tests** (in `test_scenario_yaml.cpp`):
-- [ ] `parse(format(s)) == s` for the example and for 100 randomly generated valid scenarios (a structural equality operator on the structs).
-- [ ] `format(parse(format(s))) == format(s)` byte for byte (canonical and idempotent).
-- [ ] Unknown keys survive a round trip.
-- [ ] A file with comments loads with `had_comments`, and saves without them (D-07).
-- [ ] `[simulation]`: an atomic save to a temporary directory leaves no partial file when the write fails (task 5's fault injection).
+**Tests** (`test_run_files_validation.cpp`): one test per rule, with the expected path; a valid run gives no diagnostics; locations point at the right lines in a fixture.
 
-## 15.6 Parameter schema
-05 §5.8.
+## 15.6 Canonical saving
+04 §2.7, D-07.
+
+- [ ] `format_scenario`, `format_world_setup`, `format_host_setup` write YAML in **canonical key order** (04 §2.2–§2.4's examples), with unknown keys appended at the end of their section, canonical literals, and parameter blocks in block style.
+- [ ] A named sender `save_run(run_document&)` writes every changed file with the IO layer's atomic replace, the world setup and host setups first and the scenario last, with their new hashes pinned (04 §2.6).
+- [ ] `autosave_path(path)` returns `<file>.autosave`; the 2-minute timer is the Workbench's.
+- [ ] `export_run(run_files, directory)` writes the scenario and every file it references (meshes included) into one folder with paths rewritten (04 §2.7).
+
+**Tests** (in `test_run_files_yaml.cpp`): `parse(format(x)) == x` for the examples and 100 random valid files of each kind; `format(parse(format(x))) == format(x)` byte for byte; unknown keys survive; a file with comments saves without them; `[simulation]`: an atomic save that fails leaves no partial file, and `export_run` produces a folder that loads with no diagnostics and the same hashes.
+
+## 15.7 Parameter schema
+05a §4, 02a §4.2.
 
 - [ ] `simulation/parameter_schema.h`:
-  - `parameter_schema` and `parameter_field { name; type (number, integer, boolean, text, enum, vector3, map, list); default; minimum; maximum; values (enum); items (list item type); unit; description; std::vector<parameter_field> fields (map); }`
-  - `result<parameter_schema> parse_parameter_schema(std::string_view yaml_text)` checks four things:
-    - `avis_parameters: 1`
-    - known types
-    - a `default` for every non-map field, of the right type and within range
-    - `values` for enums and `items` for lists
+  - `parameter_schema` and `parameter_field { name; type (number, integer, boolean, text, enum, vector3, map, list); default; minimum; maximum; values; items; unit; description; fields (map); }`
+  - `parse_parameter_schema(yaml_text) → result<parameter_schema>`: `avis_parameters: 1`, known types, a `default` for every non-map field of the right type and in range, `values` for enums, `items` for lists. A malformed schema is an `error_domain::parse` error with the field path.
+- [ ] `validate_parameters(schema, parameters_yaml, base_path) → parameter_validation { diagnostics; effective_yaml; }`: wrong type, out of range or unknown enum value is an error with the full path; an unknown key is a warning and passes through untouched; defaults fill missing fields (05a §4).
+- [ ] `validate_value(field, yaml_scalar)` for checks as you type; the field metadata is exposed for generated forms.
 
-    A malformed schema is an `error_domain::parse` error with the field path. The Driver then puts the plug-in in `rejected_plugins` (05 §5.8).
-- [ ] `parameter_validation validate_parameters(const parameter_schema&, std::string_view parameters_yaml, std::string_view base_path)` returns diagnostics and the **effective** parameters as YAML text, with defaults merged in:
-  - A wrong type, a value out of range (for lists, the length is checked against `minimum`/`maximum`), or an unknown enum value is an error with the full path (`driver.vehicle_model.parameters.pid.kp`).
-  - An unknown key is a warning, and the key is passed through untouched into the effective YAML.
-  - Integers accept integral YAML scalars only. Numbers accept integers too. `vector3` needs exactly three numbers.
-- [ ] Field metadata for UI forms (type, default, range, unit, description, enum values) is exposed through the `parameter_schema` structs, so the Workbench's generated form (12.20) doesn't parse YAML itself.
-- [ ] `validate_value(const parameter_field&, std::string_view yaml_scalar)` checks a single value as you type.
+**Tests** (`test_parameter_schema.cpp`): 05a §4's example schema parses; each malformed variant fails with its path; validation of an empty block gives the defaults; type, range, enum and `vector3` errors carry the right path; unknown keys warn and pass through; nested maps and list lengths; the effective YAML validates again with no diagnostics.
 
-**Tests** (`test_parameter_schema.cpp`):
-- [ ] The 05 §5.8 example schema parses. Each malformed variant fails with its path: no `avis_parameters`, an unknown type, a missing default, a default out of range, an enum without `values`, a list without `items`.
-- [ ] Validation:
-  - an empty block gives all the defaults
-  - a value of the wrong type, out of range, a bad enum value or a `vector3` of two numbers each gives an error with the right path
-  - an unknown key gives a warning and passes through
-  - nested `map` fields work, and list lengths are checked
-- [ ] The effective YAML of an empty block, parsed again, validates with no diagnostics.
+## 15.8 Catalogue validation
+04 §2.5, 02 §5.2, §5.3, 02a §4.2.
 
-## 15.7 Catalogue validation
-04 §2.3, §3.1, 02 §5.2.
+- [ ] `simulation/catalogue.h`, protocol-independent views of what the bound processes offer (the protocol maps onto them in 15.9):
+  - `world_catalogue { worlds[] { id; name; manifest_hash; capabilities; routes[]; spawns[]; recorded_time; main_drive }; sensor_models[] { name; version; kind; pose_bindings; world_content; schema; schema_error; default_rate_hz; privileged } }`
+  - `host_catalogue { host_id; models[] { name; version; description; schema; schema_error } }`
+- [ ] `validate_against_catalogues(const run_files&, const world_catalogue&, std::span<const host_catalogue>)` checks:
+  - the world id and manifest hash exist; the window lies within the recorded time; the pack routes and spawns the setup names exist
+  - each sensor's model exists, serves its kind and pose binding, and the world has the content it needs (`textures` for cameras, `reflectivity` for lidar intensity; 02a §4.2); the sensor's parameters against the model's schema
+  - each host's model exists in its host's registry; its parameters against the schema
+- [ ] Frame-time helpers for the editor (12 §6.1): `approximate_time_of_frame` and `nearest_frame_for_time` from the recorded time and the frame count, display only.
 
-- [ ] `simulation/data_catalogue.h` is a protocol-independent view of what a Driver offers. The protocol's `describe_reply` maps onto it in 15.8.
-  - `data_catalogue { std::vector<data_source_entry> data_sources; std::vector<module_entry> vehicle_models; std::vector<module_entry> perception_modules; }`
-  - `data_source_entry { kind; sequence; split; capabilities; frame_first; frame_last; duration; std::vector<sensor_entry> sensors; }`
-  - `module_entry { name; version; std::optional<parameter_schema> schema; std::string schema_error; }`
-- [ ] `std::vector<diagnostic> validate_against_catalogue(const scenario&, const data_catalogue&)` checks:
-  - the sequence exists for the kind
-  - the frame range lies within `[frame_first, frame_last]`
-  - the sensors exist
-  - the perception module and vehicle model exist
-  - the capability rules of 04 §3.1, as a table in `scenario_validation.cpp`:
-    - `ground_truth_oracle` needs `boxes` (error)
-    - `jolt_wheeled` needs `semantics` (error)
-    - `kinematic_bicycle` without `semantics` is a warning, with 04 §3.1's message
-  - each module's parameters against its schema, when it has one (15.6)
+**Tests** (`test_run_files_catalogue.cpp`): each check produces its diagnostic with the path (an unknown world, a different manifest hash, a window past the recorded time, an unknown route, a camera on a world without `textures`, an unknown sensor model, an unknown driving model, a parameter out of range); the helpers invert each other within one frame.
 
-  The shadow vehicle's dynamics schemas come through the catalogue like the plug-ins' (05 §5.8: "the built-in modules publish schemas too"). A module without a schema skips the parameter check, and the raw YAML editor is used (12 §6.1).
-- [ ] Frame-time helpers for the editor (12 §6): `approximate_time_of_frame(entry, frame)` and `nearest_frame_for_time(entry, seconds)`, computed from `duration` and the frame count. They're display-only; the exact end time comes back as `step_count` (04 §2.3).
+## 15.9 Protocol mapping
+02 §5.2–§5.8. Needs task 13.
 
-**Tests** (`test_scenario_catalogue.cpp`):
-- [ ] Each check produces its diagnostic with the path:
-  - an unknown sequence
-  - a frame range past `frame_last`
-  - an unknown sensor
-  - a missing module
-  - the oracle on a test sequence without `boxes` (error, with 04's message)
-  - `jolt_wheeled` without `semantics` (error), and `kinematic_bicycle` without `semantics` (warning)
-- [ ] Parameter errors from schemas appear with full paths.
-- [ ] `nearest_frame_for_time` rounds to the nearest frame, and the two frame-time helpers invert each other within one frame.
+- [ ] `simulation/run_files_protocol.h`:
+  - `to_world_load_request(const run_files&, host_debug_modes) → protocol::world::world_load_request`: scenario name, the world setup's **text**, timestep, seed, duration (absent for `recorded`), the sun override when `visualization.environment.sun` isn't `world` (04 §2.2), `hosts[]` in scenario order with their index, spawn, route, visibility group and debug mode
+  - `to_host_load_request(const run_files&, host_index, const world_load_reply&) → protocol::host::host_load_request`: the host setup's text, the mesh bytes, world id, host index, `host_seed` (14.7), timestep, step count, run frame, vehicle entity, initial state, route, enabled layers from `visualization.layers`
+  - `to_world_catalogue(world_describe_reply)`, `to_host_catalogue(host_describe_reply)`, parsing each schema with 15.7; a schema that fails becomes `schema_error`
+  - `from_protocol(protocol diagnostic)` and back, so World and host diagnostics join the problems list with their paths
+- [ ] Only this header includes `avis/network/protocol/`.
 
-## 15.8 Protocol mapping
-02 §5.2, §5.4. Needs task 13.
+**Tests** (`test_run_files_protocol.cpp`): the example run maps field by field and nothing from `visualization` reaches a request except the sun override and the layers; `to_world_catalogue` of a fake World's reply (task 13.13) validates the example with no diagnostics; a broken schema becomes `schema_error`; diagnostics round-trip.
 
-- [ ] `simulation/scenario_protocol.h` maps between the scenario model and the protocol:
-  - `to_load_request(const scenario&) → network::protocol::load_scenario_request`: the name, the data source (kind, sequence, `frame_start`, `frame_end`), the enabled sensors, `timestep_ns`, the seed, and the three module blocks with their parameter YAML. `visualization` is never sent (04 §2.2).
-  - `to_catalogue(const network::protocol::describe_reply&) → data_catalogue`, parsing each `parameters_schema` text with 15.6. A schema that fails to parse becomes `schema_error`. The Driver normally rejects such plug-ins first, but the Workbench doesn't trust that.
-  - `from_protocol(const network::protocol::diagnostic&) → diagnostic` and back. The Driver's `load_scenario` diagnostics join the problems list (04 §2.3).
-- [ ] The header includes `avis/network/protocol/` only in this file, so `scenario.h` and the rest of the scenario headers don't depend on the network layer.
+## 15.10 Run document
+04 §2.7, 03 §3.
 
-**Tests** (`test_scenario_protocol.cpp`):
-- [ ] `to_load_request` of the example matches the expected request field by field and contains nothing from `visualization`.
-- [ ] `to_catalogue` of a fake Driver's `describe_reply` (task 13's helper) validates the example scenario without diagnostics.
-- [ ] A broken schema string becomes `schema_error`.
-- [ ] Diagnostics round-trip.
+- [ ] `simulation/run_document.h`: the in-memory run the Workbench edits, as **tabs**: the scenario, the world setup and each host setup, each with its path, dirty flag and revision; `new_run()`, `from_load(run_files)`, `mark_saved(file)`.
+- [ ] Typed setters for every editable value of the three files, each returning the previous value so an undo command can restore it: simulation settings, the world reference, host entries (add, remove, spawn, route, group), window, actors, routes, spawns (including `set_spawn_pose` for picking on the mesh, 12 §6.1), run anchor, active radius, vehicle files, sensors (add, remove, each field), model and parameters, privileged switches, actuation delay, and the `visualization` setters.
+- [ ] `editing_allowed` is a predicate the owner sets (`clock.editing_allowed()`, 14.2). Every setter returns a `logic_error` when it's false (04 §2.7's second line of defence), except the `visualization` setters, which are presentation edits (12 §4.1; see Open points).
+- [ ] Renaming a host in the scenario reports that its binding changes (12 §6.2, A-98), so the Workbench can reconnect it.
 
-## 15.9 Scenario document
-04 §2.4, 03 §3.
+**Tests** (`test_run_document.cpp`): each setter changes its field, returns the old value, bumps the revision and dirties only its own file; with editing disallowed setters fail and change nothing, except `visualization`; renaming a host reports the slot change.
 
-- [ ] `simulation/scenario_document.h` holds the in-memory scenario the Workbench edits:
-  - `scenario_document` with `scenario()`, `path()`, `dirty()`, `revision()` and `had_comments()`
-  - `new_document()`, `from_load(path, scenario_load_result)` and `mark_saved(path)`
-  - typed setters for each editable value, used by the undo commands (12.20): `set_timestep`, `set_random_seed`, `set_time_scale`, `set_data_source(kind, sequence)`, `set_frame_range`, `set_sensor_enabled(name, bool)`, `set_module(slot, name)`, `set_parameters(slot, yaml)`, `set_shadow_vehicle(...)`, and the `visualization` setters
-  - each setter returns the previous value, so a command can undo it
-- [ ] `editing_allowed` is a predicate the owner sets, usually `clock.editing_allowed()` (task 14.2). Every setter returns a `logic_error` when it's false, as the second line of defence of 04 §2.4. `visualization` setters are exempt, because they're presentation edits that work in every clock state (12 §4.1). See Open points.
-- [ ] Each successful setter bumps `revision` and sets `dirty`.
-
-**Tests** (`test_scenario_document.cpp`):
-- [ ] Each setter changes its field, returns the old value, bumps the revision and sets `dirty`. `mark_saved` clears `dirty`.
-- [ ] With `editing_allowed` false, setters fail and change nothing, except the `visualization` setters.
-- [ ] `set_sensor_enabled` doesn't duplicate a sensor.
-
-## 15.10 Example scenario and docs
-- [ ] `data/scenarios/example_drive_0000.avis.yaml` is the 04 §2.2 example in canonical form, and it validates locally (a test loads it).
-- [ ] Update [04](../design/04-scenario-and-dataset.md) wherever the implementation differs:
-  - the result type (`scenario_load_result`)
-  - unknown keys kept on save
-  - the bare-number angle rule
-  - the `data_catalogue` view
-  - the parameter schema living in `avis::simulation` (code placement table)
-  - `visualization` setters allowed in every state
+## 15.11 Example run and docs
+- [ ] `data/runs/` holds 04 §2.2–§2.4's example run in canonical form (the hashes are filled in by task 18.6 once the first world exists, and by task 20.8 for the vehicle meshes); a test loads it and validates it locally.
+- [ ] A tiny vehicle for tests and the example: `data/vehicles/compact_car_contact.glb` (a closed box-like mesh under 2,000 triangles, made with `mesh_builder` by a small tool or test, in the vehicle frame) and no display model yet.
+- [ ] Update [04](../design/04-scenario-and-dataset.md) wherever the implementation differs: the result type, unknown keys kept on save, the bare-number angle rule, the catalogue views, the parameter schema's place, `visualization` setters in every state.
 - [ ] Add rows to the [README](README.md), and an **As implemented** section here.
 
 ## Acceptance criteria
-- Scenario files of schema version 1 load into typed structs. Every problem is reported with `file:line:column` and a key path, and unknown keys are warnings.
-- Saving is canonical and idempotent, keeps unknown keys, and writes atomically.
-- Local, catalogue (including the 04 §3.1 capability rules) and parameter-schema validation produce the diagnostics 04 §2.3 and 05 §5.8 describe.
-- The parameter schema parses, validates and merges defaults identically for the Driver and the Workbench, and rejects malformed schemas.
-- The protocol mapping produces a `load_scenario_request` without `visualization`, and turns a `describe_reply` into a catalogue.
-- No public scenario header includes yaml-cpp or (except `scenario_protocol.h`) the network layer.
+- Scenarios (v2), world setups (v1) and host setups (v1) load into typed structs; every problem is reported with `file:line:column` and a key path; unknown keys are warnings; iteration-1 scenarios are refused with a message.
+- Hashes pin every referenced file and mesh, and changed files are detected and accepted explicitly.
+- Saving is canonical and idempotent, keeps unknown keys, writes atomically, and *Export run* produces a self-contained folder.
+- Local, catalogue and parameter-schema validation produce the diagnostics of 04 §2.5 and 05a §4.
+- The protocol mapping produces the World's and each host's `load` request from a run.
+- No public run-file header includes yaml-cpp or (except `run_files_protocol.h`) the network layer.
 - All tests pass in Debug, Release and ASan.
 
 ## Open points
-- **Result type.** `avis::result<T>` carries one `avis::error`, and 04 §2.3 wants a list of diagnostics. Proposed: `scenario_load_result` with an optional scenario and the diagnostics. Alternative: a general `avis::result_with_diagnostics<T>` in `AVIS_LIB`, if more loaders need it.
-- **Unknown keys on save.** 04 §2.3 says unknown keys are warnings for forward compatibility, but not whether saving keeps them. Proposed: keep them (`unknown_keys`), so a file from a newer version isn't silently stripped by an older Workbench.
-- **Bare-number angles.** 04 §2.2 writes angles with `deg`. Whether `45` alone means radians or degrees isn't specified. Proposed: radians, as in `rad`, with a warning suggesting a suffix. Alternative: require a suffix.
-- **Negative durations.** No scenario field needs one. They're rejected by the parser. `resync_interval: 0` means never (04 §2.2), which is allowed.
-- **Comment detection.** yaml-cpp drops comments without telling. A small scan for `#` outside scalars is needed for the one-time notice (04 §2.4). Proposed: scan the text with yaml-cpp's token stream if it's reachable, otherwise a tokenizer that skips quoted scalars and block scalars.
-- **Where the parameter schema lives.** 05 describes it as part of the Driver's plug-in contract, but the Workbench validates with it too. Proposed: `avis::simulation::parameter_schema` in `AVIS_LIB`, used by both. 05's code placement gets a line.
-- **`visualization` edits outside `stopped`.** 04 §2.4 restricts all editing to `stopped`, while 12 §4.1 lists `visualization` edits as presentation commands "while stopped". Proposed: allow the `visualization` setters in every state, since they don't affect the Driver. Otherwise keep 04's rule and remove the exemption.
+- **Result type.** `avis::result<T>` carries one error, and 04 §2.5 wants all diagnostics. Proposed: `load_result<T>` with an optional value, the diagnostics and the path locations.
+- **Unknown keys on save.** Proposed: keep them, so a file from a newer version isn't stripped by an older Workbench.
+- **Bare-number angles.** Proposed: radians with a warning suggesting a suffix. Alternative: require a suffix.
+- **`visualization` edits outside `stopped`.** 04 §2.7 restricts editing to `stopped`; 12 §4.1 lists `visualization` edits as presentation commands. Proposed: allow the `visualization` setters in every state, since they change nothing in the World or a host — except the sun override, which reaches the World at `load` and so only takes effect at the next start.
+- **More than one host.** Iteration 2 runs one host (01 §3). Proposed: a warning for a second host, not an error, so the data model and validation are ready for it.

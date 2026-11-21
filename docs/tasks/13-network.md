@@ -1,311 +1,289 @@
-# Task 13 — Network layer and protocol catalogue
+# Task 13 — Network layer and protocol catalogues
 
 | | |
 |---|---|
-| Design | [02 — Communication & Lockstep](../design/02-communication.md) §1–§5, plus the key expressions of §3 and the size limits of §4. [13 §4, §6](../design/13-build-and-quality.md#4-dependency-management) cover vendoring and the protocol test strategy. Decisions D-36–D-39, D-66, A-05, A-47, A-53 ([99](../design/99-decisions-and-open-questions.md)). |
-| Namespace | `avis::network` (Zenoh wrapper, framing, serializer, key expressions), `avis::network::protocol` (the message catalogue), `avis::network::detail` (zenoh-cpp glue) |
-| New public headers | `include/avis/network/`:<br>• `error.h`, `session_configuration.h`, `session.h`, `publisher.h`, `subscriber.h`, `queryable.h`, `liveliness.h`, `scout.h`, `query.h`<br>• `message_buffer.h`, `framing.h`, `serializer.h` (moved from `apps/driver/`), `byte_views.h`, `key_expressions.h`<br>• `protocol/`: `message_type.h`, `common_types.h`, `discovery.h`, `control.h`, `scene_stream.h`, `diagnostics.h`, `plugin_catalogue.h` |
-| New sources | `lib/avis/network/`: `error.cpp`, `session.cpp`, `scout.cpp`, `query.cpp`, `framing.cpp`, `key_expressions.cpp`, `zenoh_configuration.cpp` (private), `zenoh_glue.h` (private); `lib/avis/network/protocol/*.cpp` |
+| Milestone | **1** (the first end-to-end run). Everything here is needed before the World, the Driver Host and the Workbench's Part B can talk. |
+| Design | [02 — Communication & Lockstep](../design/02-communication.md) §1–§6 (transport, discovery, keys, framing, the Workbench's catalogue, the scene stream); [02a — World–Host Protocol](../design/02a-world-host-protocol.md) §2–§9 (the World ↔ host catalogue, sensor payloads, QOI). [13 §4, §6](../design/13-build-and-quality.md#4-dependency-management) cover vendoring and the protocol tests. Decisions D-207, D-208, D-218, D-234, D-235, D-239, A-89, A-96, A-97 ([99](../design/99-decisions-and-open-questions.md)). |
+| Namespace | `avis::network` (Zenoh wrapper, framing, serializer, key expressions, QOI), `avis::network::protocol` (shared types, scene stream, diagnostics), `avis::network::protocol::world` (Workbench ↔ World), `avis::network::protocol::host` (Workbench ↔ host), `avis::network::protocol::world_host` (World ↔ host, sensor payloads), `avis::network::detail` (zenoh-cpp glue) |
+| New public headers | `include/avis/network/`:<br>• `error.h`, `session_configuration.h`, `session.h`, `publisher.h`, `subscriber.h`, `queryable.h`, `liveliness.h`, `scout.h`, `query.h`<br>• `message_buffer.h`, `framing.h`, `serializer.h` (moved from `apps/driver/`), `byte_views.h`, `key_expressions.h`, `qoi.h`<br>• `protocol/`: `message_type.h`, `common_types.h`, `scene_stream.h`, `diagnostics.h`<br>• `protocol/world/`: `discovery.h`, `control.h`, `asset.h`<br>• `protocol/host/`: `discovery.h`, `control.h`<br>• `protocol/world_host/`: `lockstep.h`, `registration.h`, `sensors.h`, `sensor_payloads.h`, `world_services.h`, `privileged.h`, `capture.h` |
+| New sources | `lib/avis/network/`: `error.cpp`, `session.cpp`, `scout.cpp`, `query.cpp`, `framing.cpp`, `key_expressions.cpp`, `qoi.cpp`, `zenoh_configuration.cpp` (private), `zenoh_glue.h` (private); `lib/avis/network/protocol/**/*.cpp` |
 | External | `external/zenoh-c-<version>/` (the prebuilt Windows release: DLL, import library, headers), `external/zenoh-cpp-<version>/` (header-only) |
-| Changed | `external/CMakeLists.txt`, `external/README.md`, `lib/avis/CMakeLists.txt`, `tests/CMakeLists.txt`, `cmake/` (a post-build DLL copy for every executable), `apps/driver/serializer.h` (removed; it moves) |
-| Tests | `tests/test_network_error.cpp`, `test_network_public_headers.cpp`, `test_network_serializer.cpp`, `test_network_framing.cpp`, `test_network_key_expressions.cpp`, `test_network_session.cpp`, `test_network_query.cpp`, `test_network_scout.cpp`, `test_protocol_messages.cpp`, `test_protocol_fake_driver.cpp`; helpers `tests/helpers/network_fixture.h`, `fake_driver.h/.cpp` |
-| Prerequisites | [Task 1](01-foundations.md) (`avis::error`, logging), [Task 3](03-parallel-scheduler.md), [Task 4](04-library-runtime.md) (the runtime's IO context), [Task 5](05-io-layer.md) (`avis::sender_of`, the asio sender helpers, `sync_wait_result`), [Task 10.1](10-scene-management.md) (`simulation/time.h` for `step_index`) |
+| Changed | `external/CMakeLists.txt`, `external/README.md`, `include/avis/error.h` (`error_domain`: `plugin` becomes `model`, `world` is added, 01 §6.2), `lib/avis/CMakeLists.txt`, `tests/CMakeLists.txt`, `cmake/` (a post-build DLL copy for every executable) |
+| Removed | `apps/driver/` (the iteration-1 Driver prototype; `serializer.h` moves, the rest is replaced by the World and the Driver Host, 05, 05a) |
+| Tests | `tests/network/`: `test_network_error.cpp`, `test_network_public_headers.cpp`, `test_network_serializer.cpp`, `test_network_framing.cpp`, `test_network_key_expressions.cpp`, `test_network_session.cpp`, `test_network_query.cpp`, `test_network_scout.cpp`, `test_network_shared_memory.cpp`, `test_network_qoi.cpp`, `test_protocol_world.cpp`, `test_protocol_host.cpp`, `test_protocol_world_host.cpp`, `test_protocol_scene_stream.cpp`, `test_protocol_loopback.cpp`; helpers `tests/helpers/network_fixture.h`, `fake_world.h/.cpp`, `fake_host.h/.cpp` |
+| Prerequisites | [Task 1](01-foundations.md) (`avis::error`, logging), [Task 3](03-parallel-scheduler.md), [Task 4](04-library-runtime.md) (the runtime's IO context), [Task 5](05-io-layer.md) (`avis::sender_of`, the asio sender helpers, `sync_wait_result`), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash, for `generate_session_id` tests and hashes in messages), [Task 10.1](10-scene-management.md) (`simulation/time.h` for `step_index`) |
 
-The network layer is a thin wrapper over zenoh-cpp, so applications never touch Zenoh types. It covers sessions, publishers, subscribers, queryables, liveliness and scouting, plus `query` as a named sender with a timeout. It also provides the Avis framing (a 24-byte header), the serializer and the full message catalogue of 02 §5, so the Workbench (task 12 Part B) and the Driver build on the same types. A **fake Driver** test helper answers the protocol over a loopback session, for the Workbench's lockstep tests.
+The network layer is a thin wrapper over zenoh-cpp, so applications never touch Zenoh types. It covers sessions, publishers (with an optional shared-memory buffer), subscribers, queryables, liveliness and scouting, plus `query` as a named sender with a timeout. On top of it sit the Avis framing (a 24-byte header), the serializer, QOI image coding, and **three message catalogues**: Workbench ↔ World, Workbench ↔ host, and World ↔ host with its sensor payloads (02 §5, 02a). A **fake World** and a **fake host** answer the protocols over loopback sessions, so the Workbench, the World and the Driver Host are each tested against the other side without its process.
 
 **Not in this task.**
-- The Workbench's discovery, lockstep coordinator and scene stream (task 12.17–12.18).
-- The Driver's service, state machine and scene publisher (the Driver task, design 05). The fake Driver here implements just enough of 02 §6.1 for tests.
-- The Workbench's inactivity timer and retry policy (02 §6.2), which belong to the coordinator. This task gives the coordinator the pieces: a query timeout as a backstop, and stop-request cancellation.
+- The Workbench's discovery, lockstep coordinator, scene stream and sensor observer (task 12 Part B).
+- The World's service, host coordinator, request handlers and scene publisher (task 19), and the Driver Host's service and World client (task 20). The fakes here implement just enough of the state machines of 02 §7.1 and 02a §3.6 for tests.
+- Inactivity timers and retry policy, which belong to the coordinators. This task gives them the pieces: a query timeout as a backstop, and stop-request cancellation.
 
 ```mermaid
 flowchart LR
     s1[13.1 Vendor zenoh-c,<br/>zenoh-cpp] --> s2[13.2 Errors, configuration,<br/>session]
-    s2 --> s3[13.3 Pub/sub,<br/>liveliness]
+    s2 --> s3[13.3 Pub/sub, liveliness,<br/>shared memory]
     s2 --> s4[13.4 Queryables,<br/>query sender]
     s2 --> s5[13.5 Scouting]
-    s6[13.6 Serializer] --> s7[13.7 Framing,<br/>message_buffer]
-    s7 --> s8[13.8 Key expressions]
-    s7 --> s9[13.9 Control messages]
-    s7 --> s10[13.10 Scene stream,<br/>diagnostics]
-    s3 --> s11[13.11 Fake Driver,<br/>loopback tests]
-    s4 --> s11
-    s5 --> s11
-    s8 --> s11
-    s9 --> s11
-    s10 --> s11
-    s11 --> s12[13.12 Docs, cleanup]
+    s3 --> s3b[13.6 Shared-memory spike]
+    s6[13.7 Serializer] --> s7[13.8 Framing,<br/>message_buffer]
+    s7 --> s8[13.9 Key expressions]
+    s7 --> s9[13.10 Shared types,<br/>scene stream, diagnostics]
+    s9 --> s10[13.11 Workbench ↔ World,<br/>Workbench ↔ host]
+    s9 --> s11[13.12 World ↔ host,<br/>sensor payloads, QOI]
+    s3 --> s12[13.13 Fake World, fake host,<br/>loopback tests]
+    s4 --> s12
+    s5 --> s12
+    s8 --> s12
+    s10 --> s12
+    s11 --> s12
+    s12 --> s13[13.14 Docs, cleanup]
 ```
 
-**Order.** The serializer, framing and message catalogue (13.6–13.10) need no Zenoh and can be done in parallel with the wrapper (13.1–13.5). They meet in the fake Driver (13.11).
+**Order.** The serializer, framing and catalogues (13.7–13.12) need no Zenoh and can be done in parallel with the wrapper (13.1–13.5). The shared-memory spike (13.6) comes early because its outcome decides whether `zenoh.shared_memory.enabled` can ever be switched on (02 §2.1). Everything meets in the fakes (13.13).
 
 ## Conventions for this task
 - **No Zenoh in public headers.** `include/avis/network/` never includes zenoh-cpp or zenoh-c headers. The wrapper classes hold their zenoh-cpp objects behind a pimpl or an opaque `std::unique_ptr<detail::…>`. The public-header check of 13.2 enforces it (13 §9).
-- **Callbacks run on Zenoh threads.** Subscriber, queryable and liveliness handlers are called on Zenoh's own threads. Each wrapper documents this, and handlers must only copy data and post. The Workbench pushes into lock-free queues (12 §4). Senders complete on the IO context (02 §1): Zenoh callbacks post their completion with `asio::post` onto the runtime's IO context.
-- **Named senders** (D-66): `scout_sender` and `query_sender`, each with `static_assert(avis::sender_of<…, …>)`. Both complete with `set_value(T)`, `set_error(avis::error)` or `set_stopped()`. Here 02 §1's `sender_of<result<T>>` becomes a sender of `T` with errors on the error channel, matching the IO layer (task 5); see Open points.
+- **Callbacks run on Zenoh threads.** Subscriber, queryable and liveliness handlers are called on Zenoh's own threads. Each wrapper documents this, and handlers only copy data and post. Senders complete on the IO context (02 §1): Zenoh callbacks post their completion with `asio::post` onto the runtime's IO context.
+- **Named senders** (D-66): `scout_sender` and `query_sender`, each with `static_assert(avis::sender_of<…, …>)`. Both complete with `set_value(T)`, `set_error(avis::error)` or `set_stopped()`. 02 §1's `sender_of<result<T>>` becomes a sender of `T` with errors on the error channel, matching the IO layer (see Open points).
+- **Segregated catalogues** (02a §1). Each catalogue is its own header group. A host-side component includes only `protocol/host/` and `protocol/world_host/`; nothing in `protocol/world_host/` includes `protocol/world/` or `protocol/host/`. A grep check in 13.14 enforces the direction.
 - **Errors** use `error_domain::network` for transport failures (open, declare, timeout) and `error_domain::protocol` for framing and decoding failures (magic, version, size, truncated payload).
-- **Tags.** `[network][unit]` covers the serializer, framing, key expressions and messages, with no session. `[network]` covers tests that open Zenoh sessions: loopback peer mode with multicast scouting **off** and explicit `tcp/127.0.0.1:<port>` endpoints, so tests don't touch the LAN. A few `[network][scouting]` tests use multicast on loopback and can be skipped where multicast is blocked (see Open points).
-- **Ports.** Tests pick free ports through a helper, never fixed ones, so parallel runs don't collide.
+- **Tags.** `[network][unit]` covers the serializer, framing, key expressions, QOI and messages, with no session. `[network]` covers tests that open Zenoh sessions: loopback peer mode with multicast scouting **off** and explicit `tcp/127.0.0.1:<port>` endpoints, so tests don't touch the LAN. `[network][scouting]` tests use multicast on loopback and are skipped where multicast is blocked. Tests pick free ports through a helper, never fixed ones.
 
 ## 13.1 Vendor zenoh-c and zenoh-cpp
-13 §4, A-05.
+13 §4, 00 §6.
 
-- [ ] Vendor the prebuilt zenoh-c release for `x86_64-pc-windows-msvc` (DLL, import library, headers, licence) under `external/zenoh-c-<version>/`, and the matching header-only zenoh-cpp under `external/zenoh-cpp-<version>/`. The versions must match: zenoh-cpp is released together with zenoh-c. Pick the latest 1.x release at vendoring time and record it (see Open points).
-- [ ] `external/CMakeLists.txt`:
-  - an `IMPORTED` shared target `zenohc::lib` (DLL plus import library)
-  - an `INTERFACE` target `zenohcxx::zenohc` linking it, with `ZENOHCXX_ZENOHC` defined
-  - no download and no Rust toolchain
-- [ ] `AVIS_LIB` links `zenohcxx::zenohc` **PRIVATE**, so no public header can depend on it. `AVIS_TESTS`, `AVIS_WORKBENCH` and later `AVIS_DRIVER` get a post-build step that copies `zenohc.dll` next to the executable (a function in `cmake/AvisRuntimeDependencies.cmake`, called per executable).
-- [ ] `external/README.md`: an entry with the version, licence (EPL-2.0 or Apache-2.0) and upstream URLs.
+- [ ] Vendor the prebuilt zenoh-c release for `x86_64-pc-windows-msvc` (DLL, import library, headers, licence) under `external/zenoh-c-<version>/`, and the matching header-only zenoh-cpp under `external/zenoh-cpp-<version>/`. The versions must match. Pick the latest 1.x release at vendoring time, and prefer a package **built with the shared-memory feature** (`shared-memory` and `unstable` features of zenoh-c), since 13.6 needs it (see Open points).
+- [ ] `external/CMakeLists.txt`: an `IMPORTED` shared target `zenohc::lib` (DLL plus import library) and an `INTERFACE` target `zenohcxx::zenohc` linking it, with `ZENOHCXX_ZENOHC` defined. No download, no Rust toolchain.
+- [ ] `AVIS_LIB` links `zenohcxx::zenohc` **PRIVATE**. Every executable (`AVIS_TESTS`, `AVIS_WORKBENCH`, and later `AVIS_WORLD`, `AVIS_DRIVER_HOST`, `AVIS_STEPPER`) gets a post-build step that copies `zenohc.dll` next to it: a function `avis_deploy_runtime_dependencies(<target>)` in `cmake/AvisRuntimeDependencies.cmake`.
+- [ ] `external/README.md`: an entry with the version, licence (EPL-2.0 or Apache-2.0), the features the package was built with and the upstream URLs.
 
 **Tests:**
 - [ ] `test_external_dependencies.cpp`: open and close a zenoh-cpp session in peer mode with scouting off (a smoke test, through the private glue header).
 - [ ] A fresh configure downloads nothing new (same check as task 0).
 
 ## 13.2 Errors, configuration, session
-02 §1, §2, 01 §7.
+02 §1, §2, 01 §6.2, §7.
 
+- [ ] `include/avis/error.h`: rename `error_domain::plugin` to `model` and add `world` (01 §6.2). Fix every use (`grep -rn "error_domain::plugin"`).
 - [ ] `network/error.h` and `.cpp`:
-  - `network_error_kind`: `session_open_failed`, `declaration_failed`, `invalid_key_expression`, `invalid_configuration`, `query_timeout`, `query_failed`, `no_reply`, `publish_failed`
+  - `network_error_kind`: `session_open_failed`, `declaration_failed`, `invalid_key_expression`, `invalid_configuration`, `query_timeout`, `query_failed`, `no_reply`, `publish_failed`, `shared_memory_unavailable`
   - `protocol_error_kind`: `bad_magic`, `unsupported_major_version`, `unknown_message_type`, `payload_size_mismatch`, `payload_too_large`, `truncated_payload`, `invalid_value`
 
-  Both come with `to_string`, `make_error` and `is_error`, in the style of the IO and graphics error headers.
-- [ ] `network/session_configuration.h`: `session_configuration` with these fields:
-  - `mode` (peer, client)
-  - `connect[]` and `listen[]` endpoints
-  - `scouting { multicast_enabled, multicast_address, multicast_interface, timeout }`
-  - `autoconnect` (none, peers, routers)
-  - `lease` (for the Driver's debug mode, 02 §7.1)
-  - `extra_json5`, an escape hatch for raw Zenoh settings (TLS, access control, 02 §8)
-
-  `parse_session_configuration(const YAML::Node&)` parses the `zenoh` blocks of `workbench.yaml` and `driver.yaml` (01 §7) and returns `result<…>` with key paths.
+  Both with `to_string`, `make_error` and `is_error`, in the style of the IO and graphics error headers.
+- [ ] `network/session_configuration.h`: `session_configuration` with `mode` (peer, client), `connect[]` and `listen[]` endpoints, `scouting { multicast_enabled, multicast_address, multicast_interface, autoconnect[], timeout }`, `shared_memory { enabled }`, `lease` (for debug mode, 05a §9: `debug.zenoh_lease`), and `extra_json5` (TLS, access control, 02 §9). `parse_session_configuration(const YAML::Node&)` reads the `zenoh` block of `workbench.yaml`, `world.yaml` and `driver_host.yaml` (01 §7) and returns `result<…>` with key paths. It lives in a private source; the public header takes a `std::string_view` of YAML text so yaml-cpp stays private.
 - [ ] `zenoh_configuration.cpp` (private) maps the configuration onto `zenoh::Config` with `insert_json5` per key, and reports invalid values as `invalid_configuration` with Zenoh's message.
-- [ ] `network/session.h`: `session::open(configuration) → result<session>` (move-only), `connect(locators)`, the `declare_*` calls of 13.3–13.4, `query` (13.4), `zenoh_id()` as a hex string, and `close()` (also done by the destructor). Closing undeclares everything still declared. Handlers that are running finish first: zenoh-cpp's close waits for them, which is documented. A handler must never close its own session, and debug builds check for it.
-- [ ] `test_network_public_headers.cpp`: a generated include list over `include/avis/network/`, like the RHI, graphics and scene checks. It fails when a Zenoh header is reached (check the `ZENOH_` and `ZENOHCXX_` macros).
+- [ ] `network/session.h`: `session::open(configuration) → result<session>` (move-only), `connect(locators)`, the `declare_*` calls of 13.3–13.4, `allocate` (13.3), `query` (13.4), `zenoh_id()` as a hex string, `is_local_peer(zenoh_id)` (whether a peer runs on this machine, for 02a §5.4's raw-or-QOI choice; see Open points) and `close()`. Closing undeclares everything still declared; running handlers finish first. A handler must never close its own session, and debug builds check it.
+- [ ] `test_network_public_headers.cpp`: a generated include list over `include/avis/network/`, like the RHI, graphics and scene checks. It fails when a Zenoh header is reached (the `ZENOH_` and `ZENOHCXX_` macros).
 
 **Tests** (`test_network_error.cpp` `[network][unit]`, `test_network_session.cpp` `[network]`):
 - [ ] Every error kind has a distinct `to_string`.
-- [ ] `parse_session_configuration` covers both modes, defaults, the endpoint syntax (`tcp/host:port`) and key-path errors.
-- [ ] Two peer sessions on loopback with explicit endpoints open, see each other (13.3's pub/sub) and close cleanly. Opening with an invalid endpoint is `session_open_failed` with Zenoh's message.
+- [ ] `parse_session_configuration` covers both modes, defaults, the endpoint syntax, `scouting.multicast.autoconnect: []`, `shared_memory`, the lease, and key-path errors.
+- [ ] Two peer sessions on loopback with explicit endpoints open, see each other and close cleanly. An invalid endpoint is `session_open_failed` with Zenoh's message.
 
-## 13.3 Publishers, subscribers, liveliness
-02 §1, §3.
+## 13.3 Publishers, subscribers, liveliness, shared-memory buffers
+02 §1, §2.1, §3.
 
-- [ ] `network/publisher.h`:
-  - `publisher_options { reliability; congestion_control; }`, with 02 §1's defaults (reliable, block)
-  - `publisher::put(message_buffer)` returns `result<void>`; with `block`, it blocks while Zenoh applies back-pressure (02 §3)
-  - move-only, undeclared on destruction
-- [ ] `network/subscriber.h`: `using message_handler = std::move_only_function<void(message_view sample)>`, called on a Zenoh thread with the payload bytes and the key. `message_view` is valid only during the call; copy it out with `message_buffer::copy_of(view)`. The subscriber is move-only and undeclared on destruction, after which no handler runs.
-- [ ] `network/liveliness.h`: `liveliness_token` (declared presence, undeclared on destruction) and `liveliness_watch` with `liveliness_handler(key, liveliness_event::{appeared, disappeared})`. The watch also reports the tokens that already exist at declaration (Zenoh's "history" option), so a Workbench that starts after the Driver sees it.
-- [ ] `message_buffer` (13.7) is the payload type. `put` hands its bytes to Zenoh without an extra copy (zenoh-cpp `Bytes` from a moved `std::vector<std::byte>`), and the subscriber's view reads Zenoh's contiguous slice when there is one, otherwise a copy (Zenoh fragments large payloads).
+- [ ] `network/publisher.h`: `publisher_options { reliability; congestion_control; bool shared_memory; }` with 02 §1's defaults (reliable, block, no shared memory); `publisher::put(message_buffer)` returns `result<void>` and blocks under back-pressure with `block`. Move-only, undeclared on destruction.
+- [ ] `session::allocate(const publisher&, size) → result<message_buffer>`: a buffer in Zenoh's shared-memory provider when the publisher has `shared_memory` and the session has it enabled, a heap buffer otherwise. The caller can't tell the difference: the same `put`, the same subscriber view (02 §2.1, D-235).
+- [ ] `network/subscriber.h`: `message_handler = std::move_only_function<void(message_view sample)>`, called on a Zenoh thread with the payload bytes and the key. `message_view` is valid only during the call; `message_buffer::copy_of(view)` copies it out. A shared-memory sample is read in place when it's one slice. Move-only, undeclared on destruction, after which no handler runs.
+- [ ] `network/liveliness.h`: `liveliness_token` (undeclared on destruction) and `liveliness_watch` with `liveliness_handler(key, liveliness_event::{appeared, disappeared})`, including tokens that already exist (Zenoh's history option), so a Workbench that starts after a World sees it.
 
 **Tests** (`[network]`, loopback):
-- [ ] 1,000 reliable puts arrive in order on one topic. A 32 MiB payload arrives intact (fragmented by Zenoh).
-- [ ] A best-effort publisher with `drop` never blocks, checked with a subscriber that sleeps in its handler.
-- [ ] Liveliness:
-  - a token declared before the watch is reported as `appeared`
-  - undeclaring it reports `disappeared`
-  - closing the declaring session reports `disappeared` within the lease
+- [ ] 1,000 reliable puts arrive in order on one topic. A 32 MiB payload arrives intact.
+- [ ] A best-effort publisher with `drop` never blocks (a subscriber that sleeps in its handler).
+- [ ] Liveliness: a token declared before the watch is `appeared`; undeclaring it, or closing its session, is `disappeared` within the lease.
 - [ ] A subscriber destroyed while messages are in flight gets no handler call afterwards.
+- [ ] With `shared_memory.enabled: false`, a `shared_memory` publisher's `allocate` returns a heap buffer and the round trip works unchanged.
 
 ## 13.4 Queryables and the query sender
-02 §1, §3, §6.2.
+02 §1, §3, §7.1.
 
-- [ ] `network/queryable.h`: `query_handler(incoming_query)`, called on a Zenoh thread. `incoming_query` has `key()`, `payload()`, and `reply(message_buffer)` / `reply_error(message_buffer)`.
-  - It's **movable out of the handler**, so the Driver's service thread can hold a query and answer later. That's the "held" step retry of 02 §6.1.
-  - A query destroyed without a reply makes Zenoh finish it with no reply, which the querier sees as `no_reply`.
-- [ ] `network/query.h`: `query_sender session::query(key, message_buffer payload, std::chrono::milliseconds timeout)`.
-  - It completes with the first reply's `message_buffer` (02 queries have one queryable), with `query_timeout` after `timeout`, with `query_failed` on an error reply, and with `no_reply` when the queryable finishes without replying.
-  - It's stoppable: a stop request cancels the pending query (zenoh-cpp's cancellation token, or by dropping the reply callback's target) and completes with `set_stopped`. A late reply is ignored.
-  - The completion is posted to the IO context.
-- [ ] The query sender is the backstop timeout of 02 §6.2. The coordinator's inactivity timer stops it earlier with a stop request (task 12.18).
+- [ ] `network/queryable.h`: `query_handler(incoming_query)`, called on a Zenoh thread. `incoming_query` has `key()`, `payload()`, `reply(message_buffer)` and `reply_error(message_buffer)`. It's **movable out of the handler**, so a service thread can hold a query and answer later: the held retry of 02 §7.1 and 02a §3.5, and the deferred requests while a step runs. A query destroyed without a reply finishes with no reply (`no_reply` for the querier).
+- [ ] `network/query.h`: `query_sender session::query(key, message_buffer payload, std::chrono::milliseconds timeout)`. It completes with the first reply's `message_buffer`, with `query_timeout`, `query_failed` (error reply) or `no_reply`. It's stoppable: a stop request cancels the pending query and completes with `set_stopped`; a late reply is ignored. The completion is posted to the IO context.
+- [ ] **Bulk replies** (02 §4: `tile`, `asset`, timed `route`, `capture` payloads) use the same query path with their class's limit; the reply is one Zenoh reply that Zenoh fragments.
 
 **Tests** (`test_network_query.cpp`, `[network]`):
-- [ ] A round trip with a 1 MiB request and reply.
-- [ ] A queryable that never replies times out at the given timeout, within 20%.
-- [ ] A queryable that holds the query and replies from another thread 500 ms later completes the sender.
+- [ ] A round trip with a 1 MiB request and reply, and a 32 MiB bulk reply.
+- [ ] A queryable that never replies times out within 20% of the timeout.
+- [ ] A held query answered from another thread 500 ms later completes the sender.
 - [ ] A query dropped unanswered gives `no_reply`.
-- [ ] A stop request completes with `set_stopped`, and a reply arriving afterwards does nothing (no crash, no completion).
-- [ ] 100 concurrent queries all complete with their own replies (correlation by payload).
+- [ ] A stop request completes with `set_stopped`, and a reply arriving afterwards does nothing.
+- [ ] 100 concurrent queries complete with their own replies.
 
 ## 13.5 Scouting
-02 §2, D-39, A-53.
+02 §2, A-97.
 
-- [ ] `network/scout.h`: `scouted_node { std::string zenoh_id; node_kind kind; std::vector<std::string> locators; }` with `node_kind { peer, router, client }`.
-- [ ] `scout_sender scout(configuration, timeout)` runs Zenoh scouting with the configuration's multicast settings. It collects every hello for `timeout` (default 1 s), de-duplicated by Zenoh id, then completes with the list on the IO context. It's stoppable.
-- [ ] Driver-side settings: a session opened with `autoconnect: none` and multicast scouting enabled answers scouting but connects to nobody (02 §2). `session_configuration` expresses this, and a test checks it.
+- [ ] `network/scout.h`: `scouted_node { zenoh_id; node_kind kind; std::vector<std::string> locators; }`, `node_kind { peer, router, client }`.
+- [ ] `scout_sender scout(configuration, timeout)` collects every hello for `timeout` (default 1 s), de-duplicated by Zenoh id, then completes on the IO context. Stoppable.
+- [ ] World- and host-side settings: a session with multicast scouting enabled and `autoconnect: []` answers scouting but connects to nobody (02 §2). A test checks it.
 
-**Tests** (`test_network_scout.cpp`, `[network][scouting]`, multicast on loopback):
-- [ ] A Driver-style session is found by `scout` with its locators, and `session::connect(locators)` connects to it.
-- [ ] Two Driver-style sessions don't connect to each other: neither sees the other's publications.
+**Tests** (`test_network_scout.cpp`, `[network][scouting]`):
+- [ ] A World-style session is found by `scout` with its locators, and `session::connect(locators)` connects to it.
+- [ ] Two World-style sessions don't connect to each other.
 - [ ] `scout` with nothing to find completes with an empty list after the timeout.
-- [ ] These tests are skipped with a message when multicast isn't available.
+- [ ] Skipped with a message when multicast isn't available.
 
-## 13.6 Serializer
+## 13.6 Shared-memory spike
+02 §2.1, D-235.
+
+The design asks for this spike "at the start of the World's implementation". It decides whether `shared_memory.enabled` can be switched on, never whether the code path exists: messages, keys and code are the same either way.
+
+- [ ] Check whether the vendored zenoh-c release has the shared-memory API (`z_shm_provider_*`). If not, record it, keep `allocate` on the heap path (13.3), and stop here.
+- [ ] If it has: implement `allocate`'s shared-memory branch (a POSIX-style provider of a configured size, default 256 MiB, with a fallback to the heap when it's full), and measure a 6 MB buffer published from one process and received in another on the same machine: latency, copies, CPU, against the heap path.
+- [ ] Record the outcome in 02 §2.1, `external/README.md` and the README's open points: supported or not, the numbers, the provider size. The `shared_memory.enabled` default stays `false` in `world.yaml` and `driver_host.yaml` until the World and the Driver Host run end to end (task 21).
+
+**Tests** (`test_network_shared_memory.cpp`, `[network]`, skipped without the feature):
+- [ ] A 6 MB shared-memory payload arrives intact in a second session in the same process and in a child process (the test spawns itself with an argument).
+- [ ] A full provider falls back to the heap without an error.
+
+## 13.7 Serializer
 02 §4.
 
 - [ ] Move `apps/driver/serializer.h` to `include/avis/network/serializer.h`, in namespace `avis::network`, keeping its concept: one `serialize(view)` per struct, used for both reading and writing.
-- [ ] `network/byte_views.h` adds two views:
-  - `byte_writer`: appends to a `std::vector<std::byte>`
-  - `byte_reader`: reads from a `std::span<const std::byte>` with bounds checks. A short read sets a `truncated` error that sticks; reads after it return default values. `byte_reader::finish()` returns `result<void>` with `truncated_payload`.
-- [ ] Both views handle:
-  - fixed-width little-endian scalars, and `bool` as `u8`
-  - enums through their underlying type, with a range check on read (`invalid_value`)
-  - `std::string`: a `u32` length, then UTF-8 (not validated; see Open points)
-  - `std::vector<T>`: a `u32` count, then elements. Trivially copyable `T` (scalars, `Eigen::Vector3f`, `std::array<std::uint8_t, 4>`) is written and read as one bulk block (`memcpy`), and the reader checks `count × size` against the remaining bytes before allocating.
-  - `std::optional<T>`: a presence `u8`, then the value
-  - Eigen fixed-size vectors and quaternions: raw components, with `w, x, y, z` order for quaternions (02 §5.7)
-  - a `bulk_block<T>` wrapper for the lidar channel blocks of 02 §5.8.6, which have no count prefix and take their size from `point_count`
-- [ ] **Forward compatibility:** the reader ignores trailing bytes after the last known field (02 §4). The writer never writes them.
-- [ ] A maximum-allocation guard: a vector count larger than the remaining bytes divided by the element size fails before allocating, so a garbled count can't allocate gigabytes.
+- [ ] `network/byte_views.h`: `byte_writer` (appends to a `std::vector<std::byte>` or writes into a `message_buffer` of known size, for shared memory) and `byte_reader` (bounds-checked; a short read sets a sticky `truncated` error; `finish()` returns `result<void>`).
+- [ ] Both views handle: little-endian fixed-width scalars, `bool` as `u8`, enums through their underlying type with a range check on read, `std::string` (`u32` length + UTF-8, not validated), `std::vector<T>` (`u32` count; trivially copyable `T` as one bulk block, with the count checked against the remaining bytes before allocating), `std::optional<T>` (presence `u8`), Eigen fixed-size vectors and quaternions (`w, x, y, z`), and `bulk_block<T>` for blocks whose length comes from another field (lidar channels, image rows).
+- [ ] **Forward compatibility:** the reader ignores trailing bytes after the last known field; the writer never writes them.
 
 **Tests** (`test_network_serializer.cpp`, `[network][unit]`):
-- [ ] Round trips for every supported type, including empty strings and vectors, absent optionals, and quaternions in `w, x, y, z` order.
-- [ ] Little-endian layout checked byte by byte for `u16`, `i64` and `f64`.
-- [ ] A bulk `std::vector<Eigen::Vector3f>` of 100,000 elements is one `memcpy` (checked by timing or by an instrumented view).
-- [ ] Every truncation point of a sample struct gives `truncated_payload`, never a crash (fuzz loop over all prefixes, under ASan).
-- [ ] A count of 2³² − 1 fails without allocating.
-- [ ] A reader built for version *n* reads a struct written by version *n + 1* with an extra trailing field.
+- [ ] Round trips for every supported type, empty strings and vectors, absent optionals, quaternions in `w, x, y, z` order.
+- [ ] Little-endian layout byte by byte for `u16`, `i64`, `f64`.
+- [ ] A bulk `std::vector<Eigen::Vector3f>` of 100,000 elements is one `memcpy`.
+- [ ] Every truncation point of a sample struct gives `truncated_payload`, never a crash (all prefixes, under ASan). A count of 2³² − 1 fails without allocating.
+- [ ] A reader for version *n* reads a struct written by version *n + 1* with an extra trailing field.
 
-## 13.7 Framing and `message_buffer`
+## 13.8 Framing and `message_buffer`
 02 §4.
 
-- [ ] `network/framing.h`:
-  - `frame_header { magic; protocol_major; protocol_minor; message_type; flags; payload_size; sequence; }`, exactly 24 bytes little-endian (`static_assert` on the encoded size, not `sizeof`)
-  - `inline constexpr protocol_version current_protocol { 1, 0 }`
-  - `encode_message<T>(message_type, sequence, const T&) → message_buffer` (the header plus the serialized payload)
-  - `decode_header(span) → result<frame_header>`, which checks the magic, the major version, a known type, `payload_size == remaining bytes` and the size limits
-  - `decode_message<T>(span, expected_type) → result<std::pair<frame_header, T>>`
-- [ ] Size limits (02 §4): 1 MiB for requests and replies, 32 MiB for scene stream messages, chosen per message type. Over the limit is `payload_too_large`. The encoder checks the limit too, so the Driver can turn an oversized message into a `data_error`.
-- [ ] Flags: bit 0 (compressed) is reserved. Decoding a message with it set is `invalid_value` until compression exists. The other bits must be 0.
-- [ ] `network/message_buffer.h`: an owned `std::vector<std::byte>` with `span()`, `copy_of(view)` and move-only semantics (copying is explicit through `clone()`), so payloads aren't copied by accident.
-- [ ] `protocol/message_type.h`: `enum class message_type : std::uint16_t` with a value for every message and reply of 02 §5.1, grouped in ranges: 0x01xx discovery and session, 0x02xx control, 0x03xx scene stream, 0x04xx diagnostics. Values are fixed once released (a comment says so).
+- [ ] `network/framing.h`: `frame_header { magic; protocol_major; protocol_minor; message_type; flags; payload_size; sequence; }`, exactly 24 bytes little-endian; `encode_message<T>(sequence, const T&) → message_buffer`; `encode_message_into(message_buffer&, …)` for a pre-allocated (shared-memory) buffer; `decode_header(span) → result<frame_header>` (magic, major, known type, `payload_size == remaining`, the class limit); `decode_message<T>(span) → result<std::pair<frame_header, T>>`.
+- [ ] **Three version pairs** (02 §4): `workbench_world_protocol`, `workbench_host_protocol` and `world_host_api`, each `{1, 0}` to start. The header carries the version of the catalogue the message belongs to; `message_type`'s range tells which.
+- [ ] **Message classes** (02 §4): request/reply (1 MiB), bulk request (32 MiB: host `load`, `register_vehicle`), bulk reply (32 MiB: `tile`, `asset`, timed `route`, `capture` payloads), stream (32 MiB), sample (32 MiB). Each message type names its class; the encoder and the decoder check the limit (`payload_too_large`), so the World can turn an oversized message into `data_error`.
+- [ ] Flags: bit 0 (compressed) is reserved and decoding it is `invalid_value`; other bits must be 0.
+- [ ] `network/message_buffer.h`: owned bytes (heap or shared memory) with `span()`, `copy_of(view)`, move-only (`clone()` is explicit).
+- [ ] `protocol/message_type.h`: `enum class message_type : std::uint16_t`, ranges per catalogue: 0x01xx Workbench ↔ World, 0x02xx Workbench ↔ host, 0x03xx scene stream, 0x04xx diagnostics, 0x05xx World ↔ host lockstep and registration, 0x06xx sensor samples, 0x07xx world services and privileged requests, 0x08xx capture. Values are fixed once released.
 
 **Tests** (`test_network_framing.cpp`, `[network][unit]`):
-- [ ] The header encodes to the 02 §4 table byte by byte.
-- [ ] Decoding rejects a bad magic, another major version, an unknown type, a size mismatch either way, and an oversized payload. It accepts a higher minor version.
-- [ ] Encode-decode round trip for a sample message, and `sequence` survives the round trip.
-- [ ] `decode_message` with the wrong expected type fails without decoding the payload.
+- [ ] The header encodes to 02 §4's table byte by byte.
+- [ ] Decoding rejects a bad magic, another major version, an unknown type, a size mismatch either way, and an oversized payload per class. It accepts a higher minor version.
+- [ ] Round trip of a sample message; `sequence` survives. `decode_message` with the wrong type fails without decoding the payload.
 
-## 13.8 Key expressions
-02 §3.
+## 13.9 Key expressions
+02 §3, 02a §2.
 
-- [ ] `network/key_expressions.h` has `constexpr`-friendly builders for every row of 02 §3:
-  - `driver_liveliness(driver_id)`, `driver_rpc(driver_id, rpc::describe | connect)`
-  - `workbench_liveliness(session)`, `session_rpc(session, driver_id, rpc::disconnect | load | step | unload | rescan)`
-  - `scene_topic(session, driver_id, scene_topic::entity | transform | vehicle | properties | geometry | lidar)`
-  - `driver_status(session, driver_id)`, `driver_log(…)`, `driver_telemetry(…)`
-  - the wildcards `all_driver_describe()` (`avis/driver/*/rpc/describe`) and `all_driver_liveliness()`
-- [ ] Ids are validated: `driver_id` and the session id use `[A-Za-z0-9_-]` only, because Zenoh reserves `/`, `*`, `$`, `#` and `?` in key expressions. An invalid id is `invalid_key_expression`.
-- [ ] `generate_session_id()` returns 8 random lowercase hex characters (02 §2), from `std::random_device`. This is not simulation logic, so the determinism rules don't apply.
+- [ ] `network/key_expressions.h`, builders for every row of 02 §3 and 02a §2:
+  - discovery: `world_liveliness(world_id)`, `host_liveliness(host_id)`, `world_rpc(world_id, describe | connect)`, `host_rpc(host_id, describe | connect)`, the wildcards `all_world_describe()`, `all_host_describe()`, `all_world_liveliness()`, `all_host_liveliness()`
+  - session: `workbench_liveliness(session)`, `session_host_liveliness(session, host_id)`, `session_world_rpc(session, world_id, disconnect | load | step | unload | register_vehicle | subscribe | world_info | ground | route | world_geometry | ideal_objects | capture)`, `session_host_rpc(session, host_id, disconnect | load | unload | layers | advance | observe)`
+  - streams: `world_scene(session, world_id, entity | transform | vehicle | properties | geometry | tiles | event)`, `host_scene(session, host_id, entity | transform | properties | geometry | event)`, `world_status`, `host_status`, `world_log`, `world_telemetry`, `host_log`, `host_telemetry`
+  - World ↔ host data: `sensor(session, world_id, host_id, sensor_id)`, `objects(session, world_id, host_id)`, `capture_payload(session, world_id, capture_id, sample | recorded)`
+  - session-independent: `world_asset_tile(world_id, tile_id, lod, hash)`, `world_asset_texture(world_id, hash)`, `world_tile(world_id, tile_id, lod, hash, filter)`
+- [ ] Ids are validated: `[A-Za-z0-9_-]` only, since Zenoh reserves `/`, `*`, `$`, `#` and `?`. Hashes are 16 hex characters, tile ids and LODs decimal. An invalid part is `invalid_key_expression`.
+- [ ] `generate_session_id()` returns **16** random lowercase hex characters (02 §2), from `std::random_device` (not simulation logic).
 
 **Tests** (`test_network_key_expressions.cpp`, `[network][unit]`):
-- [ ] Every builder gives the exact string of 02 §3's table.
-- [ ] Ids with `/` or `*` are rejected.
-- [ ] Session ids are 8 hex characters and differ across 1,000 calls.
+- [ ] Every builder gives the exact string of 02 §3 and 02a §2.
+- [ ] Ids with `/` or `*` are rejected. Session ids are 16 hex characters and differ across 1,000 calls.
 
-## 13.9 Protocol: discovery and control messages
-02 §5.2–§5.7, §5.6a.
+## 13.10 Shared types, scene stream, diagnostics
+02 §5.11, §5.12, §6.
 
-- [ ] `protocol/common_types.h` (02 §5.7):
-  - `entity_id` (`u64`) with `source_of(id)` and `make_entity_id(source, local)`
-  - `pose { Eigen::Vector3d position; Eigen::Quaternionf orientation; }`
-  - `color` (`std::array<std::uint8_t, 4>`, sRGB)
-  - `property_value`, a variant with the 02 §5.7 tags
-  - `diagnostic { severity, path, message }`
-  - `step_timings`
-- [ ] `protocol/plugin_catalogue.h`: `module_entry { name, version, file, parameters_schema }`, `plugin_file_reason { file, reason }`, and `plugin_catalogue { vehicle_models, perception_modules, rejected_plugins, pinned_plugins, files_locked }`.
-- [ ] `protocol/discovery.h`:
-  - `describe_request` and `describe_reply`, with the binding, data sources (`data_source` with sensors) and `debug_mode`
-  - `connect_request` and `connect_reply` (`ok | busy | version_mismatch`)
-  - `disconnect_request` and `disconnect_reply`
-- [ ] `protocol/control.h`:
-  - `load_scenario_request` (data source, sensors, timestep, seed, vehicle model, perception and shadow vehicle, with parameters as YAML text) and `load_scenario_reply` (status, message, diagnostics, effective parameters, `world_origin`, `step_count`, plugins)
-  - `step_request` and `step_result` (status, fault message, `stream_first` / `stream_end`, timings)
-  - `unload_request` and `unload_reply`
-  - `rescan_request` and `rescan_reply`
-- [ ] Each struct has one `serialize(view)` following the field order of 02's tables, and a `message_type` constant (`static constexpr message_type type = …`), so `encode_message(sequence, message)` needs no type argument.
-- [ ] Status enums mirror 02 exactly. Readers reject unknown values with `invalid_value`, so a newer Driver's new status shows up as a protocol error rather than being misread (see Open points).
-
-**Tests** (`test_protocol_messages.cpp`, `[network][unit]`):
-- [ ] A round trip for every message, with every optional and vector field populated and empty.
-- [ ] Golden bytes for `step_request` and `connect_reply`, checked in as hex in the test, so an accidental layout change fails.
-- [ ] Each message's maximum realistic size fits its limit: a `describe_reply` with 50 modules and 10 data sources stays under 1 MiB.
-
-## 13.10 Protocol: scene stream and diagnostics
-02 §5.8, §5.9, §5.11.
-
+- [ ] `protocol/common_types.h` (02 §6.1): `entity_id` (`u64`) with `make_entity_id(source, host_index, local)`, `source_of`, `host_index_of`, `local_of` (bits 63–56, 55–48, 47–0); `pose { Eigen::Vector3d position; Eigen::Quaternionf orientation; }`; `color`; `property_value` (5 tags); `run_frame { anchor_cell, origin_wgs84, datum, epoch }`; `vehicle_state` (02a §3.2: time, pose, linear and angular velocity, acceleration, speed, steering angle, discontinuity); `diagnostic { severity, path, message }`; `phase_timings { name, microseconds }[]`.
 - [ ] `protocol/scene_stream.h`. Every message starts with `step_index`:
-  - `entity_update`, with `entity_operation` (`create` or `delete`, parent, name, category, flags, `display_description`, local pose)
-  - `transform_update`: `transforms[]` with an optional extent, and `discontinuous[]`
-  - `vehicle_state`, with all fields and `discontinuity`
-  - `entity_properties`, with updates holding `set[]` and `removed[]`
-  - `geometry_update`, with `geometry_chunk` (operation, topology, origin, positions, optional indices, normals and colours, `geometry_style`) and `clear`
-  - `lidar_sweep`: encoding, scale, positions as a bulk block, the `channels` bitmask and one block per set channel in bit order, and retention. Positions are `f32x3` or `i16x3` by `encoding`.
-- [ ] Helpers in the protocol layer (no scene types):
-  - `lidar_sweep::decode_positions(std::vector<Eigen::Vector3f>&)`, which applies `quantized16 × scale`
-  - `lidar_sweep::channel(kind)`, which returns the channel's span
-  - `validate(const transform_update&)`, which checks that every `discontinuous[]` id is in `transforms[]` and returns a `protocol_error` otherwise (02 §5.8.2)
-- [ ] `protocol/diagnostics.h`: `log_record`, `telemetry` (fields as 02 §5.9, with free-form named counters) and `driver_status` (state, step, phase, elapsed, published counts and bytes).
+  - `entity_update` with `entity_operation` (`create` / `delete`, parent, name, category `group | vehicle | actor | sensor | object | geometry | route`, flags `primary | pickable | hidden_by_default`, `layer`, `display_description` with `shape none | box | vehicle | mesh_asset | axes | frustum`, extent, colour, opacity, frustum angles and range, the mesh hash, local pose)
+  - `transform_update` (`transforms[]` with optional extent, `discontinuous[]`), `vehicle_state` (entity + `vehicle_state`), `entity_properties` (`set[]` with units, `removed[]`), `geometry_update` (chunks with topology, origin, positions, optional indices, normals, colours, `geometry_style`, optional `labels`, and `clear`)
+  - `world_tiles` (02 §6.7: `anchors[]` with `anchor_to_run`, `tiles[]` with LOD hashes, origin and bounds, `sun`)
+  - `timeline_event` (02 §6.8: the 11 kinds, `host_id`, `entity`, `other`, `name`, `message`)
+  - the stream's fixed order within a step (02 §6) as a `constexpr` table, for the publishers' and the Workbench's checks
+- [ ] Helpers with no scene types: `validate(const transform_update&)` (every `discontinuous` id is in `transforms`), `validate(const entity_update&)` (parents before children, vehicles are roots: a non-root vehicle is a `protocol_error`, 02 §6.2).
+- [ ] `protocol/diagnostics.h`: `world_status` (02 §5.11: state, step, phase, elapsed, `waiting_for[]` with host, phase, heartbeat age and debug mode, published counts and bytes), `log_record` (02 §5.12, with `step_index` or none), `telemetry` (named counters).
 
-**Tests** (in `test_protocol_messages.cpp`, `[network][unit]`):
-- [ ] Round trips for every message.
-- [ ] A 120,000-point `quantized16` sweep with intensity encodes to about 0.85 MB (02 §5.8.6, within 5%) and decodes within 2.5 mm of the input positions (half of the 5 mm step).
-- [ ] A sweep with `channels = intensity | ring` has its blocks in bit order.
-- [ ] `validate` rejects a `discontinuous` id not in `transforms`.
+**Tests** (`test_protocol_scene_stream.cpp`, `[network][unit]`):
+- [ ] Round trips for every message with every optional field populated and empty.
+- [ ] `entity_id` packing: the World's ids have source 0 and host index 0; a host's have source 1 and its index.
+- [ ] `validate` rejects a `discontinuous` id not in `transforms`, a child before its parent, a non-root vehicle.
 - [ ] A 32 MiB `geometry_update` encodes, and 32 MiB + 1 fails with `payload_too_large`.
 
-## 13.11 Fake Driver and loopback protocol tests
-13 §6 (protocol tests), 02 §6.
+## 13.11 Workbench ↔ World and Workbench ↔ host catalogues
+02 §5.2–§5.10.
 
-- [ ] `tests/helpers/network_fixture.h`: two loopback sessions (a "Workbench" and a "Driver") on free ports, created with the runtime fixture, plus `wait_for(predicate, timeout)`.
-- [ ] `tests/helpers/fake_driver.h/.cpp` is a scriptable Driver on the Driver session. It implements:
-  - liveliness, plus `describe` and `connect` (including `busy` for a second session id) with a configurable catalogue
-  - the session-scoped queryables, the scene publishers (reliable, block) and the status publisher (best effort)
-  - `load`, `step`, `unload` and `rescan` following 02 §6.1's state table:
-    - `step` runs only when `k == next_step`
-    - a retry of `next_step − 1` returns the cached result and **re-publishes** the cached stream messages with their original sequences
-    - a retry of the step in progress is **held** and answered once
-    - any other `k` gets `out_of_order`
-    - `end_of_data` comes at `step_count − 1`
-  - per-step **scripts** that set the scene messages to publish, a compute delay with heartbeats every 500 ms, a publish trickle rate, going silent, dropping one stream message, replying before or after the stream, and faults
-  - watching the Workbench's liveliness and unbinding when it disappears
+- [ ] `protocol/world/discovery.h`: `world_describe_request`, `world_describe_reply` (02 §5.2: ids, versions, `binding`, `worlds[]` with `world_entry` — id, name, manifest hash, extent, capabilities, routes, spawns, recorded time, main drive — `datum`, `sensor_models[]` with `sensor_model_info` (02a §4.2), `world_services[]`, `privileged_requests[]`, `gpu` with adapter name and feature flags, `debug_mode`); `connect_request` (`session_id`, versions, and for hosts `as_host_id`), `connect_reply` (`ok | busy | version_mismatch`), `disconnect_request`, `disconnect_reply`. The connect and disconnect types are shared with the host catalogue through a common header in `protocol/`.
+- [ ] `protocol/world/control.h`: `world_load_request` (02 §5.5: scenario name, world setup YAML, timestep, seed, optional duration, optional sun override, `hosts[]` with id, index, spawn, route, visibility group, debug mode), `world_load_reply` (status `ok | world_not_found | invalid_setup | spawn_not_found | route_not_found | gpu_unsupported | load_failed`, diagnostics, effective setup, `run_frame`, `step_count`, `hosts[]` with vehicle entity and initial state); `step_request`, `step_result` (02 §5.6: status of 9 values, `fault`, `sources[]`, `sensor_ranges[]`, `timings[]`); `unload_request`, `unload_reply`.
+- [ ] `protocol/world/asset.h`: the `asset` request is the key itself; the reply is the raw stored file (02 §5.10), so only a thin `asset_reply` wrapper with the framing header.
+- [ ] `protocol/host/discovery.h`: `host_describe_request`, `host_describe_reply` (02 §5.3: ids, versions including `world_host_api`, `build_id`, binding, `models[]` with name, version, description and schema text, `debug_mode`).
+- [ ] `protocol/host/control.h`: `host_load_request` (02 §5.8: host setup YAML, `contact_mesh`, optional `display_model`, world id, host index, seed, timestep, step count, run frame, vehicle entity, initial state, route, enabled layers; bulk-request class), `host_load_reply` (status `ok | model_not_found | invalid_parameters | invalid_setup | world_refused | load_failed`, diagnostics, effective parameters, `sensors[]` with name, id, key, kind, model, effective parameters, calibration, `privileged[]`), `host_unload_*`, `layers_request` / `layers_reply` (02 §5.9).
+- [ ] Each struct has one `serialize(view)` following 02's field order and a `static constexpr message_type type`. Status enums mirror 02 exactly; readers reject unknown values with `invalid_value` (see Open points).
 
-  It's a test helper, not the Driver. The real Driver (design 05) reuses only the protocol types.
-- [ ] Loopback tests of the protocol mechanics, with no Workbench logic (`test_protocol_fake_driver.cpp`, `[network]`):
-  - describe, connect, `busy` from a second session, and disconnect
-  - load followed by 10 steps: each reply's stream range matches the sequences received on the scene topics, and sequences are contiguous across topics
-  - a retry of the previous step re-publishes the same sequences; a retry of the step in progress is answered once and the step runs once
-  - `out_of_order` for a skipped step index
+**Tests** (`test_protocol_world.cpp`, `test_protocol_host.cpp`, `[network][unit]`):
+- [ ] A round trip for every message with every optional and vector field populated and empty.
+- [ ] Golden bytes for `step_request`, `step_result` with two sources and a sensor range, and `connect_reply`, checked in as hex.
+- [ ] A `world_describe_reply` with 20 worlds of 50 routes and spawns each, and 10 sensor models with schemas, stays under 1 MiB. A `host_load_request` with a 31 MiB contact mesh fits; 33 MiB fails.
+
+## 13.12 World ↔ host catalogue, sensor payloads, QOI
+02a §3–§9.
+
+- [ ] `protocol/world_host/lockstep.h`: `advance_request`, `advance_reply` (status `ok | host_fault | out_of_order`, fault message, `vehicle_state`, `request_count`, timings), `observe_request` (`sensor_ranges[]`, `contacts[]` with other, type `obstacle | kerb | actor | vehicle`, depth, point, `on_drivable`), `observe_reply` (status, fault message, `stream_first`, `stream_end`, `request_count`, timings), `host_status` (02a §3.4).
+- [ ] `protocol/world_host/registration.h`: `register_vehicle_request` (host id, API version, contact mesh, optional display model, privileged switches; bulk-request class), `register_vehicle_reply` (status `ok | version_mismatch | not_expected | invalid_mesh`, vehicle entity, diagnostics); `subscribe_request` (`sensors[]` with name, kind, model, `pose_binding`, mount, rate, phase, `kind_parameters` per kind, parameters YAML), `subscribe_reply` (per sensor id, key, effective parameters, calibration, diagnostics; or a refusal).
+- [ ] `protocol/world_host/sensors.h`: `sensor_kind { camera, lidar, gnss_imu }`, `pose_binding`, `sensor_model_info` (02a §4.2), `camera_calibration` (`pinhole` with Brown–Conrady, `mei`), `camera_kind_parameters` (width, height, format, encoding, calibration, `max_distance`, `see_own_vehicle`), `lidar_kind_parameters` (encoding, channel mask, `see_own_vehicle`).
+- [ ] `protocol/world_host/sensor_payloads.h`: `sensor_sample_header` (02a §5.1: sensor id, kind, model, step, capture time, optional end time, sensor pose, status `ok | no_data | degraded | unavailable`, message), then one payload per kind:
+  - `camera_image` (width, height, format `rgb8 | rgba8 | gray8 | depth_f32 | label_u16`, encoding `raw | qoi | png | jpeg`, row stride, bytes, calibration), with `decode_pixels(camera_image) → result<decoded_image>` for `raw` and `qoi` (PNG and JPEG are decoded by the consumer with WIC; see Open points)
+  - `lidar_points` (encoding `float32 | quantized16` with scale, default 5 mm; positions; optional `intensity` u8, `ring` u8, `color`, `time_offset` i32, `label` u16 as bulk blocks in bit order), with `decode_positions` and `channel(kind)`
+  - `gnss_imu_record` (02a §4.1: WGS84 and run-frame position, velocity, attitude, compass heading, angular rates, specific force, accuracies, fix type, optional raw sub-records)
+- [ ] `protocol/world_host/world_services.h`: `world_info_request` / `_reply` (02a §6.2: name, provenance, run frame, datum, quadtree levels, extent, class table with flags and slope limit, `h_up`, `h_down`, material table, per-tile accuracy), `ground_request` (points or a corridor), `ground_reply` (per point height, normal, class, material, drivable, or `no_ground`; for a corridor: tile handles), `route_request` (name, `timed`), `route_reply` (points, speed hints, length, optional timed poses; bulk-reply class when timed). Every request carries `host_id`, `step_index`, `request_index` in a common prefix.
+- [ ] `protocol/world_host/privileged.h`: `world_geometry_request` (region: circle or corridor, class filter, LOD, known keys), `world_geometry_reply` (tile handles, `anchor_to_run` per anchor cell), `tile_payload` (02a §7.2: positions, indices, per-face class, material, filled, optional normals; bulk reply), `ideal_objects_request` (origin, range, classes, occlusion `mesh | none` with `min_visible`, frame, optional noise), `ideal_objects_reply` (step, time, effective range, `objects[]` with track id, class, box, velocity, acceleration, confidence, origin type), `ideal_objects_record` (request + answer, published on `objects/{host_id}`), and a `refused` status with a diagnostic for switched-off requests.
+- [ ] `protocol/world_host/capture.h`: `capture_request` (kind, model, world pose, kind and model parameters, `recorded_frame`), `capture_reply` (header, `capture_id`, keys).
+- [ ] `network/qoi.h` and `qoi.cpp`: `qoi_encode(rgb8 or rgba8 pixels, width, height, row_stride) → bytes` and `qoi_decode(bytes) → pixels`, from the one-page QOI specification, no dependency (02a §5.4). The encoder is single-threaded per image and deterministic.
+
+**Tests** (`test_protocol_world_host.cpp`, `test_network_qoi.cpp`, `[network][unit]`):
+- [ ] Round trips for every message.
+- [ ] A 120,000-point `quantized16` sweep with intensity encodes to about 0.85 MB (02a §5.5, within 5%) and decodes within 2.5 mm. Channel blocks are in bit order.
+- [ ] A 1408 × 376 `rgb8` raw image is ≈ 1.6 MB; its QOI encoding decodes to identical pixels, and `decode_pixels` of the raw and QOI deliveries is byte-identical (the basis of 02a §5.4's hashing rule).
+- [ ] QOI against the reference test images of the specification (checked in as small fixtures under `tests/data/qoi/` with their licence), and random images of every size from 1 × 1 to 64 × 64.
+- [ ] `ground_reply` with 1,000 points stays well under 1 MiB; a timed `route_reply` of 20 minutes at 10 Hz fits the bulk class.
+
+## 13.13 Fake World, fake host, loopback protocol tests
+13 §6 (protocol tests), 02 §7, 02a §3.
+
+- [ ] `tests/helpers/network_fixture.h`: loopback sessions (Workbench, World, host) on free ports, created with the runtime fixture, plus `wait_for(predicate, timeout)`.
+- [ ] `tests/helpers/fake_world.h/.cpp`, a scriptable World on its session. It implements:
+  - liveliness, `describe` (configurable catalogue, debug mode, GPU flags) and `connect` (`busy` for a second session id), the session-scoped queryables and the scene, status and sensor publishers
+  - 02 §7.1's state table: `loading` (with `world_status` heartbeats), `waiting_for_hosts` (`not_ready` for `step`), `ready`, `stepping` (a retry of the step in progress is **held** and answered once), `faulted`, `ended` (`end_of_data` at `step_count − 1`), deferred requests, `out_of_order`
+  - a retry of `next_step − 1` returns the cached `step_result` and **re-publishes** the cached World stream messages and samples with their original sequences
+  - per-step **scripts**: World stream messages and lidar samples to publish, a compute delay with heartbeats every 500 ms (including `waiting_for` a host), publishing before or after the reply, a trickle rate, going silent, dropping one message, faults (`host_fault`, `host_unresponsive`, `data_error`, `world_fault`), extra host sources with their own ranges
+  - the `asset` queryable over a directory of files keyed by hash
+  - unbinding when the Workbench's liveliness disappears
+- [ ] `tests/helpers/fake_host.h/.cpp`, a scriptable host. Toward the **Workbench**: `describe` (a configurable model list), `connect` with `as_host_id` (session keys under the scenario id), `load`, `unload`, `layers`, `host_status`. Toward the **World**: the `advance` and `observe` queryables with 02a §3.5's caches (a repeated phase returns the cached reply and re-publishes; a phase in progress is held), `register_vehicle` and `subscribe` during its load, a scripted host scene stream per step, scripted World requests (`ground`, `ideal_objects`) with request indices, faults, silence, debug mode.
+- [ ] The fakes are test helpers, not the World or the Driver Host: they reuse only the protocol types. They're the counterparts named in 13 §6: the Workbench's coordinator runs against the fake World (and, through it, fake hosts' streams); the World's host coordinator runs against fake hosts (task 19); the Driver Host's service runs against the fake World (task 20).
+- [ ] Loopback tests of the protocol mechanics, with no application logic (`test_protocol_loopback.cpp`, `[network]`):
+  - describe, connect, `busy` from a second session, disconnect; a host connected `as_host_id: host-a` declares its session keys and liveliness under `host-a` while its discovery keys keep its own id (A-96)
+  - two fake Worlds with the same `world_id` are both seen by `describe` with different Zenoh ids (the Workbench's conflict rule, A-97, is tested in task 12)
+  - World load, then hosts register and subscribe, then 10 steps: each `step_result`'s World and host ranges match the sequences received, contiguous across topics per source
+  - a retry of the previous step re-publishes the same sequences; a retry of the step in progress is answered once and runs once; `out_of_order` for a skipped index
   - heartbeats arrive every 500 ms during a 3 s compute delay
-  - closing the Workbench session makes the fake Driver unbind within the lease
-- [ ] The inactivity-timeout scenarios of 13 §6 (20 s compute with heartbeats, 30 MB trickled over 10 s, silence mid-step, a late result after a pause) are **Workbench** tests (task 12.18). The fake Driver provides the scripts they need.
+  - a lidar sample over shared memory (when 13.6 enabled it) and over the heap path decodes identically
+  - closing the Workbench session makes both fakes unbind within the lease
 
-## 13.12 Docs and cleanup
-- [ ] Update [02](../design/02-communication.md) wherever the implementation differs:
-  - the sender signatures (errors on the error channel rather than `sender_of<result<T>>`)
-  - `incoming_query` being movable for held replies
-  - the message type values
-  - the status-enum policy for unknown values
-  - the vendored Zenoh version
-- [ ] Update 99's "existing code diverges" note: `serializer.h` has moved to `avis::network`.
-- [ ] Update 13 §4 with the Zenoh version and the DLL copy function.
+## 13.14 Docs and cleanup
+- [ ] Delete `apps/driver/` and its build entries (it isn't built, 13 §2.1.1); grep for remaining includes.
+- [ ] A grep check (in `tests/CMakeLists.txt`, like task 11.23's) that nothing under `protocol/world_host/` includes `protocol/world/` or `protocol/host/`.
+- [ ] Update [02](../design/02-communication.md) and [02a](../design/02a-world-host-protocol.md) wherever the implementation differs: the sender signatures, held queries, the message type ranges, the three version constants, the status-enum policy, the shared-memory spike's outcome, the Zenoh version.
+- [ ] Update 99's "existing code diverges" note: `serializer.h` has moved and `apps/driver/` is gone. Update 13 §4 with the Zenoh version and the DLL copy function.
 - [ ] Add rows to the [README](README.md), and an **As implemented** section here.
 - [ ] Run the `[network]` tests 20 times in random order, in Debug and ASan.
 
 ## Acceptance criteria
-- zenoh-c and zenoh-cpp are vendored with no download or Rust toolchain. `zenohc.dll` is deployed next to every executable, and no public Avis header includes Zenoh.
-- Sessions, pub/sub, liveliness, queryables (including held replies), the query sender (with timeout and stop) and scouting work on loopback, and senders complete on the IO context.
-- The serializer and framing match 02 §4 byte for byte, reject every malformed input without crashing or over-allocating, and are forward-compatible with trailing fields.
-- Every message of 02 §5 round-trips, and the lidar encoding meets 02 §5.8.6's size.
-- The fake Driver implements 02 §6.1's ordering, retry and hold rules, and the loopback protocol tests pass.
+- zenoh-c and zenoh-cpp are vendored with no download or Rust toolchain; `zenohc.dll` is deployed next to every executable; no public Avis header includes Zenoh.
+- Sessions, pub/sub (with the shared-memory buffer option), liveliness, queryables (including held replies), the query sender (timeout, stop) and scouting work on loopback, and senders complete on the IO context.
+- The serializer and framing match 02 §4 byte for byte, check each message class's limit, reject malformed input without crashing or over-allocating, and are forward-compatible.
+- Every message of 02 §5, §6 and 02a round-trips; the lidar and image payloads meet 02a §5.5's sizes; QOI is lossless and raw and QOI deliveries decode to identical pixels.
+- The fake World and fake host implement 02 §7.1's and 02a §3.5–§3.6's ordering, retry, hold and cache rules, and the loopback tests pass.
+- The shared-memory spike's outcome is recorded.
 - All tests pass in Debug, Release and ASan.
 
 ## Open points
-- **Zenoh version.** Pick the latest zenoh-c / zenoh-cpp 1.x release at vendoring time (the API was reworked for 1.0, so nothing older). Record it in 13 §4. Check the prebuilt package's MSVC runtime (`/MD`) and that it includes the import library.
-- **Sender signatures.** 02 §1 writes `sender_of<result<std::vector<scouted_node>>>`. The IO layer (task 5) completes with values and puts errors on `set_error`. Proposed: the same here, so `let_error` and `into_internal_error` compose; 02 §1 is updated to match.
-- **Unknown enum values.** A reader that meets a status value it doesn't know (a newer Driver with the same major version) can fail with `invalid_value` (proposed, strict) or map it to an "unknown" value. Strict is safer for lockstep, and new status values then need a minor-version check on the Workbench side.
-- **Multicast in CI.** Scouting tests need multicast on loopback, which some CI machines and VPNs block. They're tagged `[scouting]` and skip with a message when no hello comes back from the test's own session.
-- **UTF-8 validation.** Strings aren't validated on read. Names reach Qt, which handles invalid UTF-8 by replacement. Validating would cost a pass per string; recommended: no validation.
-- **Payload copies.** zenoh-cpp may hand fragmented payloads as several slices. The subscriber view copies them into one buffer in that case. If profiling shows large lidar sweeps copied twice, a slice-aware reader can be added later.
-- **Shared-memory transport.** Zenoh's shared-memory transport could avoid copies when both processes are on one machine (01 §3, deployment 1). Not in iteration 1.
+- **Zenoh version and features.** The latest zenoh-c / zenoh-cpp 1.x at vendoring time. Whether the prebuilt Windows package includes shared memory decides 13.6; if no prebuilt has it, building zenoh-c needs a Rust toolchain, which 13 §4 rules out for now. Recommended: vendor the prebuilt package either way and leave shared memory off if it lacks the feature.
+- **Sender signatures.** 02 §1 writes `sender_of<result<T>>`. Proposed: values on `set_value`, errors on `set_error`, as the IO layer does; 02 §1 is updated.
+- **Unknown enum values.** Strict rejection (`invalid_value`, recommended) or an "unknown" mapping. Strict is safer for lockstep; a new status value then needs a minor-version check by the reader.
+- **Local peer detection.** 02a §5.4 has the World choose `raw` or `qoi` "from whether the host's session peer is local". Zenoh exposes the peer's locators; a locator on a loopback or own-machine address counts as local. Recommended: `session::is_local_peer` from the transport's locators, with a test on loopback; a `world.yaml` override if it misjudges a setup.
+- **PNG and JPEG in `decode_pixels`.** Recorded frames are PNG (`recorded_frames`) and a host may ask for JPEG. Decoding them needs WIC, which `AVIS_LIB` already uses in `avis::scene`. Recommended: `decode_pixels` handles `raw` and `qoi` only; PNG/JPEG consumers (the Workbench's camera panels, a model) call the scene's WIC decoder.
+- **Multicast in CI.** Scouting tests are tagged `[scouting]` and skip when no hello comes back from the test's own session.
+- **Payload copies.** A fragmented payload is copied into one buffer by the subscriber view. A slice-aware reader can come later if profiling shows large lidar sweeps copied twice.

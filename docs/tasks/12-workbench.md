@@ -2,19 +2,20 @@
 
 | | |
 |---|---|
-| Design | [12 — Workbench Application](../design/12-workbench.md). Related designs:<br>• [01 §4.1, §7](../design/01-system-architecture.md#41-workbench): threads and configuration<br>• [03](../design/03-simulation-core.md): tick loop, republish, interpolation anchor<br>• [08 §3.1, §7, §8](../design/08-scene-management.md): Driver mapping, UI sync, viewing aids<br>• [09 §4.5, §5.2, §13](../design/09-rhi.md): adapter selection, completion driver, sharing<br>• [11 §12](../design/11-renderer.md#12-output-to-qt): output to Qt and screenshots<br>• [17 §4](../design/17-graphics-frames-and-transfers.md#4-graphicsframe_schedulerh): the frame chain<br>• [02](../design/02-communication.md), [04](../design/04-scenario-and-dataset.md): Part B<br>Decisions: D-32, D-41, D-42, D-56, D-93, D-94, D-96, D-98, D-102, A-54, A-58 ([99](../design/99-decisions-and-open-questions.md)) |
+| Design | [12 — Workbench Application](../design/12-workbench.md). Related designs:<br>• [01 §4.1, §7](../design/01-system-architecture.md#41-workbench): threads and configuration<br>• [03](../design/03-simulation-core.md): tick loop, republish, interpolation anchor<br>• [08 §3.1, §7, §8](../design/08-scene-management.md): Driver mapping, UI sync, viewing aids<br>• [09 §4.5, §5.2, §13](../design/09-rhi.md): adapter selection, completion driver, sharing<br>• [11 §12](../design/11-renderer.md#12-output-to-qt): output to Qt and screenshots<br>• [17 §4](../design/17-graphics-frames-and-transfers.md#4-graphicsframe_schedulerh): the frame chain<br>• Part B: [02](../design/02-communication.md), [02a](../design/02a-world-host-protocol.md), [04](../design/04-scenario-and-dataset.md), 12 §6, §11–§13<br>Decisions: D-32, D-41, D-42, D-56, D-93, D-94, D-96, D-98, D-102, A-54, A-58; Part B: D-208, D-213, D-238, D-241, D-270, A-96 to A-98 ([99](../design/99-decisions-and-open-questions.md)) |
 | Namespaces | `avis::workbench`, `avis::workbench::representation`, `avis::workbench::rendering` (frame loop, ring), `avis::workbench::ui` |
 | New targets | `AVIS_WORKBENCH_REPRESENTATION` and `AVIS_WORKBENCH_SIMULATION`, static libraries without Qt, linked by `AVIS_WORKBENCH` and `AVIS_TESTS`, like task 11's `AVIS_WORKBENCH_RENDERING`. `AVIS_WORKBENCH_UI_TESTS` is a Qt Test executable for the UI models. See Open points. |
 | New sources | The layout of 12 §2: `simulation/`, `representation/`, `rendering/frame_loop`, `rendering/shared_frame_ring`, `ui/`, `qml/`. Also `workbench_configuration.h/.cpp` and `simulation/demo_scene.h/.cpp` (Part A's scene source, 12.6). |
 | Changed | `apps/workbench/main.cpp`, `workbench_root.h/.cpp` (rewritten as the controller), `apps/workbench/CMakeLists.txt` (QML module `Avis.Workbench`, the libraries), `tests/CMakeLists.txt` |
 | Removed | `apps/workbench/viewport.h/.cpp` (replaced by `ui/viewport_item`), `main.qml` (moved to `qml/`), `simulator_clock.h`, and the fixed-step `tick`/`on_update`/`on_render` loop in `workbench_root` |
-| Tests | `tests/workbench/`:<br>• `test_workbench_configuration.cpp`<br>• `test_shared_frame_ring.cpp`, `test_frame_loop.cpp`<br>• `test_simulation_thread.cpp`<br>• `test_representation_shapes.cpp`, `test_representation_geometry.cpp`, `test_representation_budget.cpp`, `test_representation_labels.cpp`, `test_representation_trails.cpp`<br>• `test_camera_controller.cpp`<br>• Part B: `test_scene_stream.cpp`, `test_lockstep_coordinator.cpp`, `test_tick_loop.cpp`<br>`tests/workbench_ui/` (`AVIS_WORKBENCH_UI_TESTS`): `test_scene_tree_model.cpp`, `test_inspector_model.cpp`, `test_selection_model.cpp`, `test_scenario_commands.cpp` |
+| Tests | `tests/workbench/`:<br>• `test_workbench_configuration.cpp`<br>• `test_shared_frame_ring.cpp`, `test_frame_loop.cpp`<br>• `test_simulation_thread.cpp`<br>• `test_representation_shapes.cpp`, `test_representation_geometry.cpp`, `test_representation_budget.cpp`, `test_representation_labels.cpp`, `test_representation_trails.cpp`<br>• `test_camera_controller.cpp`<br>• Part B: `test_scene_stream.cpp`, `test_discovery.cpp`, `test_lockstep_coordinator.cpp`, `test_sensor_observer.cpp`, `test_tick_loop.cpp`, `test_run_history.cpp`, `test_tile_cache.cpp`, `test_world_tile_representation.cpp`, `test_local_processes.cpp`<br>`tests/workbench_ui/` (`AVIS_WORKBENCH_UI_TESTS`): `test_scene_tree_model.cpp`, `test_inspector_model.cpp`, `test_selection_model.cpp`; Part B: `test_run_commands.cpp`, `test_layer_model.cpp` |
 | Prerequisites, Part A | • [Task 6](06-rhi.md): sharing, `completion_driver`, adapter by LUID<br>• [Task 7](07-graphics-frames-and-transfers.md): `frame_scheduler`, `frame_token`, queues, profiler<br>• [Task 9](09-render-graph.md): the render graph<br>• [Task 10](10-scene-management.md): scene, assets, snapshots<br>• [Task 11](11-renderer.md): the renderer, shader loading, screenshots |
-| Prerequisites, Part B | [Task 13](13-network.md) (network layer, protocol, fake Driver), [Task 14](14-simulation-core.md) (clock, pacing, anchors, `tick_controller`), [Task 15](15-scenario.md) (scenario model, validation, parameter schema). An end-to-end run also needs a **Driver** (05). |
+| Prerequisites, Part B | [Task 13](13-network.md) (network layer, catalogues, fake World and fake host), [Task 14](14-simulation-core.md) (clock, pacing, anchors, `tick_controller`, `pause_set`), [Task 15](15-scenario.md) (run files, validation, parameter schema), [Task 16](16-geo-and-world-assets.md) (world tiles). The end-to-end run with a real **World** (task 19) and **Driver Host** (task 20) is [task 21](21-stepper-and-milestone-1.md). |
+| Milestones | Part A: done before iteration 2. Part B: **milestone 1**. Camera panels, camera sensor checks and textured tiles: milestone 2, [task 22](22-milestone-2-cameras.md). |
 
-The Workbench is the application a user works in: it shows the Avis renderer's output in a Qt Quick UI, keeps the scene the Driver streams, owns the virtual clock, and edits scenarios. This task builds it in two parts:
-- **Part A (12.1–12.16)** needs only finished tasks. It builds the application around a **local scene source**: device setup, the shared frame ring with Qt, the frame loop, the simulation thread's presentation path, the scene representation, the camera, the panels, screenshots and error handling. A built-in demo scene stands in for the Driver (12.6).
-- **Part B (12.17–12.22)** connects a Driver: the scene stream, discovery, the lockstep coordinator, the tick loop, scenario editing and the Driver panel. It starts once the network, simulation core and scenario tasks exist.
+The Workbench is the application a user works in: it shows the Avis renderer's output in a Qt Quick UI, keeps the scene the World and the hosts stream, owns the virtual clock, and edits runs. This task builds it in two parts:
+- **Part A (12.1–12.16)** needs only finished tasks. It builds the application around a **local scene source**: device setup, the shared frame ring with Qt, the frame loop, the simulation thread's presentation path, the scene representation, the camera, the panels, screenshots and error handling. A built-in demo scene stands in for the simulation processes (12.6). It was built against iteration 1's design; its *As implemented* notes still say "Driver" where iteration 2 says World or host.
+- **Part B (12.17–12.29)** binds a World and its hosts (iteration 2): the scene stream per source, discovery and binding, the lockstep coordinator, the lidar and `ideal_objects` observer, the tick loop with pause on marker, the run history (timeline, plots, logs), debug layers, the world tiles and their cache, the run editor, the World and host panels, local processes and the lidar sensor check. It starts once the network, simulation core and run-file tasks exist.
 
 ```mermaid
 flowchart LR
@@ -36,13 +37,13 @@ flowchart LR
         u1 --> u3[12.15 Render debug,<br/>screenshots]
         u1 --> u4[12.16 Errors,<br/>persistence]
     end
-    subgraph B[Part B: Driver]
-        b1[12.17 Scene stream] --> b3[12.19 Tick loop]
-        b2[12.18 Discovery,<br/>lockstep] --> b3
-        b3 --> b4[12.20 Scenario editing]
-        b2 --> b5[12.21 Driver panel]
-        b4 --> b6[12.22 End to end]
-        b5 --> b6
+    subgraph B[Part B: World and hosts]
+        b1[12.17 Scene stream] --> b3[12.21 Tick loop]
+        b2[12.18–12.19 Discovery,<br/>lockstep] --> b3
+        b4[12.20 Sensor observer] --> b3
+        b3 --> b5[12.22–12.23 History,<br/>layers]
+        b1 --> b6[12.24 World tiles]
+        b3 --> b7[12.25–12.28 Editor, panels,<br/>local processes, capture]
     end
     A --> B
 ```
@@ -799,114 +800,168 @@ flowchart LR
 
   *As implemented:* in `test_workbench_configuration.cpp`: the cap, a repeated file moving to the front (matched without case or `.`), a hand-written list capped and de-duplicated on load, and a save and load with a non-ASCII path. Also `ui.view` (absent by default, defaults for missing keys, the category lists, rejected values) and the new `enabled` keys in the round trip. In `AVIS_WORKBENCH_UI_TESTS`, `test_error_presentation.cpp` covers the classification, the dialog's text, the fatal order (autosave, then dialog, then exit 1), the first error winning, the banner, and the store (a burst written once, flush, a failed write kept pending, recent files on disk). `test_render_debug_model.cpp` checks `render_options_model::apply_to` and a restart from what it wrote.
 
-## Part B — Driver connection
-Starts once [task 13](13-network.md) (network), [task 14](14-simulation-core.md) (simulation core) and [task 15](15-scenario.md) (scenario) are done. Each step lists the pieces it uses from them.
+## Part B — World and hosts (milestone 1)
+Starts once [task 13](13-network.md) (network, catalogues, fake World and fake host), [task 14](14-simulation-core.md) (simulation core, pause on marker) and [task 15](15-scenario.md) (run files) are done; 12.24 also needs [task 16](16-geo-and-world-assets.md) (tile import with `AVIS_face_attributes`). Each step lists the pieces it uses. Everything here is milestone 1 (00 §3): the World's mesh, lidar, `ideal_objects`, debug layers, signals, the timeline and pause on marker. Camera panels, camera sensor checks and textured tiles are milestone 2 ([task 22](22-milestone-2-cameras.md)).
 
-## 12.17 Scene stream
-02 §5.8, §6.3, 08 §3.1, §8.4. Uses task 13: the scene stream messages (13.10) and subscribers (13.3).
+```mermaid
+flowchart LR
+    b1[12.17 Scene stream<br/>per source] --> b5[12.21 Tick loop,<br/>clock, failures]
+    b2[12.18 Endpoints,<br/>discovery, binding] --> b3[12.19 Lockstep<br/>coordinator]
+    b3 --> b5
+    b4[12.20 Sensor observer:<br/>lidar, objects] --> b5
+    b5 --> b6[12.22 Run history:<br/>timeline, plots, logs]
+    b5 --> b7[12.23 Debug layers]
+    b1 --> b8[12.24 Tile cache,<br/>world tiles]
+    b5 --> b9[12.25 Run editor]
+    b3 --> b10[12.26 World and<br/>host panels]
+    b2 --> b11[12.27 Local processes]
+    b8 --> b12[12.28 Capture,<br/>lidar sensor check]
+    b9 --> b13[12.29 Docs]
+    b10 --> b13
+    b11 --> b13
+    b12 --> b13
+    b6 --> b13
+    b7 --> b13
+```
 
-- [ ] `simulation/scene_stream.h/.cpp`:
-  - stages scene stream messages per step from the network's lock-free queue
-  - checks completeness against the step reply's stream range (02 §6.3)
-  - on commit, applies them in stream-sequence order through a `driver_entity_index` (`entity_id → entt::entity`), following 08 §3.1's table:
-    - creates with `identity`, `driver_entity`, `display_shape`, the local pose and `vehicle` or `sensor`
-    - deletes through `destroy_entity`, then removes every destroyed id
-    - `transform_update` and `vehicle_state` call `set_local` with the discontinuity flag; a non-root vehicle is a `protocol_error` (A-58)
-    - `entity_properties` updates properties, `geometry_update` updates chunks, and `lidar_sweep` pushes sweeps with retention
-  - stamps `update_stamp` for every message (08 §3.1)
-- [ ] At the start of each run, every Driver entity is destroyed (`clear` followed by recreating the helpers, task 10).
-- [ ] The demo scene (12.6) stays as an alternative source, selected by `--demo-scene`.
+**Order.** The scene stream (12.17), the endpoints and coordinator (12.18–12.19) and the sensor observer (12.20) are independent and meet in the tick loop (12.21). The tile cache (12.24) needs only the scene stream. The end-to-end run with a real World and Driver Host is task 21.6.
 
-**Tests** (`test_scene_stream.cpp`, `[workbench][unit]`, on scripted message sequences, 08 §10):
-- [ ] Each message kind produces the expected components and stamps.
-- [ ] Deleting a vehicle removes it, its sensors and their index entries.
-- [ ] Out-of-order sequence numbers within a step are applied in order.
-- [ ] An incomplete step isn't committed.
+## 12.17 Scene stream per source
+02 §6, §7.3, 03 §4.3, 08 §3.1, §8.4. Uses task 13: the scene stream messages (13.10) and subscribers (13.3).
+
+- [ ] `simulation/scene_stream.h/.cpp` subscribes to the World's scene topics and each bound host's (02 §3) and stages messages **per source, by stream sequence**, from the network's lock-free queue; messages for future steps stay staged; duplicates from a retry are dropped by sequence.
+- [ ] **Commit of step `k`** when the `step_result` has arrived and every sequence of every source range in `sources[]` is in, plus the ranges of the lidar keys currently shown in 3D (12.20); arriving messages count as activity for the coordinator's inactivity timer (02 §7.3). A missing sequence with nothing arriving for `communication_timeout` is `stream_incomplete`.
+- [ ] **Apply** (03 §4.3 step 1) source by source in `sources[]` order (the World, then hosts by index), each in sequence order, through a `streamed_entity_index` (`entity_id → entt::entity`) following 08 §3.1's table: `entity_update` creates with `identity`, `streamed_entity` (category, flags, layer), `display_shape` (including `mesh_asset`, resolved by hash to the host setup's glTF the Workbench read, 02 §6.2), the local pose and `vehicle` or `sensor`; deletes remove the subtree and every destroyed id; `transform_update` and `vehicle_state` call `set_local` with the discontinuity flag (a non-root vehicle is a `protocol_error`); `entity_properties` updates `properties` (numeric values also go to the run history, 12.22); `geometry_update` updates `belief_geometry`; `world_tiles` creates the `world_tile` entities under the `world` group with their anchor transforms (12.24); `timeline_event` goes to the run history and contacts also set `collision.*`.
+- [ ] `update_stamp` for every message (08 §8.4); a host's entities are cleared when its `load` succeeds (02 §5.8), and every streamed entity at the start of each run.
+- [ ] The demo scene (12.6) stays as an alternative source with `--demo-scene`.
+
+**Tests** (`test_scene_stream.cpp`, `[workbench][unit]`, scripted message sequences for two sources):
+- [ ] Each message kind produces the expected components and stamps; a `mesh_asset` display resolves its hash.
+- [ ] A step commits only when both sources' ranges and the shown lidar range are complete, in any arrival order; the World's messages are applied before the host's.
+- [ ] Out-of-order sequences within a source are applied in order; duplicates are dropped; messages of step `k + 1` wait.
+- [ ] Deleting a vehicle removes it, its sensors and the host's children under it, and their index entries.
 - [ ] A discontinuity reaches the scene's jump handling.
 
-## 12.18 Driver discovery and the lockstep coordinator
-02 §2, §5.1–§5.6a, §6, §7, 12 §6.2. Uses task 13: sessions, scouting, the query sender, liveliness and the protocol catalogue; its tests use task 13.11's fake Driver.
+## 12.18 Endpoints, discovery and binding
+02 §2, §5.2–§5.4, 12 §6.2, A-96, A-97, A-98. Uses task 13: sessions, scouting, queries, liveliness, the catalogues.
 
-- [ ] `simulation/driver_discovery`:
-  - Zenoh scouting started by the Workbench, then `describe` to each peer
-  - results with id, host, version, plug-ins and the bound flag
-  - *Refresh*
-  - a background scout at startup that reconnects the last Driver when it's available and unbound
-- [ ] `simulation/lockstep_coordinator`: `connect`, `load_scenario` (diagnostics to the problems list), `step`, `unload`, `rescan` and `disconnect` as named senders. It applies the timeouts and long-step notices of 02 §6.2 from `lockstep` settings, and the debug-mode rules of 02 §7.1.
-- [ ] `ConnectDriverDialog.qml` lists Drivers, with *Refresh* and *Connect*. The status light covers connected, busy (phase and duration from `driver_status`), unresponsive, faulted and disconnected, plus waiting (debug mode) and suspended?, with a tooltip.
+- [ ] `simulation/simulation_endpoint.h`: `world_endpoint` (describe, connect, disconnect, load, step, unload, asset) and `host_endpoint` (describe, connect with `as_host_id`, disconnect, load, unload, layers), as senders; `zenoh_endpoints.*` implements them; tests use the fakes of task 13.13 through the same interfaces.
+- [ ] `simulation/discovery.*`: `scout` (1 s), connect to every replying peer's locators, `describe` on `avis/world/*/rpc/describe` and `avis/host/*/rpc/describe`; results with id, machine, version, catalogue (worlds or models), API versions, debug mode, binding; **duplicate ids** (two Zenoh ids reporting the same World or host id) shown as a conflict and not bindable (A-97); *Refresh*.
+- [ ] **Binding**: one World and, for each host id the open scenario names, one host; `connect` with the session id (16 hex characters, generated at startup) and `as_host_id`; refuse a different protocol major and a host whose `world_host_api_major` differs from the World's; a host whose scenario slot changes (another scenario, an edited id) is disconnected and reconnected in `stopped` (A-98).
+- [ ] At startup a background scout rebinds the last used World if it's available and unbound (or local processes start, 12.27); once a scenario is opened its hosts are bound from the last used ones when available. `configuration_store` keeps them (`ui.last_world`, `ui.last_hosts`, replacing `last_driver`).
+- [ ] `ConnectDialog.qml` lists Worlds and hosts with their details, conflicts and bound state; *Refresh*, *Connect*.
 
-**Tests** (`test_lockstep_coordinator.cpp`, `[workbench]`): these use the network task's in-process Zenoh peer or a fake Driver (see Open points):
-- [ ] connect, load, 100 steps and unload succeed
-- [ ] silence for `communication_timeout` fails the step, but slowness alone never does
-- [ ] a Driver in debug mode never times out
-- [ ] a bound Driver is reported as bound
+**Tests** (`test_discovery.cpp`, `[workbench]`, loopback with fake World and fake hosts): two fakes are found and described; a duplicate World id is a conflict; a bound fake reports its session; connect with `as_host_id` binds the host under the scenario's id; a World–host API major mismatch is refused; renaming a host in the run document reconnects it.
 
-## 12.19 Tick loop and clock
-03 §3–§5, 12 §4.1, §7. Uses task 14: `tick_controller` (14.5) holds the decisions; this step wires its actions to the coordinator and carries them out.
+## 12.19 Lockstep coordinator
+02 §5.5–§5.8, §7, §8, §8.1. Uses task 13's query sender and liveliness, task 15.9's protocol mapping.
 
-- [ ] The simulation thread runs the full loop of 03 §4.2:
-  - `T` advances by wall time × `s` and is clamped one step ahead
-  - a step request goes out when one is due, with at most one in flight
-  - on commit, `apply_result` (03 §4.3): the scene stream, the representation, transforms and the snapshot
-  - `s_effective` as an EMA over 8 commits (03 §5.1)
-  - the anchors of 03 §5.2 for commit, pause, single step, resume and stop
-  - `max` speed
-- [ ] The simulation commands drive the clock state machine. *Start* validates the scenario (12.20) and loads it. *Stop* unloads it, so the plug-in DLLs can be rebuilt (12 §6.1).
-- [ ] Lockstep failures pause and show the banner (12.16) with *Retry step*, *Reload plug-ins* and *Stop*. A pinned plug-in adds the Driver-restart note (12 §7).
-- [ ] The simulation bar shows the time, step / `step_count`, `s_effective` and the Driver status.
+- [ ] `simulation/lockstep_coordinator.*`, holding one `world_endpoint` and a list of `host_endpoint`s (a second host is a second entry, not new code):
+  - **load order** (02 §7.2 rule 4): `load` to the World (with the hosts' debug modes, a 10 min backstop and `world_status` as activity), then `load` to every host **in parallel** with what the World's reply provides (run frame, vehicle entity, initial state, host index, seed); diagnostics of both join the problems list; `load_completed` to the tick controller once every host replied `ok`
+  - `step(k)` with **one in flight**; the **inactivity timer** (02 §7.2 rule 5): restarts on every `world_status`, scene stream message, sample of the step and the reply; silence for `communication_timeout` (5 s) → `unresponsive`; `long_step_notice` (2 s) → the status bar shows what `world_status.waiting_for` says, and the simulation stays running; a World or host in debug mode never times out (02 §8.1); Zenoh's 60 s query timeout is a backstop only
+  - **failures** of 02 §8 classified for the banner: World silent, `stream_incomplete`, `host_unresponsive`, `host_fault`, `host_lost` (the host's session token), the World's liveliness lost, `protocol_error`, `data_error`, `world_fault`; **late results** after a pause on silence are kept, so *Retry* commits without re-sending (02 §8)
+  - **retry** re-sends the same step (the World re-sends only the silent host's phase, 02a §3.5); **reload** sends `load` to the World and every host again (restart at step 0); `unload` and `disconnect` on *Stop* and exit
+- [ ] Liveliness watches on the World's and each host's session token, and *available (stale)* when a lost peer reappears (A-16).
 
-**Tests** (`test_tick_loop.cpp`, `[workbench][unit]` with a fake coordinator and a controllable clock):
-- [ ] At 1× with a fast Driver, commits follow `Δt`, and `s_effective` converges to 1.
-- [ ] A slow Driver clamps `T`, with no catch-up burst afterwards.
-- [ ] Pause snaps the anchor to `t_k`, resume holds until the next commit, and a single step shows `t_k` at once.
-- [ ] `max` sends the next step on commit.
-- [ ] A failure pauses with the banner state set.
+**Tests** (`test_lockstep_coordinator.cpp`, `[workbench]`, loopback with the fake World and fake hosts, the scenarios of 13 §6):
+- [ ] load order (World, then hosts, then step 0; `not_ready` before), 100 steps and unload succeed
+- [ ] a fake World that waits 20 s for a host while sending `world_status` doesn't fail; one that goes silent fails after `communication_timeout`; 30 MB trickled over 10 s doesn't fail
+- [ ] `host_unresponsive`, then *Retry*: only the silent host's phase is re-sent and the step commits
+- [ ] a late result after a pause on silence commits on *Retry* without re-sending
+- [ ] host liveliness lost → `host_lost`; a host in debug mode never times out and a lost token reads *suspended?*
 
-## 12.20 Scenario model and editing
-04, 12 §6, §6.1. Uses task 15: `scenario_document`, YAML load/save, validation, the parameter schema and the catalogue view.
+## 12.20 Sensor observer: lidar and objects
+12 §11.1, 02 §7.3, 02a §5, §6.3, D-238.
 
-- [ ] `simulation/scenario_model` keeps the in-memory scenario and its dirty flag. *New*, *Open*, *Save*, *Save As* and *Recent* work on it, and the dirty flag shows in the title.
-- [ ] `ui/commands/`: a `QUndoCommand` per edit. Undo and Redo are in *Edit*. Editing is allowed only in `stopped`, and a banner explains why when it's disabled.
-- [ ] `ScenarioSettings.qml`, a form over `simulation`, `dataset`, `driver` and `visualization`:
-  - the data source, frame range and sensors from the connected Driver's catalogue, or free text without a Driver
-  - frame-range fields that show times and accept seconds (converted to the nearest frame)
-  - plug-in parameter forms generated from `parameters_schema` (controls, defaults, ranges, units, live checks), with a raw YAML editor as the fallback
-  - opening the editor sends `rescan`
-- [ ] The problems list holds validation errors and the Driver's `load_scenario` diagnostics. Clicking an entry jumps to the field.
-- [ ] Autosave on a fatal error (12.16's hook).
+- [ ] `simulation/sensor_observer.*`: for each lidar sensor the World reported in a host's `load` reply (02 §5.8), a subscriber on its key when the sensor is **shown** (opt-in per sensor, from the host panel or the sensor entity's context menu; a shown lidar **holds the commit**, 02 §7.3); samples are staged by sequence and, on commit, pushed into the sensor entity's `lidar_points` with retention (03 §4.3 step 2); colour by intensity, height, ring or **label** (`visualization.lidar.color_mode`; `label` colours by the class table, task 16.3).
+- [ ] The `objects/{host_id}` records (`ideal_objects` requests and answers) are part of the World's commit range; drawn as boxes around the vehicle by a Workbench-side toggle per host (*View → Debug layers*, host panel) that sends nothing (12 §11.1).
+- [ ] The lidar representation (task 12.9) takes the sensor-frame points and the sample's sensor pose.
 
-**Tests** (`test_scenario_commands.cpp`, `AVIS_WORKBENCH_UI_TESTS`):
-- [ ] Undo and redo restore every edited field.
-- [ ] Edits are rejected outside `stopped`.
-- [ ] The seconds → frame conversion rounds to the nearest frame.
-- [ ] A schema with an integer range rejects an out-of-range value as you type.
+**Tests** (`test_sensor_observer.cpp`, `[workbench][unit]`): a shown lidar's range holds the commit and a hidden one doesn't; points land in the sensor entity's `lidar_points` with the sample pose; `ideal_objects` answers become boxes only with the toggle on.
 
-## 12.21 Driver panel
-12 §6. Uses the protocol's `describe`, `rescan`, `driver_status` and telemetry.
+## 12.21 Tick loop, clock and failures
+03 §3–§5, 12 §4.1, §6, §7. Uses task 14's `tick_controller` and `pause_set`.
 
-- [ ] The Driver tab shows:
-  - the connection details and the debug-mode indicator
-  - the plug-in catalogue, with rejected and pinned plug-ins and their reasons, and *"plug-ins locked: run loaded"* while a run is loaded
-  - *Rescan plug-ins*
-  - the data sources
-  - the per-step timing breakdown chart (replay, perception, model, physics, publishing)
-  - the scene stream rate
-- [ ] Driver logs (02 §5.9) feed the log model, with their logger names prefixed.
+- [ ] The simulation thread runs 03 §4.2's loop with `tick_controller`'s actions wired to the coordinator: `send_load`, `send_step`, `send_unload`, `publish_snapshot` and `republish`, `wake_at`.
+- [ ] `apply_result(k)` in 03 §4.3's order: the scene stream source by source, the shown lidar samples, the run history's signals and markers (12.22), the representation, the scene graph's transforms, the snapshot.
+- [ ] **Pause on marker** (03 §5.3): the committed markers are mapped onto task 14.5's marker type and checked against the pause set from `workbench.yaml`'s inspection defaults or the scenario's `visualization.pause_on`; *Simulation → Pause On* edits it (marker kinds and model-event names).
+- [ ] Simulation commands drive the clock: *Start* checks the run files (local validation, pins accepted, a bound World and every host, matching API majors), then loads; *Stop* unloads; *Reset* clears the streamed entities (the world tiles stay while stopped, 12 §12).
+- [ ] **Failures** pause and show the banner (12.16) naming the World or host, with *Retry step*, *Reload run* and *Stop* (12 §7); a `host_fault` also adds a timeline marker; a World without DXR 1.1 refuses *Start* with its `gpu_unsupported` diagnostic.
+- [ ] The **simulation bar**: time, step / `step_count`, `s_effective`, one status light for the World and one per host (connected, *busy* with phase and duration after `long_step_notice`, *waiting for host-a*, unresponsive, faulted, disconnected, *waiting (debug mode)*, *suspended?*), with tooltips; `simulation_status` gains the per-process states.
 
-**Tests:** manual checklist against a Driver, recorded in **As implemented**.
+**Tests** (`test_tick_loop.cpp`, `[workbench][unit]`, a fake coordinator and a controllable clock):
+- [ ] At 1× with a fast World, commits follow `Δt` and `s_effective` converges to 1; a slow World clamps `T` with no burst afterwards.
+- [ ] Pause snaps the anchor to `t_k`, resume holds until the next commit, a single step shows `t_k` at once; `max` sends the next step on commit.
+- [ ] A matching marker pauses with its step on screen; the same commits pause at the same step on a second run.
+- [ ] A failure pauses with the banner state set and the right actions.
 
-## 12.22 End to end, docs
-- [ ] With a Driver (05) and a packed KITTI-360 sequence (04), connect, edit and save a scenario, start, pause, single-step, resume, change the speed, stop and reset. Check the scene, trails, labels, picking, the inspector's stamps and a screenshot. Record the run as a manual checklist.
-- [ ] Update [12](../design/12-workbench.md) wherever the implementation differs:
-  - the library targets and the `gui_sink`
-  - the demo scene
-  - the interop spike's result (§3.3 rule 4)
-  - the follow camera's pose source
-  - the font, and the label atlas files
-  - the vehicle proxy asset
-  - the UI test approach
-- [ ] Update 99's "existing code diverges" note and the [README](README.md).
-- [ ] Add an **As implemented** section here, with the manual checklists' results.
+## 12.22 Run history: timeline, signal plots, logs
+12 §11.3, §11.4, 02 §5.12, 03 §4.3.
+
+- [ ] `simulation/run_history.*`: every numeric property is a signal; `(step, value)` pairs per signal for the run so far, up to `inspection.signal_history_limit` (1 M, then the oldest half decimated by 2); markers per step with kind, source, entity and message; the World's and hosts' `timings[]` as `timing.*` signals; the Workbench's own markers (`host_fault` from `step_result`, long steps over `long_step_notice`). Cleared at each start.
+- [ ] `ui/timeline_model.*` and `Timeline.qml`: the strip under the viewport with markers by kind and source, the current step, the pause-on kinds; clicking a marker shows what happened, selects its entity and filters the log to that step.
+- [ ] `ui/signal_plot_model.*` and `SignalPlots.qml` (*Plots* tab): plots of chosen signals over simulation time, several per plot with units, the current step as a cursor; clicking shows the value and marker context at that step (no rewinding); the inspector's *Plot* button and the scenario's `visualization.plots` open plots.
+- [ ] Logs: the World's and hosts' `log_record`s (02 §5.12) feed `log_model`, tagged by source and step; the step filter works across sources.
+
+**Tests** (`test_run_history.cpp`, `[workbench][unit]`; `AVIS_WORKBENCH_UI_TESTS` for the models): signals are recorded per step and decimated at the limit; markers keep their order; clicking a marker filters the log model to its step.
+
+## 12.23 Debug layers
+12 §11.2, 02 §5.9, 05a §6.2.
+
+- [ ] `ui/layer_model.*`: each host's known layers (from `layers` replies and the stream's `entity_update.layer`), grouped by their `/`-separated prefix, as toggles in the host panel and *View → Debug layers*; the scenario's `visualization.layers` sets the start state.
+- [ ] A toggle is a presentation command (12 §4.1): it hides or shows the layer's entities (kept in the scene, not destroyed) and sends `layers` to the host, which starts or stops publishing it from the next step.
+
+**Tests** (`test_layer_model.cpp`, UI tests): toggles group by prefix; turning a layer off hides its entities at once and sends `layers` with the remaining set; a new layer from the stream appears in the list.
+
+## 12.24 World tiles and the tile cache
+12 §12, 02 §5.10, §6.7, 08 §3.1, §5. Uses task 16.4–16.6 (tile import with face attributes).
+
+- [ ] `world_tiles/tile_cache.*`: `tile_cache { path, size_limit }` (default 8 GiB), one file per glTF (and, from milestone 2, per texture), keyed by hash, LRU eviction, written atomically through the IO layer.
+- [ ] `world_tiles/tile_fetcher.*`: `asset` queries to the World for missing tiles, in priority order (visible and near first), at most 4 in flight, through `world_endpoint`.
+- [ ] `representation/world_tile_representation.*`: for each `world_tile` entity, a LOD by screen-space size (level 20 near, down to 17 far, `world_tiles.lod_bias` in the *View* menu), loaded through the asset cache on parallel workers with the `AVIS_face_attributes` handler; placed with its anchor's `anchor_to_run`; until loaded, its bounds as a faint box; **untextured** in milestone 1, coloured by class from the class table; **debug colouring** (*View → World tiles*): `filled` and `changed` faces, and the actors' height offsets (12 §12). The tiles' meshes count against their own budget, not the dynamic-geometry budget (see Open points).
+- [ ] The **sun** from `world_tiles`, unless `visualization.environment.sun` overrides it; while **stopped** the last run's tiles stay visible (spawn picking, 12.25).
+
+**Tests** (`test_tile_cache.cpp`, `[workbench]`; `test_world_tile_representation.cpp`, `[workbench][unit]`): a missing tile is fetched once and then read from the cache; the cache evicts the least recently used file over its limit; LOD selection follows screen size and the bias; a tile is placed by its anchor transform within 0.1 mm of `avis::geo`'s; `filled` faces are coloured when debug colouring is on.
+
+## 12.25 Run editor
+04 §2.5–§2.7, 12 §6.1. Uses task 15's `run_document`, loading, saving, hashes, validation, parameter schema and catalogues.
+
+- [ ] `simulation/run_file_model.*` wraps `run_document`: *New*, *Open*, *Save*, *Save As* (active tab), *Export Run*, *Revert*, *Recent*; a dirty indicator per tab; autosave every 2 minutes and on a fatal error (12.16's hook); **changed files** marked on open and accepted before *Start* (04 §2.6).
+- [ ] `ui/commands/`: one `QUndoCommand` per `run_document` setter, across tabs on one `QUndoStack`; *Edit → Undo/Redo*; editing only in `stopped`, with a banner explaining why otherwise.
+- [ ] `RunEditor.qml`: tabs for the scenario, the world setup and each host setup; worlds, windows, routes and spawns from the World's catalogue; models and their schemas from each host's; sensor models and their schemas from the World's; free text without a bound process. Window frame fields show approximate times and accept seconds. **Parameter forms** generated from schemas (controls, defaults, ranges, units, descriptions, checked as you type), with the raw YAML editor as the fallback.
+- [ ] **Spawn picking**: while stopped, a click on the world mesh with *Pick spawn* makes a `pose` spawn on the ground below the click (12 §6.1).
+- [ ] The **problems list** holds local, catalogue and parameter diagnostics and the World's and hosts' `load` diagnostics; clicking an entry jumps to the field in its tab.
+
+**Tests** (`test_run_commands.cpp`, UI tests): undo and redo restore every edited field across tabs; edits are rejected outside `stopped`; the seconds → frame conversion rounds to the nearest frame; a schema range rejects an out-of-range value as you type; a changed host setup blocks *Start* until accepted.
+
+## 12.26 World and host panels
+12 §6.
+
+- [ ] `WorldPanel.qml` (*World* tab): connection details and debug mode, the world catalogue, GPU and features, the run frame (anchor cell, WGS84 origin), tile residency and prefetch (telemetry), the per-step timing breakdown (actors, advance wait, compose, contacts, sensors, observe wait, publishing), the scene stream rate.
+- [ ] `HostPanel.qml` (one tab per host): connection, `build_id`, debug mode, the model and its effective parameters, the sensors with their effective parameters and keys (and the *Show in 3D* toggle of 12.20), privileged requests used this run (marked) and switched off, the actuation delay when not 0, the debug layers (12.23), the per-step timings (advance, observe, publishing).
+
+**Tests:** a manual checklist against the fake World and fake host, recorded in **As implemented**; the models behind the panels with Qt Test.
+
+## 12.27 Local processes
+12 §13, D-241.
+
+- [ ] `simulation/local_processes.*` from `workbench.yaml → local_processes`: starts the World and the Driver Host with `--world-id local-world` and `--host-id` set to the scenario's first host id, waits for their liveliness tokens and binds them like scouted ones; collects their stdout and stderr into the log panel tagged by source; stops them with the session (after `disconnect`) on exit.
+- [ ] **Restart after a rebuild**: before every *Start*, compare each executable's last-write time and size with the running process's; if they changed, `unload`, stop, start the new one and rebind it. A local process that dies is reported like any lost peer, and *Start* restarts it.
+- [ ] *Simulation → Start Local Processes*.
+
+**Tests** (`test_local_processes.cpp`, `[workbench]`, with a tiny test executable that declares a liveliness token): it's started, found and bound; touching its binary restarts it before the next start; killing it reports it lost.
+
+## 12.28 Capture and the lidar sensor check
+12 §11.1, 02a §9, 05 §8.5.
+
+- [ ] *Capture* in the viewport's context menu sends a one-shot `capture` of a chosen lidar model from the current camera pose (a `world` pose); the points open in 3D as a temporary helper (never part of the run).
+- [ ] *Check sensors at recorded frame* steps along `recorded_drive` and sends `capture` with `recorded_frame` for a chosen lidar; the synthetic and recorded points are drawn together in two colours (05 §8.5). Camera checks come with task 22.
+
+**Tests:** against the fake World's scripted capture: the payloads are fetched from the capture keys and drawn; the check view shows both point sets.
+
+## 12.29 Docs
+- [ ] Update [12](../design/12-workbench.md) wherever the implementation differs: the library targets and `gui_sink`, the endpoints, the run history's limits, the tile budget, the local-process rules.
+- [ ] Update 99's "existing code diverges" note and the [README](README.md); add an **As implemented** section here with the manual checklists' results. The end-to-end run with a real World and Driver Host is task 21.6.
 
 ## Acceptance criteria
 - **Part A:**
@@ -916,17 +971,18 @@ Starts once [task 13](13-network.md) (network), [task 14](14-simulation-core.md)
   - Labels, trails and staleness behave as 08 §8 specifies.
   - The tree, inspector, selection, picking, camera modes, frame selection, render debug panel, screenshots and error dialogs work as 12 §5–§7 describe.
   - Native D3D12 appears only in `viewport_renderer.cpp`.
-- **Part B:** connected to a Driver, the Workbench runs a scenario in lockstep, with the clock, anchors, silent slowdown, failure banner and scenario editing of 03 and 12 §6–§7.
+- **Part B:** bound to a World and its hosts (the fakes in tests, the real processes in task 21.6), the Workbench runs a run in two-level lockstep with per-source commits, the clock, anchors, silent slowdown, pause on marker, the failure banner, the run editor across three file kinds, the world mesh from its tile cache, lidar in 3D, `ideal_objects` boxes, debug layers, signal plots, the timeline, the World and host panels, local processes and the lidar sensor check.
 - All tests pass in Debug, Release and ASan, and the manual checklists are recorded.
 
 ## Open points
-- **Prerequisite tasks.** Part B needs tasks 13 (network, including vendoring Zenoh), 14 (simulation core) and 15 (scenario). Part A doesn't need them.
-- **Library targets.** Like task 11's `AVIS_WORKBENCH_RENDERING`, the non-Qt parts (`representation/`, `simulation/`) build as static libraries so Catch2 tests can link them. The alternative is testing them only through the application.
-- **UI tests.** Qt Test with `QAbstractItemModelTester` covers the models. QML and interaction are covered by manual checklists. Qt Quick Test (`qmltestrunner`) or Squish could automate them later; recommended: not in iteration 1.
-- **Interop spike outcome.** Settled by 12.2: on Qt 6.11.1, `afterFrameEnd` follows the submission, so rule 4's direct path is used, and `createFrom` works on a shared texture in `COMMON`, with the hand-back to `COMMON` of rule 4. `test_qt_interop.cpp` re-checks both after a Qt upgrade.
-- **Demo scene.** Settled by 12.6: `simulation/demo_scene` is in 12 §2, and `--demo-scene` turns it on. Part A runs without a Driver, and it stays useful for offline UI work and screenshots in docs.
-- **Follow camera pose.** Settled by 12.12: the frame loop owns the camera rig and advances it each frame from the target's instance in the snapshot it renders, interpolated as extraction does. The GUI sends the mode, the input and the target.
+- **Prerequisite tasks.** Part B needs tasks 13 (network), 14 (simulation core) and 15 (run files), and 16 for the world tiles. Part A didn't need them.
+- **Library targets.** Like task 11's `AVIS_WORKBENCH_RENDERING`, the non-Qt parts (`representation/`, `simulation/`) build as static libraries so Catch2 tests and the stepper (task 21) link them.
+- **UI tests.** Qt Test with `QAbstractItemModelTester` covers the models; QML and interaction are covered by manual checklists.
+- **Interop spike outcome.** Settled by 12.2: on Qt 6.11.1, `afterFrameEnd` follows the submission, so rule 4's direct path is used.
+- **Demo scene.** Settled by 12.6.
+- **Follow camera pose.** Settled by 12.12.
 - **Font.** Settled by 12.10: Noto Sans (OFL), baked by `dt font-atlas`.
-- **Vehicle proxy.** `data/assets/vehicle_proxy.glb` needs a model with a redistributable licence, or a simple procedural mesh built with `mesh_builder`. Recommended: the procedural mesh first (no licence question), with a glTF later.
-- **Representation change tracking.** Re-running the representation for every entity each tick is simplest, but costs O(entities). EnTT observers on the semantic components give the changed set. Recommended: observers from the start, since lidar and geometry updates arrive every tick.
-- **Lockstep tests without a Driver.** Part B's coordinator tests need a Driver-side counterpart. Either the network task provides a fake Driver (a queryable answering the protocol) or the tests use the real Driver binary. Recommended: a fake Driver in `tests/helpers/`, written with the network task.
+- **Vehicle proxy.** Hosted vehicles now come with their own glTF (`mesh_asset`, the host setup's display model or contact mesh); the procedural proxy stays for `display_shape: vehicle` without a mesh.
+- **Representation change tracking.** Settled by 12.8: registry signals on `display_shape`.
+- **World-tile budget.** The world mesh is static and large; counting it against the dynamic-geometry budget (12 §9.1) would evict lidar sweeps for tiles. Proposed: a separate `world_tiles.budget_mib` with its own LOD fallback (coarser LODs first), and the renderer's arena sized for both.
+- **Shown lidars.** 12 §11.1 makes showing a lidar opt-in per sensor. Proposed default: every lidar of the followed vehicle shown, others hidden, so the first run shows points without a click.

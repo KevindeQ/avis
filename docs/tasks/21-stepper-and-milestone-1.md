@@ -1,0 +1,100 @@
+# Task 21 — Headless stepper, determinism, and the milestone-1 run
+
+| | |
+|---|---|
+| Milestone | **1** (the first end-to-end run). This task closes the milestone: it checks determinism and faults across processes, and runs the lane follower through the first KITTI-360 world in the Workbench. |
+| Design | [13 §6, §10](../design/13-build-and-quality.md#6-testing-strategy) (protocol, determinism and fault tests, the stepper, CI), [03 §6](../design/03-simulation-core.md#6-determinism-rules) (determinism, `--record-hashes`), [00 §3](../design/00-overview.md#3-scope-of-iteration-2) (milestone 1), [04b §12](../design/04b-world-conversion.md#12-stages-of-work) (R1–R3), [05 §8.5](../design/05-world.md#85-sensor-checks) (sensor checks). Decisions D-215, D-228, D-235, D-261, D-262, D-301, D-303, A-93, A-94 ([99](../design/99-decisions-and-open-questions.md)). |
+| Namespace | `avis::stepper` |
+| Targets | `AVIS_STEPPER` (executable `avis_stepper.exe`, 00 §4.3); `apps/CMakeLists.txt` adds `stepper` |
+| New sources | `apps/stepper/main.cpp`, `stepper_session.*`; `tools/data-trace/src/data_trace/hashdiff/` (`avis-hashdiff` entry point); `tests/system/` (CTest scripts); `tests/driver_host/test_models/` (the fault test models, built only with `AVIS_BUILD_TEST_MODELS`) |
+| Tests | CTest: `system_determinism_synthetic`, `system_determinism_kitti360` (local only), `system_model_faults`, `system_debug_mode`, `system_world_lost`, `system_host_lost` |
+| Prerequisites | [Task 12 Part B](12-workbench.md) (the coordinator, scene stream and run history, in `AVIS_WORKBENCH_SIMULATION`), [Task 15](15-scenario.md), [Task 18](18-world-builder.md) (the synthetic and the first KITTI-360 world), [Task 19](19-world.md), [Task 20](20-driver-host.md) |
+
+The stepper is the Workbench's side of the protocol without UI or rendering (13 §6): it binds a World and hosts, loads run files and steps them as fast as they go, for determinism tests and CI. With it, the cross-process tests of 13 §6 become CTest scripts: the same run twice, compared per process with `avis-hashdiff`; model faults; debug mode; lost processes. The task ends with the milestone-1 run in the Workbench, recorded as a checklist.
+
+**Not in this task.**
+- Anything from milestone 2 onwards (cameras, textures). The stepper gains camera samples with task 22 without changes: it hashes what the processes record.
+
+```mermaid
+flowchart LR
+    s1[21.1 Stepper] --> s3[21.3 Determinism tests]
+    s2[21.2 avis-hashdiff] --> s3
+    s1 --> s4[21.4 Fault, debug-mode,<br/>lost-process tests]
+    s3 --> s5[21.5 Shared memory,<br/>performance]
+    s4 --> s6[21.6 Milestone-1 run<br/>in the Workbench]
+    s5 --> s6
+    s6 --> s7[21.7 Docs, milestone review]
+```
+
+## Conventions for this task
+- **The stepper reuses the Workbench's coordinator and scene stream** (`AVIS_WORKBENCH_SIMULATION`, Qt-free), so what it tests is what the Workbench runs; it adds no protocol logic of its own (see Open points).
+- **System tests start real processes** (World, Driver Host, stepper) on loopback with explicit endpoints and per-test ports, and fail with the processes' logs attached.
+- **GPU-dependent tests** (`[gpu]`) need DXR 1.1 and run on the developer's machine (D-303); hosted CI runs the CPU-only parts and the stepper against a World on WARP refusing loads with `gpu_unsupported`.
+
+## 21.1 Headless stepper
+13 §6, 02 §7.
+
+- [ ] `apps/stepper/main.cpp`: `avis_stepper --scenario <file> [--world <id>] [--host <scenario id>=<process id>]… [--steps N | --until-marker <kinds>] [--configuration stepper.yaml] [--record-hashes <file>] [--log-level …]`. Scouts (or connects to explicit endpoints), binds the World and the hosts by id, loads the run (task 15's `load_run` and protocol mapping), steps at `max` speed (task 14.5's tick controller with `time_scale: max`, or a simple loop), and stops at the end of data, after `N` steps, or at the first matching marker (task 14.5's `pause_set`).
+- [ ] It records, per step, the committed `step_result` (without timings), the applied stream messages and the observed sensor samples into its own `--record-hashes` file, so the Workbench's view of a run can be compared too.
+- [ ] Exit codes: 0 on end of data or the requested stop, distinct non-zero codes for load failures, faults (with the fault text printed) and lockstep failures.
+- [ ] `stepper_session.*` is a thin wrapper over the coordinator's `world_endpoint` / `host_endpoint` interfaces (12 §6.2) with the Zenoh implementations.
+
+**Tests:** `[stepper]` against task 13.13's fake World and fake host in-process: a 100-step run ends with exit code 0 and the expected hash lines; `--until-marker contact_start` stops at the scripted marker's step.
+
+## 21.2 `avis-hashdiff`
+03 §6, 13 §6.
+
+- [ ] `avis-hashdiff <run-a> <run-b>` (a data-trace entry point): compares two runs' hash files **per process** (World, each host, the stepper), and reports the first step and item where they differ, with both hashes and the item's kind (reply, stream message, sample). Timings are never in the files (A-94).
+- [ ] A `--camera-and-lidar` switch includes sample hashes, which are comparable only on the same GPU and driver (D-261, D-262); by default they're compared and a mismatch says so explicitly.
+
+**Tests:** pytest on hand-written hash files: identical runs pass; a single differing line is reported with its step and kind.
+
+## 21.3 Determinism tests
+03 §6, 13 §6, A-93.
+
+- [ ] `system_determinism_synthetic` (`[gpu]`): the synthetic test world, `example_lane_follower` with a roof lidar (`raycast_mesh`), GNSS/IMU and `ideal_objects` with noise, 600 steps; run World + Driver Host + stepper twice with `--record-hashes` in each process; `avis-hashdiff` must report no difference for any process.
+- [ ] A variant with the processes started in the other order and a deliberately slow host (a test-build option that sleeps in `observe`), so arrival order and timing differ: still identical.
+- [ ] `system_determinism_kitti360` (local only, skipped without the world): the same on the first KITTI-360 world over its whole window.
+- [ ] Record the GPU, driver and per-process final hashes in **As implemented** as the first per-GPU reference (D-301).
+
+## 21.4 Fault, debug-mode and lost-process tests
+13 §6, 02 §8, §8.1, 05a §8, §9.
+
+- [ ] `AVIS_BUILD_TEST_MODELS` (a CMake option, on in test builds): fault test models registered in the Driver Host: `test_throws`, `test_returns_error`, `test_null_dereference`, `test_nan_pose`, `test_wrong_time`, `test_sleeps` (configurable by parameter, at a configurable step).
+- [ ] `system_model_faults`: each test model through the stepper: the World reports `host_fault` with the fault text at the right step; the stepper's step result carries it; after `test_null_dereference` a reload creates a fresh instance and the run reaches the fault step again.
+- [ ] `system_debug_mode`: a Driver Host with `--debug` whose model sleeps longer than the host timeout and Zenoh's default lease completes the step without a pause; the same without `--debug` gives `host_unresponsive`.
+- [ ] `system_world_lost`, `system_host_lost`: killing the World mid-run makes the stepper report `disconnected` and the host unload; killing the host makes the World report `host_lost` and the stepper pause; a restart requires a reload (A-16).
+
+## 21.5 Shared memory and performance
+02 §2.1, 02a §5.5, D-235, D-301.
+
+- [ ] With task 13.6's outcome: if shared memory is supported, run `system_determinism_synthetic` with `zenoh.shared_memory.enabled: true` on World and host and compare against the run without it — identical hashes (D-235); then decide the default in `data/world.yaml` and `data/driver_host.yaml` and record it.
+- [ ] Measure on the development machine (AMD RX 7800 XT, D-301), with the stepper at `max`: steps per second for the KITTI-360 run, the World's phase timings (actors, advance wait, compose, contacts, sensors, observe wait, publishing) and the host's, and the scene stream bytes per step. Record them; no target is set by the design for the step rate, so these are the baseline for later milestones.
+
+## 21.6 The milestone-1 run in the Workbench
+00 §3, 04b §12 (R1–R3), 12 §11.
+
+A manual checklist, recorded in **As implemented** with screenshots:
+- [ ] Start the Workbench with `local_processes` on; it starts the World and the Driver Host and binds them (12 §13). Open `data/runs/kitti360_0000_lane_follower.avis.yaml`, accept its pins, and *Start*.
+- [ ] **R1:** the world mesh is shown from the tile cache, with LODs, placed by `anchor_to_run`; debug colouring shows `filled` faces and the actors' height offsets.
+- [ ] **The run:** the lane follower drives the recorded route at its target speed; the follow camera tracks it; the vehicle's trail, its debug layers (corridor, look-ahead, candidates) toggle on and off and the host stops publishing the hidden ones; `control.*` and `planner.*` signals plot over time; the recorded actors move; the `ideal_objects` boxes show next to the actors.
+- [ ] **R2:** the roof lidar's points show in 3D and hold the commit; *Check sensors at recorded frame* overlays synthetic and recorded sweeps in two colours (with the `recorded_trajectory` model for exact poses); the World logs its missing-return rate and point-to-mesh distance; bad tiles are noted.
+- [ ] **R3:** a scenario variant that drives into the kerb and onto the sidewalk produces `contact_start` (`kerb`), `left_drivable` and `entered_drivable` markers; *Pause On* `left_drivable` stops the run with that step on screen; running again from step 0 stops at the same step.
+- [ ] Pause, single step, resume, speed changes, *Stop*, *Reset*; editing a model parameter and starting again; rebuilding the Driver Host and starting again (the Workbench restarts it, 12 §13).
+- [ ] A host fault (a test model) pauses with the banner and a timeline marker; *Reload run* restarts at step 0.
+- [ ] Screenshots of the viewport and the window carry the scenario, step, World and host ids.
+
+## 21.7 Docs and milestone review
+- [ ] Update [13 §6, §10](../design/13-build-and-quality.md#6-testing-strategy) with the stepper's CLI, the system tests and what CI runs.
+- [ ] Write a short **milestone-1 review** in **As implemented**: what the run taught (00 §3: "the order after milestone 1 may change with what that run teaches"), the open issues found, and whether milestones 2–5 (tasks 22–25) keep their order. Update the [README](README.md)'s milestone table accordingly.
+- [ ] Add rows to the [README](README.md).
+
+## Acceptance criteria
+- The stepper binds a World and hosts, runs a scenario at `max` speed, stops at a marker, and records hashes.
+- The same run twice gives identical hashes per process on the same GPU and driver, with different process start orders and timing.
+- Model faults, debug mode and lost processes behave as 02 §8, §8.1 and 05a §8 describe, end to end.
+- The milestone-1 checklist passes in the Workbench: the lane follower drives the recorded route through the first KITTI-360 mesh world with GPU lidar, `ideal_objects`, `ideal_gnss_imu`, `ground` and contacts, inspected with the world mesh, debug layers, signals, the timeline and pause on marker.
+
+## Open points
+- **Sharing the coordinator.** The stepper needs the Workbench's lockstep coordinator and scene stream. Proposed: they live in `AVIS_WORKBENCH_SIMULATION` (Qt-free, task 12), which the stepper links; if that library pulls in the representation or rendering, the coordinator and scene stream move to a smaller `AVIS_LOCKSTEP` library both link.
+- **Per-GPU reference hashes.** D-301 keeps lidar and camera reference hashes per GPU and driver. Where they're stored (a file in `tests/data/` keyed by adapter and driver version) is decided when a second GPU is available to compare.

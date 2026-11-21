@@ -1,23 +1,26 @@
-# Implementation tasks: library runtime, thread pool, parallel scheduler, IO layer, RHI, graphics layer, render graph, scene management, scene renderer, the Workbench, networking, the simulation core and scenarios
+# Implementation tasks
 
-These documents break the designs in [`docs/design`](../design) into ordered, reviewable implementation steps. They cover:
+These documents break the designs in [`docs/design`](../design) into ordered, reviewable implementation steps. Tasks 0–12 Part A built the library, the renderer and the local Workbench against design iteration 1. **Design iteration 2** (the World, the Driver Host and the mesh world) is built in **milestones** ([00 §3](../design/00-overview.md#3-scope-of-iteration-2), D-228): tasks 12 Part B to 21 deliver milestone 1, and tasks 22–25 one later milestone each (see [Milestones](#milestones)).
+
+They cover:
 
 - [06 — Thread Pool](../design/06-thread-pool.md)
 - [15 — Parallel Scheduler](../design/15-parallel-scheduler.md)
 - [14 — Library Runtime](../design/14-library-runtime.md)
 - [07 — IO Layer](../design/07-io-layer.md)
-- [09 — RHI](../design/09-rhi.md)
+- [09 — RHI](../design/09-rhi.md) and [19 — RHI Ray Tracing](../design/19-rhi-ray-tracing.md)
 - [17 — Graphics layer: frames and transfers](../design/17-graphics-frames-and-transfers.md)
 - [18 — Graphics layer: shaders and pipelines](../design/18-graphics-shaders-and-pipelines.md)
 - [10 — Render Graph](../design/10-render-graph.md)
 - [08 — Scene Management](../design/08-scene-management.md)
 - [11 — Scene Renderer](../design/11-renderer.md), with the shader manifest parser of [12 §10](../design/12-workbench.md#10-shader-loading) (designed as 12a, folded into 12 and 11 by task 11.23)
 - [12 — Workbench Application](../design/12-workbench.md)
-- [02 — Communication & Lockstep](../design/02-communication.md) (§1–§5: the network layer and message catalogue)
+- [02 — Communication & Lockstep](../design/02-communication.md) and [02a — World–Host Protocol](../design/02a-world-host-protocol.md)
 - [03 — Simulation Core](../design/03-simulation-core.md)
-- [04 — Scenarios & KITTI-360 Data](../design/04-scenario-and-dataset.md) (§1–§3: the scenario model)
+- [04 — Run Files & Recordings](../design/04-scenario-and-dataset.md), [04a — The Mesh World](../design/04a-mesh-world.md) and [04b — World Conversion](../design/04b-world-conversion.md)
+- [05 — World Application](../design/05-world.md) and [05a — Driver Host Application](../design/05a-driver-host.md)
 
-plus integrating the newly vendored external libraries (spdlog, yaml-cpp, fastgltf, simdjson) and the parts of [01 §6](../design/01-system-architecture.md#6-error-handling-policy) and [13](../design/13-build-and-quality.md) these depend on.
+plus integrating the vendored external libraries (spdlog, yaml-cpp, fastgltf, simdjson, xxHash, zenoh) and the parts of [01 §6](../design/01-system-architecture.md#6-error-handling-policy) and [13](../design/13-build-and-quality.md) these depend on.
 
 | # | Document | Delivers | Depends on |
 |---|---|---|---|
@@ -33,10 +36,20 @@ plus integrating the newly vendored external libraries (spdlog, yaml-cpp, fastgl
 | 9 | [09-render-graph.md](09-render-graph.md) | `linear_arena`, `render_graph` (build, compile, execute), `resource_bag`, pass contexts, `transient_resource_pool`; replaces the render pass prototype and brings `scene_renderer` back | 6, 7 (8 for the GPU tests' helpers) |
 | 10 | [10-scene-management.md](10-scene-management.md) | `avis::simulation` time types, `avis::scene`: types and bounds, `scene_graph`, mesh data and `mesh_builder`, `asset_cache`, glTF import, components, reflection, `scene`, snapshots and `snapshot_buffer`, label formatting, trails, world bounds, statistics; replaces the scene prototype, and the Workbench uses it with an IO-backed asset cache | 1, 3, 5, 8.1 |
 | 11 | [11-renderer.md](11-renderer.md) | `AVIS_WORKBENCH_RENDERING`: render settings, the shader manifest parser (format 2), residency, extraction, sort keys, draw lists, pipeline variants, every pass of 11 §2.3, picking, debug blit, screenshots; tested headless | 6, 7, 8, 9, 10 |
-| 12 | [12-workbench.md](12-workbench.md) | Part A: configuration, device setup and completions, the shared frame ring and Qt blit, the frame loop, the simulation thread's presentation path with a demo scene, the scene representation (shapes, geometry, lidar, budget, labels, trails, staleness), camera, picking, panels, screenshots, errors. Part B: scene stream, discovery, lockstep, tick loop, scenario editing, Driver panel | A: 6, 7, 9, 10, 11. B: 13, 14, 15 |
-| 13 | [13-network.md](13-network.md) | zenoh-c / zenoh-cpp vendored, `avis::network` (sessions, pub/sub, liveliness, queryables, the query and scout senders), the serializer and framing, key expressions, the full message catalogue, a fake Driver for tests | 1, 3, 4, 5, 10.1 |
-| 14 | [14-simulation-core.md](14-simulation-core.md) | The clock state machine, step pacer with silent slowdown, effective speed, time anchors and `render_time`, `tick_controller`, the committed-tick clock facade, seeded random streams | 1, 10.1 |
-| 15 | [15-scenario.md](15-scenario.md) | Scenario structs, YAML load and canonical save with diagnostics, local, catalogue and parameter-schema validation, `scenario_document`, the protocol mapping | 0, 1, 5, 14.1 (13 for 15.8) |
+| 12 | [12-workbench.md](12-workbench.md) | Part A: configuration, device setup and completions, the shared frame ring and Qt blit, the frame loop, the simulation thread's presentation path with a demo scene, the scene representation, camera, picking, panels, screenshots, errors. **Part B (milestone 1):** scene stream per source, discovery and binding of a World and hosts, lockstep coordinator, lidar and `ideal_objects` observer, tick loop with pause on marker, run history (timeline, plots, logs), debug layers, world tiles and tile cache, run editor, World and host panels, local processes, lidar capture and sensor check | A: 6, 7, 9, 10, 11. B: 13, 14, 15, 16 |
+| 13 | [13-network.md](13-network.md) | zenoh-c / zenoh-cpp vendored, `avis::network` (sessions, pub/sub with shared-memory buffers, liveliness, queryables, query and scout senders), the shared-memory spike, serializer and framing with message classes, key expressions, QOI, the three catalogues (Workbench ↔ World, Workbench ↔ host, World ↔ host with sensor payloads), a fake World and a fake host; removes `apps/driver/` | 1, 3, 4, 5, 8.1, 10.1 |
+| 14 | [14-simulation-core.md](14-simulation-core.md) | The clock state machine, step pacer with silent slowdown, effective speed, time anchors and `render_time`, pause on marker (`pause_set`), `tick_controller`, the committed-tick clock facade, the seed derivations of 03 §6 | 1, 8.1, 10.1 |
+| 15 | [15-scenario.md](15-scenario.md) | Run files: scenario v2, world setup, host setup; YAML load and canonical save with diagnostics, hashes and changed files, local, catalogue and parameter-schema validation, `run_document`, the mapping onto the World's and hosts' `load` | 0, 1, 5, 8.1, 14.1, 14.5 (13 for 15.9) |
+| 16 | [16-geo-and-world-assets.md](16-geo-and-world-assets.md) | `avis::geo` (frames, datum, quadtree, anchors), the class table, the glTF extension hook and `AVIS_face_attributes`, the world asset pack reader (manifest, index, tiles in the run frame, payloads, actors, routes), the sequence-pack readers (`avis::dataset`); removes H3 | 1, 5, 8.1, 10 (18.1, 18.2, 18.9 for test data) |
+| 17 | [17-rhi-ray-tracing.md](17-rhi-ray-tracing.md) | DXR 1.1 as an optional capability, the `ray_tracing` view, BLAS/TLAS builds, compaction and barriers, inline ray queries, acceleration structures in the render graph, repeatability | 6, 8, 9 (16.6, 18.9 for 17.6) |
+| 18 | [18-world-builder.md](18-world-builder.md) | R0–R1: `tools/world-builder` with `avis_world.geo` and the golden vectors, sequence pack v3 blobs and lidar channels, the `kitti360` adapter and rig, stage modes and the plan step, provided trajectory, removal and actors, TSDF tiles with welded borders and filled road holes, classes, reflectivity, LODs, the pack writer, deterministic builds, the synthetic test world, the first KITTI-360 world | Python only (16 fixes the binary layouts) |
+| 19 | [19-world.md](19-world.md) | The World: service and state machine, world store with the active set, CPU two-level BVH and the `ground` rule, load / `register_vehicle` / `subscribe`, actors and routes, host coordinator, step executor, contacts and the drivable area, sensor models (`ideal_gnss_imu`, GPU `raycast_mesh`, `recorded_frames`), sample publishing, world services, privileged requests and `ideal_objects`, `capture`, `asset`, scene publisher, faults and `--record-hashes` | 7, 8, 13, 14, 15, 16, 17, 18.9 |
+| 20 | [20-driver-host.md](20-driver-host.md) | The Driver Host: service and state machine, model interface and registry, load, World client and tile cache, step executor with phase caches, belief publisher, fault firewall and watchdog, model library, `model_testing` and the conformance suite, `example_lane_follower`, `example_constant_speed`, `recorded_trajectory` | 13, 14, 15, 16 |
+| 21 | [21-stepper-and-milestone-1.md](21-stepper-and-milestone-1.md) | The headless stepper, `avis-hashdiff`, cross-process determinism, fault, debug-mode and lost-process tests, the shared-memory decision, the milestone-1 run in the Workbench and the milestone review | 12 B, 15, 18, 19, 20 |
+| 22 | [22-milestone-2-cameras.md](22-milestone-2-cameras.md) | **Milestone 2:** KTX2 and `AVIS_texture_ktx2`, BC uploads, textured tiles from the world builder, renderer sensor views with the deterministic profile, the far ring and `rasterized_camera`, camera encodings and image codecs, camera samples for models, textured tiles in the Workbench, camera panels and checks | Milestone 1 |
+| 23 | [23-milestone-3-compute-path.md](23-milestone-3-compute-path.md) | **Milestone 3:** `kitti360_raw` and `raw_files`, the compute path T1–T5 (odometry and pose graph, deskew, removal without boxes, classes, textures and camera time sync), degraded variants, references in the Workbench | 22 |
+| 24 | [24-milestone-4-dynamic-actors.md](24-milestone-4-dynamic-actors.md) | **Milestone 4:** actors from tracked detections of removed objects, without annotated boxes | 23 |
+| 25 | [25-milestone-5-fusion.md](25-milestone-5-fusion.md) | **Milestone 5:** cross-drive registration, fusion per anchor cell, the change rule, cell versions | 23 (24 for per-drive actors) |
 
 ```mermaid
 flowchart LR
@@ -61,23 +74,79 @@ flowchart LR
     rg --> rr[11. Scene renderer<br/>residency, draw lists,<br/>passes, picking, screenshots]
     sh --> rr
     sc --> rr
-    rr --> vz[12. Workbench<br/>A: local, B: Driver]
-    iol --> net[13. Network<br/>Zenoh, framing, protocol]
-    f --> simc[14. Simulation core<br/>clock, pacing, anchors]
-    iol --> scn[15. Scenario<br/>YAML, validation, schema]
-    net -.-> scn
-    net --> vz
-    simc --> vz
-    scn --> vz
+    rr --> vza[12 A. Workbench, local]
+    subgraph m1[Milestone 1: the first end-to-end run]
+        net[13. Network, catalogues,<br/>fake World and host]
+        simc[14. Simulation core<br/>clock, pause on marker]
+        scn[15. Run files]
+        geo[16. Geo, world assets,<br/>dataset readers]
+        rt2[17. RHI ray tracing]
+        wb[18. World builder<br/>R0, R1, synthetic world]
+        world[19. World]
+        host[20. Driver Host]
+        vzb[12 B. Workbench,<br/>World and hosts]
+        e2e[21. Stepper,<br/>milestone-1 run]
+        net -.-> scn
+        simc --> scn
+        wb -.-> geo
+        geo --> rt2
+        net --> world
+        scn --> world
+        geo --> world
+        rt2 --> world
+        wb --> world
+        net --> host
+        scn --> host
+        geo --> host
+        net --> vzb
+        simc --> vzb
+        scn --> vzb
+        geo --> vzb
+        world --> e2e
+        host --> e2e
+        vzb --> e2e
+    end
+    iol --> net
+    f --> simc
+    sc --> geo
+    rhi --> rt2
+    rg --> rt2
+    fr --> world
+    vza --> vzb
+    e2e --> m2[22. Milestone 2<br/>cameras]
+    m2 --> m3[23. Milestone 3<br/>compute path]
+    m3 --> m4[24. Milestone 4<br/>dynamic actors]
+    m3 --> m5[25. Milestone 5<br/>fusion]
 ```
 
 Task 6 needs task 5 only for `avis::sender_of` and the sender helpers it moves to `avis/detail/`. The RHI doesn't use the IO layer.
 
 **Parked for the render graph task: done.** Task 6 took the render pass prototype (`include/avis/graphics/`, `lib/avis/graphics/`) and the Workbench's `rendering/scene_renderer` out of the build, because they used the old RHI's command contexts. Task 9 (design [10](../design/10-render-graph.md)) replaced the prototype with `render_graph` and put `scene_renderer` back in the build on it (9.12), where the Workbench builds and compiles a graph every frame. Executing frames in the Workbench needs its frame chain and completion driver (design 12), which come after task 9.
 
-Tasks 7 and 8 are independent apart from 8 needing 7.1 (the graphics error domain and header check). Task 9 needs task 7 (frame scheduler, profiler) and uses task 8 only in its GPU tests. Task 10 needs no GPU and is independent of tasks 6–9, apart from xxHash (8.1) for glTF deduplication. Task 11 needs tasks 6–10; it renders headless, and the Workbench's frame chain and Qt ring (design 12) come after it. Task 12's Part A needs only tasks 6–11; Part B needs tasks 13–15. Tasks 13, 14 and 15 need no GPU and are independent of each other, apart from 15.8 using task 13's protocol types.
+Tasks 7 and 8 are independent apart from 8 needing 7.1 (the graphics error domain and header check). Task 9 needs task 7 (frame scheduler, profiler) and uses task 8 only in its GPU tests. Task 10 needs no GPU and is independent of tasks 6–9, apart from xxHash (8.1) for glTF deduplication. Task 11 needs tasks 6–10; it renders headless, and the Workbench's frame chain and Qt ring (design 12) come after it. Task 12's Part A needs only tasks 6–11.
 
 Tasks 2 and 3 are independent: the parallel workers belong to `exec::static_thread_pool`, not to the thread pool. Task 3 replaces an earlier task 3 that built a custom task system (design decision D-60); that version is in the git history.
+
+## Milestones
+
+Iteration 2 is built in five milestones, each ending in something a developer can watch in the Workbench (00 §3, D-228). The order after milestone 1 may change with what that run teaches; task 21.7 reviews it. Milestones 1 and 2 are broken down step by step; tasks 23–25 are broken down by component and get their detail once the milestone before them is done.
+
+| Milestone | Delivers (00 §3) | Tasks | World-builder stages (04b §12) |
+|---|---|---|---|
+| **1. The first end-to-end run** | A lane follower driving the recorded route through a KITTI-360 mesh world, with GPU lidar, `ideal_objects`, `ideal_gnss_imu`, `ground` and contacts, inspected in the Workbench with the world mesh, debug layers, signals, the timeline and pause on marker | 12 Part B, 13–21 | R0, R1, R2, R3 |
+| **2. Cameras** | Textured mesh tiles, the rasterised camera with the deterministic render profile, camera panels | 22 | R4 |
+| **3. The compute path on raw data** | Every conversion stage in `compute` mode on KITTI-360's raw data, T1–T5 | 23 | R5 |
+| **4. Dynamic actors from removed objects** | Actors with tracks, also without annotated boxes | 24 | R6 |
+| **5. Fusing several drives** | Cross-drive registration, fusion per anchor cell, the change rule, cell versions | 25 | R7 |
+
+**Milestone 1 in order.** Three strands start in parallel:
+- **Library and protocol:** 13 (network; its shared-memory spike 13.6 early), 14, 15 (its parameter schema 15.7 early, since 19 and 20 need it), 16 (`avis::geo` first; its extension spike 16.4 early), 17.
+- **World builder (Python):** 18.1 (golden vectors, which unblock 16.1) and 18.2 (the sequence fixture, which unblocks 16.8), then 18.3–18.9, with the synthetic test world (18.9) as early as possible: it unblocks 16.9, 17.6 and every World test. The first KITTI-360 world (18.10) comes last.
+- **Applications:** 19 and 20 against task 13's fakes, and 12 Part B against the fake World and fake host.
+
+They meet in task 21: the stepper's determinism and fault tests, then the milestone-1 run in the Workbench.
+
+**Superseded task content.** Tasks 12 Part B, 13, 14 and 15 were first written against iteration 1 (a single Driver process, plug-ins, data replay) and never started; they've been rewritten for iteration 2. The iteration-1 versions are in the git history.
 
 ## Conventions for every task
 - Code follows [13 §9](../design/13-build-and-quality.md#9-coding-standards): `snake_case`, **no abbreviations**, one variable per declaration, header guards in the style `AVIS_<DIRECTORY>_<FILE>_H`, members with a trailing `_`.
@@ -148,24 +217,53 @@ Each task document has an **Open points** section. They are collected here so th
 | 11 | Vendoring the Hosek–Wilkie coefficient tables (licence check) or using Preetham. *Preetham for now; Hosek–Wilkie would replace only `sky_model.cpp` and `sky.hlsli`* |
 | 11 | *(Resolved: generated at startup by void-and-cluster)* A blue-noise texture: generated offline or vendored (CC0) |
 | 11 | Meeting 11 §15's frame (12.9 ms measured) and CSM (2.9 ms) targets with 20M points: a lower budget, a separate shadow budget, points without the depth prepass, or the compute point rasteriser |
-| 12 | Non-Qt static libraries for `representation/` and `simulation/` so Catch2 tests link them |
+| 12 | Non-Qt static libraries for `representation/` and `simulation/` so Catch2 tests and the stepper (21) link them |
 | 12 | UI testing: Qt Test for the models and manual checklists for QML (recommended), or Qt Quick Test |
 | 12 | *(Resolved: rule 4's direct path; on Qt 6.11.1, `afterFrameEnd` follows the submission, 12.2)* The outcome of the `afterFrameEnd` interop spike (12.2), which picks rule 4 or its fallback |
-| 12 | A built-in demo scene for Part A, not yet in design 12 |
-| 12 | The follow camera computed by the frame loop from the interpolated instance (proposed) |
-| 12 | The label font (08 §8.6) and the vehicle proxy (procedural first, recommended) |
-| 12 | Representation change tracking with EnTT observers (recommended) or a full pass per tick |
-| 12 | A fake Driver for the lockstep tests, written with the network task (recommended) |
-| 13 | The Zenoh version to vendor (latest 1.x) |
+| 12 | *(Resolved: `simulation/demo_scene`, 12.6)* A built-in demo scene for Part A |
+| 12 | *(Resolved, 12.12)* The follow camera computed by the frame loop from the interpolated instance |
+| 12 | The vehicle proxy: hosted vehicles bring their own glTF (`mesh_asset`); the procedural proxy stays for `display_shape: vehicle` |
+| 12 | A separate world-tile budget (`world_tiles.budget_mib`, coarser LODs first) instead of the dynamic-geometry budget |
+| 12 | Which lidars are shown (and hold the commit) by default: the followed vehicle's (proposed) |
+| 13 | The Zenoh version to vendor (latest 1.x), and whether its prebuilt Windows package has shared memory (13.6) |
 | 13 | Senders complete with values and errors on `set_error`, instead of 02 §1's `sender_of<result<T>>` |
 | 13 | Strict rejection of unknown status values (recommended) or an "unknown" mapping |
+| 13 | Local-peer detection for raw vs. QOI images (02a §5.4): from the transport's locators, with a `world.yaml` override |
+| 13 | *(Planned: `network/image_codecs.h` decodes all four encodings, 22.14)* `decode_pixels` handles `raw` and `qoi`; PNG and JPEG consumers use WIC |
 | 13 | Scouting tests need multicast on loopback; skipped where it's blocked |
-| 14 | `tick_controller` in `AVIS_LIB` (proposed) or in the Workbench's simulation library |
+| 14 | `tick_controller` and `pause_set` in `AVIS_LIB` (proposed) or in the Workbench's simulation library |
 | 14 | Rational time scales from the fixed list of 12 §6 (recommended) or per-mille scales |
-| 14 | Removing `virtual_clock_state`'s wall-clock mode, which the Driver prototype uses |
-| 14 | PCG32 for plug-in streams, `mt19937_64` where a standard engine is required |
-| 15 | `scenario_load_result` (proposed) or a general result type with diagnostics |
+| 14 | PCG32 for model and sensor-noise streams, `mt19937_64` where a standard engine is required |
+| 15 | `load_result<T>` with an optional value, the diagnostics and the path locations (proposed) |
 | 15 | Keeping unknown keys on save (proposed) |
 | 15 | Bare-number angles: radians with a warning (proposed) or a required suffix |
-| 15 | The parameter schema in `avis::simulation`, shared by Driver and Workbench |
-| 15 | `visualization` edits allowed in every clock state (proposed) or only in `stopped` |
+| 15 | `visualization` edits allowed in every clock state, the sun override taking effect at the next start (proposed) |
+| 15 | A second host is a warning, not an error, so validation is ready for it (proposed) |
+| 16 | One class table (`data/world/class_table.yaml`) compiled into C++ and read by Python (proposed) |
+| 16 | The binary layouts of `index.bin`, `actors.bin` and `AVIS_face_attributes`, fixed by 16.4–16.7 and written back into 04a |
+| 16 | The pure tile conversions in `avis::world_asset`, residency and BVHs in the World (proposed) |
+| 17 | `[raytracing]` tests skip on WARP (no DXR 1.1) and run locally (D-303) |
+| 17 | Compaction of tile BLASes, not of the per-step TLAS (recommended) |
+| 18 | TSDF library: Open3D first, VDBFusion if Open3D isn't deterministic or fast enough |
+| 18 | The stationary-vs-recorded actor rule (proposed: less than 0.5 m of travel) |
+| 18 | Raw sweeps for the TSDF and the fused labelled points for class votes in `kitti360_provided` (proposed) |
+| 18 | Python 3.14 wheels for Open3D and other numerical packages; the world builder may pin an older Python |
+| 19 | The cost of the two composed-state snapshots per step |
+| 19 | How strictly a contact mesh must be closed |
+| 19 | `no_ground` as start/end events, like `left_drivable` (recommended) |
+| 20 | Model-facing value types in `avis::driver_host::model`, converted from the protocol by the host (proposed) |
+| 20 | Static-init model registration in an object library, or a generated list |
+| 20 | Detecting wall-clock reads in models: bit-identical outputs under different wall-clock speeds (proposed) |
+| 20 | SEH fault tests excluded from the ASan run |
+| 21 | The stepper links `AVIS_WORKBENCH_SIMULATION`, or the coordinator moves to a smaller `AVIS_LOCKSTEP` library |
+| 21 | Where per-GPU reference hashes are kept (D-301) |
+| 22 | The BC7 encoder binding (deterministic, Windows, Python 3.14) |
+| 22 | Fisheye rendering by cube map (recommended for MEI) or a wide pinhole |
+| 22 | Texture memory in the Workbench's world-tile budget: a texture share, far tiles' finest levels skipped first (proposed) |
+| 22 | Hairline cracks between far-ring LODs 18 and 17 (accepted for cameras) |
+| 22 | Camera panels through a `QQuickImageProvider` (CPU copies) or textures through the shared ring |
+| 22 | WIC JPEG bytes reproducible on one OS build only; JPEG hashes compared on one machine |
+| 23 | How references reach the Workbench: extra pack content published by the World behind a world-setup switch (proposed) |
+| 23 | The segmenter and detector; GTSAM and KISS-ICP wheels |
+| 24 | A Kalman tracker with Hungarian association (proposed) or a learned tracker |
+| 25 | Registration across drives without GNSS; long-term change untested until own recordings exist |

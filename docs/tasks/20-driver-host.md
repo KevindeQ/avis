@@ -1,0 +1,160 @@
+# Task 20 — Driver Host application and the example models
+
+| | |
+|---|---|
+| Milestone | **1** (the first end-to-end run): the Driver Host with `example_lane_follower` driving the recorded route, `example_constant_speed`, and `recorded_trajectory` for the lidar check. Camera decoding for models is milestone 2 ([task 22](22-milestone-2-cameras.md)). |
+| Design | [05a — Driver Host Application](../design/05a-driver-host.md); [02 §5.3, §5.4, §5.8, §5.9](../design/02-communication.md#53-host_describe) (the Workbench-facing side), [02a](../design/02a-world-host-protocol.md) (the World-facing side), [04 §2.4](../design/04-scenario-and-dataset.md#24-host-setup) (host setup), [03 §6](../design/03-simulation-core.md#6-determinism-rules). Decisions D-205, D-211, D-214, D-216, D-217, D-226, D-227, D-236, D-239, D-240, A-96 ([99](../design/99-decisions-and-open-questions.md)). |
+| Namespace | `avis::driver_host`, `avis::driver_host::model`, `avis::driver_host::model_library`, `avis::driver_host::models::<name>`, `avis::driver_host::model_testing` (tests) |
+| Targets | `AVIS_DRIVER_HOST` (executable `avis_driver_host.exe`) and `AVIS_DRIVER_HOST_COMPONENTS` (object library, linked by the executable and `AVIS_TESTS`); `apps/CMakeLists.txt` adds `driver_host` |
+| New sources | `apps/driver_host/`: `main.cpp`, `driver_host_configuration.*`, `driver_host_root.*`, `host_service.*`, `step_executor.*`, `zenoh_world_client.*`, `tile_payload_cache.*`, `sample_receiver.*`, `belief_publisher.*`, `fault_firewall.*` (with `fault_firewall_seh.cpp` as its own translation unit), `watchdog.*`, `crash_handler.*`, `record_hashes.*`; `model/` (`model.h`, `context.h`, `world_services.h`, `privileged_world.h`, `belief_writer.h`, `debug_draw.h`, `signal_sink.h`, `event_sink.h`, `sensor_sample_view.h`, `registry.*`); `model_library/` (`kinematic_bicycle.*`, `delayed.h`, `pure_pursuit.*`, `pid.*`, `route_follower.*`, `ground_cache.*`); `models/example_lane_follower/`, `models/example_constant_speed/`, `models/recorded_trajectory/`; `data/driver_host.yaml` |
+| Tests | `tests/driver_host/`: `test_driver_host_configuration.cpp`, `test_model_registry.cpp`, `test_host_service.cpp`, `test_host_load.cpp`, `test_world_client.cpp`, `test_host_step_executor.cpp`, `test_belief_publisher.cpp`, `test_fault_firewall.cpp`, `test_model_library.cpp`, `test_model_conformance.cpp`, `test_example_models.cpp`; `tests/driver_host/model_testing/` (`fake_world.*`, `recording_belief_writer.*`, recorders, the conformance suite) |
+| Prerequisites | [Task 13](13-network.md) (network, catalogues, fake World), [Task 14](14-simulation-core.md) (time helpers, seeds), [Task 15](15-scenario.md) (host setup, parameter schema), [Task 16](16-geo-and-world-assets.md) (`avis::geo`, tile payloads, the synthetic world for `fake_world`). It needs no GPU, no dataset and no world asset pack. |
+
+The Driver Host runs **one built-in driving model** and **owns the pose of its vehicle** (05a §1). Per step the World asks it to `advance` its vehicle to `t_k`, then hands it the samples taken at `t_k` in `observe`; the model moves its vehicle with its own motion code, perceives, plans and decides, and the host publishes what the model believes and draws straight to the Workbench. Models are C++ compiled into the host behind an internal interface, with no plug-in SDK, DLLs or C ABI (D-217).
+
+**Not in this task.**
+- Camera samples for models (QOI, PNG and JPEG decoding into `sensor_sample_view`; task 22). Milestone 1's sensors are lidar and GNSS/IMU.
+- The World (task 19), the Workbench's side (task 12 Part B), the stepper and the cross-process tests (task 21).
+
+```mermaid
+flowchart LR
+    h1[20.1 Skeleton,<br/>configuration] --> h3[20.3 Service,<br/>state machine]
+    h2[20.2 Model interface,<br/>registry, schemas] --> h4[20.4 Load]
+    h3 --> h4
+    h4 --> h5[20.5 World client,<br/>tile cache]
+    h5 --> h6[20.6 Step executor,<br/>samples]
+    h7[20.7 Belief publisher] --> h6
+    h6 --> h8[20.8 Fault firewall,<br/>watchdog]
+    h2 --> h9[20.9 Model library]
+    h2 --> h10[20.10 model_testing,<br/>conformance suite]
+    h9 --> h11[20.11 Example models]
+    h10 --> h11
+    h8 --> h12[20.12 Hashes, docs]
+    h11 --> h12
+```
+
+**Order.** The model side (20.2, 20.9, 20.10, 20.11) needs no network and can be built and tested against `fake_world` in parallel with the host side (20.1, 20.3–20.8). They meet in the executable.
+
+## Conventions for this task
+- **Narrow interfaces for models** (05a §2.1): a model's parts take only the interfaces they use; each has a host implementation and a fake in `model_testing`, so a model is unit-tested without a World, a network or a Workbench. `driver_host_root` is the only place that knows concrete types.
+- **Every model call happens on the step executor** (05a §5.1), in the order `reset`, then per step `advance`, `observe`. Models don't use Avis's parallel workers (14 §2: no host-run parallelism).
+- **Determinism** (03 §6): no wall clock in model logic, the context's seed for randomness, no global mutable state, fixed orders. Debug-layer settings change only what's published.
+- **Tags.** `[driver_host][unit]` on fakes; `[driver_host]` with loopback sessions; `[driver_host][fault]` for the SEH tests (not under ASan; see Open points).
+
+## 20.1 Skeleton and configuration
+05a §10, 01 §7.
+
+- [ ] `apps/driver_host/CMakeLists.txt`: `AVIS_DRIVER_HOST_COMPONENTS` and `AVIS_DRIVER_HOST` (console executable `avis_driver_host`); models are source directories added to the components (13 §2.1.1); `avis_deploy_runtime_dependencies`.
+- [ ] `driver_host_configuration.*`: `driver_host.yaml` (01 §7: `host_id`, `zenoh`, `runtime`, `logging`, `tile_cache { path, size_limit }`, `debug { enabled, zenoh_lease }`, `watchdog { hang_dump_after }`) with key paths; `data/driver_host.yaml` as the example.
+- [ ] `main.cpp`: the CLI of 05a §10 (`--configuration`, `--host-id`, `--log-level`, `--record-hashes`, `--debug`); debug mode also with `IsDebuggerPresent()`, with a warning at startup (05a §9); `avis::runtime` with `io_threads: 1`; console and file sinks; `crash_handler.*` writes a minidump on an unhandled exception (05a §8).
+
+**Tests** (`test_driver_host_configuration.cpp`): the example parses; defaults; key-path errors; CLI overrides.
+
+## 20.2 Model interface, registry, parameter schemas
+05a §2, §3, §4.
+
+- [ ] `model/model.h` and `context.h`: `advance_input`, `observation` (step, time, `samples` by sensor name, `contacts`, `on_drivable`), `model` (`reset`, `advance`, `observe`, each returning `result`), `model_info` (name, version, description, `parameters_schema` YAML text, `create(context&, const parameter_node&)`), and `context` as a facade over the narrow interfaces plus `seed()`, `timestep_ns()`, `actuation_delay_steps()`, `frame()`, `route()`, `sensors()`, `suggested_thread_count()`, `log()`.
+- [ ] The narrow interfaces (05a §2.1): `world_services` (`world_info`, `ground(points)`, `ground_corridor(polyline, width)`, `route(name, timed)`), `privileged_world` (`world_geometry`, `tile`, `ideal_objects`; each may return `refused`), `belief_writer`, `debug_draw` (`line`, `polyline`, `points`, `box`, `arrow`, `text`, each with layer, colour and size; `enabled(layer)`), `signal_sink`, `event_sink`; value types in the model's own namespace, so models don't include protocol headers (see Open points).
+- [ ] `sensor_sample_view`: the header fields and a typed view of the payload (lidar points with channels, a GNSS/IMU record; cameras from task 22).
+- [ ] `parameter_node`: a read-only view over the merged YAML (from task 15.7's effective parameters) with typed getters, so models don't include yaml-cpp.
+- [ ] `model/registry.*` and `AVIS_REGISTER_MODEL(info)`: a compile-time registry collected at static init (with a linker-safe pattern for the object library; see Open points); `find(name)` and `all()` for `describe`.
+
+**Tests** (`test_model_registry.cpp`, `[driver_host][unit]`): every registered model's schema parses (task 15.7); two models with the same name fail the test; `all()` is in name order.
+
+## 20.3 Service and state machine
+02 §2, §5.3, §5.4, §5.9, 02a §3.4, §3.6, 05a §9, §10.
+
+- [ ] `host_service.*` on the service thread: opens Zenoh with scouting replies and `autoconnect: []`; declares `avis/host/{host_id}` liveliness (the process's own id) and the `describe` and `connect` queryables; `describe` in every state (models from the registry, `build_id` from the build, `world_host_api` version, binding, `debug_mode`).
+- [ ] `connect` with `as_host_id` (A-96): the host's identity in the session is the scenario's id; it declares its session-scoped queryables, publishers and its session liveliness token `avis/{session}/host/{as_host_id}` under it, and watches the Workbench's liveliness; `busy` to another session; `disconnect` and the Workbench's loss unbind. The slot is fixed while bound.
+- [ ] 02a §3.6's state machine (`unbound`, `connected`, `loading`, `run { ready, advancing, advanced, observing, faulted }`) with deferred requests while a phase runs; the World's liveliness is watched once loaded, and its loss unloads the run.
+- [ ] `host_status` every 500 ms while loading or in a phase and once when it ends (02a §3.4); `layers` in every bound state, taking effect from the next step (02 §5.9).
+
+**Tests** (`test_host_service.cpp`, `[driver_host]`, loopback): describe in every state; connect with `as_host_id: host-a` from a process started as `host-7` declares the session keys under `host-a`; `busy`; the Workbench's or the World's liveliness loss; heartbeats during a slow phase; every transition of 02a §3.6.
+
+## 20.4 Load
+02 §5.8, 02a §3.1, 05a §4, 04 §2.4.
+
+- [ ] `load` (on the executor, with `phase = loading` heartbeats): parse and validate the host setup (task 15), find the model (`model_not_found`), validate its parameters against the schema (`invalid_parameters` with paths such as `host.model.parameters.target_speed`; unknown keys warn and pass), create the model with the merged parameters, call `reset(initial_state)`, `register_vehicle` with the contact mesh, display model and privileged switches, `subscribe` every sensor of the setup (a World refusal is `world_refused` with its diagnostics), then reply with the effective parameters, the sensors with their keys and calibrations, and the privileged switches. A successful load starts an empty scene and resets the stream sequence.
+- [ ] `unload` destroys the model instance; the host stays bound.
+- [ ] Any `load` while loaded restarts at step 0 (a fresh instance; an abandoned instance after an SEH fault is never reused, 20.8).
+
+**Tests** (`test_host_load.cpp`, `[driver_host]`, against task 13.13's fake World): a valid load registers and subscribes in that order and replies with the World's effective sensors; an unknown model, an out-of-range parameter and a World refusal give their statuses and diagnostics; a reload creates a fresh model instance.
+
+## 20.5 World client and tile cache
+05a §5.2, 02a §6, §7.
+
+- [ ] `zenoh_world_client.*` implements `world_services` and `privileged_world` with synchronous calls on the step executor; numbers requests per step (the request index, reset at each phase's start, reported as `request_count`); returns a `refused` reply as an error; never builds tile keys itself (02a §7.1).
+- [ ] `tile_payload_cache.*`: tile payloads cached on disk by key (`tile_cache.path`, `size_limit`, LRU), across steps and runs; a payload is fetched only once per key.
+- [ ] `ground` is batched by the model (D-226); the client sends one request per call.
+
+**Tests** (`test_world_client.cpp`, `[driver_host]`, fake World): request indices count from 0 per step; a refused `ideal_objects` is an error the model sees; a tile fetched twice comes from the cache the second time; a cache over its limit evicts the oldest.
+
+## 20.6 Step executor and samples
+05a §5.1, 02a §3.2, §3.3, §3.5, §5.2.
+
+- [ ] `sample_receiver.*`: a subscriber per subscribed sensor key that stages samples by sequence; `wait_for(ranges)` completes when every lockstep range of the step has arrived (duplicates from a retry are dropped by sequence); decoding on parallel workers, joined before the model is called.
+- [ ] `step_executor.*`: the `advance` and `observe` queryables. `advance k`: call `model.advance`, **validate** the returned state (finite numbers, unit quaternion, `time == t_k`, the discontinuity rule of 02a §3.2), reply. `observe k`: wait for the sample ranges, build the `observation` (samples by sensor name, contacts, `on_drivable`), call `model.observe`, validate belief geometry indices, **publish the step's belief and debug stream before replying**, reply with the stream range. Step 0's `advance` returns the initial state.
+- [ ] **Caches** (02a §3.5): the last result of each phase with the stream messages it published; a repeated phase returns the cached reply and re-publishes with the original sequences; the model is never called twice for one phase; a request for the phase in progress is held; any other step is `out_of_order`.
+- [ ] Timings per phase in the replies (excluded from hashes).
+
+**Tests** (`test_host_step_executor.cpp`, `[driver_host]`, fake World and a scripted test model): 100 steps in order; a repeated `observe` re-publishes identical messages without calling the model; an `observe` waits for a late lidar sample; a model that reports a NaN pose or the wrong time gives `host_fault` with the violation.
+
+## 20.7 Belief publisher
+05a §6, 02 §6, §7.3.
+
+- [ ] `belief_publisher.*` implements `belief_writer`, `debug_draw`, `signal_sink` and `event_sink`: entities in the host's id space (`make_entity_id(1, host_index, local)`), children and properties on the World's vehicle entity (never its pose); debug primitives valid for one step, turned into `geometry_update` chunks on one geometry entity per layer, with `clear` each step; drawing into a disabled layer is a no-op and costs nothing on the wire; signals as numeric properties on the vehicle entity; events as `model_event` timeline markers.
+- [ ] Per step, the stream in 02 §6's fixed order, entities sorted by id, numbered with the host's stream sequence; geometry chunked under the stream limit; `known_layers` collected for the `layers` reply.
+
+**Tests** (`test_belief_publisher.cpp`, `[driver_host][unit]`): primitives in two layers become two geometry entities with `clear`; a disabled layer publishes nothing; a signal sets a property with its unit; the order and sequences hold; identical inputs give identical bytes.
+
+## 20.8 Fault firewall and watchdog
+05a §8, §9.
+
+- [ ] `fault_firewall.*`: every model call runs through it. A returned error → `host_fault` with the message (the instance stays usable after a reload); an escaping C++ exception → `host_fault` with its text, the instance destroyed and recreated at the next load; an **SEH exception** (access violation, divide by zero) caught by a `__try/__except` thunk in `fault_firewall_seh.cpp` (its own translation unit, no C++ objects with destructors inside the `__try`) → `host_fault` with the exception code, the instance **abandoned** (never called again, its memory leaked deliberately).
+- [ ] `watchdog.*`: writes a minidump once a model call has run longer than `watchdog.hang_dump_after` (60 s); off in debug mode. A hung model isn't a fault: `host_status` keeps the World and the Workbench informed (05a §8).
+
+**Tests** (`test_fault_firewall.cpp`, `[driver_host][fault]`, with test models registered only in the test build): a model that returns an error, throws, dereferences null and divides by zero each gives `host_fault` with the right text; after the SEH fault the instance is never called again and a reload creates a fresh one; the watchdog writes a dump for a 2 s hang with a 1 s threshold and none in debug mode.
+
+## 20.9 Model library
+05a §5.3, §5.4, D-211, D-240.
+
+- [ ] `kinematic_bicycle`: a kinematic bicycle integrator over `(t_{k−1}, t_k]` (wheelbase, steering limits and rate, acceleration limits), with the wheel contact points for a batched `ground` per step; it returns a full `vehicle_state` (velocities and acceleration in the vehicle frame, speed, steering angle).
+- [ ] `delayed<T>`: a ring buffer that makes a decision at step `k` take effect at `k + d` (the actuation delay).
+- [ ] `pure_pursuit`, `pid`, `route_follower` (projection onto a route polyline with arc length, nearest segment search that's stable along the route), `ground_cache` (holds the corridor ground mesh from `ground_corridor` and applies the `ground` rule locally with the World's `h_up` and `h_down`).
+
+**Tests** (`test_model_library.cpp`, `[driver_host][unit]`): a straight drive at constant speed covers `v × t`; a constant steering angle gives the expected turn radius; `delayed<T>` with `d = 2` returns the decision two steps late; pure pursuit converges onto a straight route from a 1 m offset; `route_follower` projects onto the right segment near a U-turn; `ground_cache` agrees with a fake World's `ground` on the synthetic world's tiles.
+
+## 20.10 `model_testing` and the conformance suite
+05a §2.1, 13 §6.
+
+- [ ] `tests/driver_host/model_testing/`: `fake_world` (a flat plane, a straight route, or the synthetic test world's tiles through `avis::world_asset`; scripted `ideal_objects`; switchable refusals), `recording_belief_writer`, signal and event recorders, a scripted sample source.
+- [ ] The **model conformance suite** (`test_model_conformance.cpp`): every registered model, against `fake_world`, twice with the same seed: `advance` for step 0 returns the initial state; reported times equal `t_k`; outputs are bit-identical across the two runs; no wall-clock reads (a hook that fails if the model calls the host's clock functions; see Open points); its schema parses and its defaults validate. A model that fails it fails the tests.
+
+## 20.11 Example models
+05a §7.
+
+- [ ] `example_constant_speed`: holds its heading at a constant speed on the ground (a `kinematic_bicycle` with a batched `ground`); the smallest complete model.
+- [ ] `example_lane_follower` (the reference model): follows the assigned route with `route_follower`, `pure_pursuit` and a speed PID; slows for objects in its path corridor from `ideal_objects` (or ignores objects with `objects: none`); drives a `kinematic_bicycle` with one batched `ground` per step; honours `actuation_delay` with `delayed<T>`; draws its corridor (`planner/corridor`), look-ahead point (`planner/lookahead`) and candidates (`planner/candidates`) as debug layers; publishes `control.steering`, `control.speed_error`, `planner.cost` as signals; emits a `model_event` when it brakes for an object. Its parameters are 05a §4's example schema.
+- [ ] `recorded_trajectory`: fetches the timed `recorded_drive` route at load and reports the recording's poses exactly at `t_k` (interpolated), with a discontinuity at step 0 only if the spawn differs; for the `recorded_frames` sensor model (05 §8.4) and the lidar check.
+
+**Tests** (`test_example_models.cpp`, `[driver_host][unit]`, on `fake_world` with the synthetic world): the lane follower stays within 0.3 m of the route over the whole route at 8 m/s and stops behind a scripted object in its corridor; with `objects: none` it doesn't; the constant-speed model's heading doesn't drift; `recorded_trajectory` reports the recorded poses within 1 mm; all three pass the conformance suite.
+
+## 20.12 `--record-hashes`, logs, docs
+03 §6, 02 §5.12, 13 §7.
+
+- [ ] `record_hashes.*`: per step an xxh3 of every reply (without `timings`) and stream message, for task 21.
+- [ ] `log_record`s of `info` and above on `…/log` with the step, the `model.<name>` logger for model logs (13 §7), and `telemetry` (per-model memory, cumulative timings).
+- [ ] Update [05a](../design/05a-driver-host.md) wherever the implementation differs (the model value types, `parameter_node`, the registry mechanism, the conformance hook), add rows to the [README](README.md), and an **As implemented** section here.
+
+## Acceptance criteria
+- The Driver Host starts headless with no dataset, pack or GPU, is found by scouting, binds under the scenario's id, and follows 02a §3.6's state machine.
+- It loads a host setup against a World, registers its vehicle and subscribes its sensors, and runs `advance` and `observe` with validated outputs, per-phase caches and the belief stream published before each `observe` reply.
+- Model errors, exceptions and SEH faults become `host_fault` without taking the process down; an abandoned instance is never called again; hangs produce a dump, not a fault.
+- The model library and the three example models pass their tests and the conformance suite; the lane follower follows the route and draws its debug layers.
+- All tests pass in Debug, Release and ASan (the SEH tests outside ASan).
+
+## Open points
+- **Model-facing types.** 05a §2 names types (`contact`, `vehicle_state`, `run_frame`, `sensor_info`) without fixing where they live. Proposed: value types in `avis::driver_host::model`, converted from the protocol by the host, so models compile without network headers and the protocol can change without touching models.
+- **Static-init registration in an object library.** `AVIS_REGISTER_MODEL` relies on static initialisers, which an object library keeps (unlike a static library). If a model's registration is dropped by the linker anyway, a generated list of model `info` objects replaces it.
+- **Detecting wall-clock reads.** The conformance suite can't intercept `std::chrono::steady_clock` in model code. Proposed: the suite checks bit-identical outputs under different wall-clock speeds (a model reading the clock for logic diverges), and code review covers the rest.
+- **SEH tests under ASan.** ASan intercepts access violations itself; the SEH tests are excluded from the ASan run and kept in Debug and Release.

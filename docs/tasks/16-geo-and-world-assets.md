@@ -1,0 +1,149 @@
+# Task 16 — Geo, world asset packs and sequence-pack readers
+
+| | |
+|---|---|
+| Milestone | **1** (the first end-to-end run): stage R0's `avis::geo` and the run-time side of R1 ([04b §12](../design/04b-world-conversion.md#12-stages-of-work)). Texture reading (KTX2, `AVIS_texture_ktx2`) is milestone 2, [task 22](22-milestone-2-cameras.md). |
+| Design | [04a — The Mesh World](../design/04a-mesh-world.md) §2–§7; [08 §5](../design/08-scene-management.md#5-assets-gltf) (Avis glTF extensions in the importer); [04 §4](../design/04-scenario-and-dataset.md#4-sequence-pack-format) (sequence-pack format, readers). Decisions D-202, D-203, D-251, D-253, D-256, D-260, D-305 ([99](../design/99-decisions-and-open-questions.md)). |
+| Namespace | `avis::geo`, `avis::world_asset`, `avis::dataset`, `avis::scene` (the importer's extension hook) |
+| New public headers | `include/avis/geo/`: `geodetic.h`, `cell_id.h`, `frames.h`, `plate_motion.h`<br>`include/avis/world_asset/`: `error.h`, `class_table.h`, `manifest.h`, `tile_index.h`, `world_asset_pack.h`, `face_attributes.h`, `tile_mesh.h`, `tile_payload.h`, `actors.h`, `routes.h`<br>`include/avis/dataset/`: `error.h`, `pack_file.h`, `stream_reader.h`, `blob_reader.h`, `box_reader.h`, `sequence_manifest.h`, `rig.h`<br>`include/avis/scene/assets/gltf_extensions.h` |
+| New sources | `lib/avis/geo/*.cpp`, `lib/avis/world_asset/*.cpp` (including `face_attributes.cpp`), `lib/avis/dataset/*.cpp`, `lib/avis/scene/assets/avis_extensions.cpp` |
+| Data | `tests/data/geo/golden_vectors.json` (written by [task 18.1](18-world-builder.md)), `data/world/class_table.yaml` (the class table, read by C++ and Python), `tests/data/world_asset/` (a hand-made two-tile pack until task 18.9's synthetic world exists), `tests/data/dataset/` (a tiny sequence pack from task 18.2's fixture) |
+| Changed | `lib/avis/scene/assets/gltf_import.cpp` (extension hook), `lib/avis/CMakeLists.txt`, `tests/CMakeLists.txt`, `external/CMakeLists.txt` and `external/README.md` (H3 removed, D-203) |
+| Tests | `tests/geo/test_geo_golden_vectors.cpp`, `test_geo_cell_id.cpp`, `test_geo_frames.cpp`; `tests/world_asset/test_world_asset_manifest.cpp`, `test_world_asset_index.cpp`, `test_world_asset_tiles.cpp`, `test_world_asset_payload.cpp`, `test_world_asset_actors_routes.cpp`, `test_world_asset_synthetic.cpp`; `tests/dataset/test_dataset_pack_file.cpp`, `test_dataset_blobs.cpp`, `test_dataset_boxes.cpp`; `tests/scene/test_gltf_avis_extensions.cpp` |
+| Prerequisites | [Task 1](01-foundations.md), [Task 5](05-io-layer.md) (`read_file`, `mapped_file`, `async_file`), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash), [Task 10](10-scene-management.md) (asset cache, glTF import, `mesh_data`). The golden vectors come from [task 18.1](18-world-builder.md); the pack readers' end-to-end tests read task 18's output. |
+
+This task is the run-time side of the mesh world: the maths every component shares (`avis::geo`), the reader of the world asset pack the World loads (`avis::world_asset`), the Avis glTF extension that carries per-face attributes, and the readers of sequence packs the World uses for recorded frames and sensor checks (`avis::dataset`). The Python twin of `avis::geo` and the pack writer are task 18; both sides are kept in step by the shared golden vectors and by C++ tests that read the tool's output.
+
+**Not in this task.**
+- The World's world store: residency, active set, BVHs, acceleration structures (task 19). This task gives it pure functions that turn a stored tile into run-frame geometry.
+- KTX2 textures and `AVIS_texture_ktx2` (task 22, milestone 2).
+- The Workbench's tile cache (task 12 Part B), which uses the same tile loader through the asset cache.
+
+```mermaid
+flowchart LR
+    g1[16.1 avis::geo] --> g2[16.2 Remove H3]
+    g1 --> w1[16.3 Class table]
+    s1[16.4 glTF extension hook,<br/>AVIS_face_attributes] --> w3[16.6 Tiles: run-frame mesh,<br/>payloads]
+    w1 --> w2[16.5 Pack: manifest,<br/>index, scan]
+    w2 --> w3
+    g1 --> w3
+    w2 --> w4[16.7 Actors, routes,<br/>spawns]
+    d1[16.8 Sequence-pack readers]
+    w3 --> e[16.9 Round trip with<br/>the world builder, docs]
+    w4 --> e
+    d1 --> e
+```
+
+**Order.** `avis::geo` (16.1) comes first: the run frame, tile placement and every conversion depend on it. The extension spike (16.4) is early, because its outcome (does fastgltf pass the extension through?) shapes the importer change. The sequence-pack readers (16.8) are independent of the rest.
+
+## Conventions for this task
+- **One axis convention** (04a §2.2): right-handed, z up; body x forward; frames differ only by rigid transforms. glTF's y up is converted once, at tile load (`R = RotX(+90°)`, 00 §4.1).
+- **Precision** (04a §2.4): `f64` for motion and tile origins, `f32` for vertices; the load-time conversion to `f32` run-frame vertices is the only coordinate conversion between storage and simulation.
+- **Pure and deterministic.** Readers and conversions have no global state and give the same bytes for the same input on any thread count; anything iterated is in id order.
+- **Binary formats are little-endian and versioned**; a reader refuses an unknown major version (04a §6.4).
+- **Errors** are `error_domain::world` (`world_asset_error_kind`: `pack_not_found`, `unsupported_format_version`, `manifest_invalid`, `index_invalid`, `tile_missing`, `hash_mismatch`, `tile_invalid`, `face_attributes_invalid`) and `error_domain::io` / `parse` from the layers below; `avis::dataset` has its own kinds (`pack_invalid`, `stream_layout_mismatch`, `record_out_of_range`, `blob_invalid`).
+- **Tags.** `[geo][unit]`, `[world_asset][unit]` (in memory), `[world_asset]` (files, on the runtime fixture), `[dataset]`.
+
+## 16.1 `avis::geo`
+04a §2, §3, §4.
+
+- [ ] `geo/geodetic.h`: `geodetic`, `datum { realisation; epoch; }` (ITRF2020 at 2020.0 by default), WGS84 constants, `to_ecef(geodetic)`, `to_geodetic(ecef)` (an iterative or closed-form inverse accurate to 0.1 mm), `enu_basis(geodetic)`.
+- [ ] `geo/cell_id.h`: `cell_id` over the Web Mercator quadtree (EPSG:3857 tiling, `z/x/y`): the level in the top 5 bits, then `x` and `y` interleaved in Morton order (04a §3.3); `from_xyz`, `containing(geodetic, level)`, `level`, `parent`, `children`, `to_string` (`"z/x/y"`), `from_string`, `value`, ordering. Levels: 14 catalogue, 16 anchor, 17–19 LODs, 20 leaf (04a §3.2), as named constants.
+- [ ] `geo/frames.h`: `rigid_transform` (`f64` translation, `Eigen::Quaterniond`), `anchor_frame(cell)` (ENU at the level-16 cell's centre on the ellipsoid, height 0 → ECEF), `anchor_to_run(anchor, run_anchor)`, `tile_corners_ecef(tile)` (computed once, in `f64` ECEF), `owning_tile(point_in_anchor, anchor)` with the border rule of 04a §3.5 (the vertical plane through an edge's corners containing the up direction at its midpoint), `yaw_to_heading_deg`, `run_frame { anchor; origin_wgs84; datum; }` and `make_run_frame(cell)`, `distance_from_run_anchor` (for 04a §2.3's 10 km warning).
+- [ ] `geo/plate_motion.h`: `shift_epoch(point, from_epoch, to_epoch)` with the ITRF2020 plate-motion model's Euler poles for the plates Avis's data can lie on (start with Eurasia; a table makes adding plates a data change). It may stay unused until milestone 5 (04a §2.1), but it's tested now.
+- [ ] No dependency beyond Eigen.
+
+**Tests** (`[geo][unit]`):
+- [ ] `test_geo_golden_vectors.cpp` reads `tests/data/geo/golden_vectors.json` (task 18.1) and checks every vector: geodetic ↔ ECEF (within 0.1 mm), cell ids and strings, parents and children, tile corners (within 0.01 mm), anchor frames and `anchor_to_run` (within 1e-9 rad, 0.1 mm), owning tiles, headings, epoch shifts (within 0.1 mm).
+- [ ] `test_geo_cell_id.cpp`: the Morton layout (a parent is a shift away), `from_string(to_string(c)) == c`, level bounds.
+- [ ] `test_geo_frames.cpp`: neighbouring anchors' frames differ by ≈ 0.005° at Karlsruhe (04a §3.4); a point on a shared edge is owned by exactly one tile; the transform from one anchor to another and back is the identity within 1e-12.
+
+## 16.2 Remove H3
+D-203, 00 §6.
+
+- [ ] Remove `external/h3-4.4.1`, its options and `add_subdirectory` in `external/CMakeLists.txt`, and its entry in `external/README.md`. Grep for `h3` in the build and sources; nothing should use it.
+
+## 16.3 Class table
+04a §5, D-253.
+
+- [ ] `data/world/class_table.yaml`: the single source of Avis's class table: version, then per class `id`, `name`, `group`, `ground`, `drivable`, `default_friction`, `default_rolling_resistance`, `default_reflectivity` (for actors and vehicles, 05 §8.1), `movable`, and the slope limit (30°). Ids are stable within the pack's major version.
+- [ ] `world_asset/class_table.h`: `class_id` (`u8`), `class_info`, `class_table` with `find(id)`, `find(name)`, `is_ground`, `is_drivable`, `is_obstacle(id, face_slope)` (ground classes steeper than the slope limit are obstacles). The C++ table is generated from the YAML at build time (a CMake step through `dt` or a tiny CMake script), so it can't drift from what Python writes (see Open points).
+
+**Tests** (`[world_asset][unit]`): every class of 04a §5's table is there with its flags; a kerb face of 45° is an obstacle, of 5° ground; the generated header's version equals the YAML's.
+
+## 16.4 glTF extension hook and `AVIS_face_attributes`
+08 §5, 04a §6.2, D-305.
+
+- [ ] **Spike first** (08 §5): check how fastgltf 0.9.1 treats an extension listed in `extensionsUsed` and not in `extensionsRequired` — that it loads the file and leaves the extension's JSON reachable (or not). Record the result in 08 §5.
+- [ ] `scene/assets/gltf_extensions.h`: an extension hook in the importer: the caller registers handlers by extension name; the importer reads each extension object from the document's JSON with simdjson (next to fastgltf) and hands it to the handler with the mesh and primitive it belongs to. Unknown extensions that are required still fail with `gltf_unsupported`.
+- [ ] `world_asset/face_attributes.h` and `lib/avis/world_asset/face_attributes.cpp`: the handler for `AVIS_face_attributes`. Its layout (to be fixed here and written into 04a §6.2): per primitive, accessor indices for `class` (`u8`), `material` (`u8`), `reflectivity` (`u8`, 0–255 for 0–1), `flags` (`u8` bits: `filled`, `changed`), one element per triangle. Validation: each array's count equals the primitive's triangle count, class ids are in the class table.
+- [ ] The extension's JSON schema is documented in a short `docs/design/04a` appendix (or in the extension's own markdown file next to the pack format), so the world builder (task 18.7) writes exactly that.
+
+**Tests** (`test_gltf_avis_extensions.cpp`, `[scene][unit]`): a glTF with `AVIS_face_attributes` in `extensionsUsed` loads, and the handler receives every array; a count mismatch or an unknown class is `face_attributes_invalid`; the same file loads without a registered handler (the extension is ignored); an unknown *required* extension still fails.
+
+## 16.5 World asset pack: manifest, index, scan
+04a §6.1, §6.2, §6.4.
+
+- [ ] Fix the binary layout of `index.bin` (04a §6.2 lists the fields, not the bytes) and write it into 04a §6.2: a header (`"AVWI"`, format major/minor, entry count, texture-hash table offset), then entries sorted by `(tile_id, lod, cell_version)`: `tile_id u64`, `lod u8`, `cell_version u32`, `anchor_cell u64`, `origin f64x3`, `aabb f32x6` (anchor frame, relative to the origin), `gltf_hash u64`, texture-hash range into the table, `source_drive u16`, appearance slot (`kind u8`, `asset_hash u64`, reserved), then the texture-hash table. Readers ignore appearance kinds they don't know (D-257).
+- [ ] `world_asset/manifest.h`: parse `manifest.yaml`: `format_version`, `world_id`, name, licence, datum and epochs, `drives[]` (id, recording id, time window, sun position, `main`), the pinned `cell_versions` per anchor cell, `capabilities`, class table version, reconstruction settings, per-tile quality, tool version, configuration and lock-file hash. `manifest_hash` is xxh3 over the file's bytes (the value a world setup pins, 04 §2.3).
+- [ ] `world_asset/tile_index.h`: memory-maps `index.bin` (`io::mapped_file`), checks the header, and answers `find(tile_id, lod)` for the manifest's pinned cell version of the tile's anchor, `tiles_in(anchor_cell)`, `tiles_near(run-frame point, radius, run_frame)`, and iteration in id order.
+- [ ] `world_asset/world_asset_pack.h`: `open(pack_root / world_id)` reads the manifest and the index; `scan_roots(roots)` lists every pack under the World's `worlds.roots` (01 §7) with its manifest summary, for `world_describe`'s catalogue (02 §5.2); a pack with an unknown major version is listed as unusable with the reason, not skipped silently.
+
+**Tests** (`test_world_asset_manifest.cpp`, `test_world_asset_index.cpp`): the hand-made fixture's manifest parses field by field; an unknown major version is refused; the manifest hash is stable; the index finds every tile, honours the pinned cell version when two versions of a tile exist, and `tiles_near` returns exactly the tiles whose AABB intersects the circle.
+
+## 16.6 Tiles: run-frame meshes and payloads
+04a §2.3, §2.4, §3.5, §6.3, 05 §5.1, 02a §7.2.
+
+- [ ] `world_asset/tile_mesh.h`: `load_tile(pack, tile_id, lod) → sender of tile_mesh` through the asset cache's glTF import (task 10) with the `AVIS_face_attributes` handler: checks the glTF's xxh3 against the index (`hash_mismatch`), converts y up to z up, and keeps the mesh **in its anchor frame** (`f64` origin, `f32` vertices relative to it) with its per-face arrays.
+- [ ] `to_run_frame(tile_mesh, anchor_to_run) → run_tile`: `f32` run-frame vertices (the load-time conversion of 04a §2.4), the per-face arrays, the AABB, and the border-vertex list for welding.
+- [ ] `weld_borders(std::span<run_tile>)`: snap border vertices of neighbouring tiles that the cutting rule puts on the same edge (04a §3.5) to one position, deterministically (the lower tile id's value wins), so no cracks open at any LOD. Report vertices further apart than a tolerance (1 mm) as a data warning.
+- [ ] `world_asset/tile_payload.h`: `derive_tile_payload(tile_mesh, filter, lod) → bytes` (04a §6.3, 02a §7.2): z up in the anchor frame, positions relative to the tile origin, indices, per-face class, material, filled, optional normals; filtered by class (`ground`, `drivable`, `obstacle`, `all`); pure, so it's content-addressed by the stored tile's hash, filter and LOD. `tile_payload_key(world_id, tile_id, lod, hash, filter)` builds the session-independent key (13.9).
+- [ ] `world_bounds(pack)`: the world's extent in the run frame, for `world_tiles` and the scene's world bounds.
+
+**Tests** (`test_world_asset_tiles.cpp`, `test_world_asset_payload.cpp`):
+- [ ] A fixture tile loads with its face arrays; its vertices in the run frame of another anchor match `avis::geo`'s transform within 0.1 mm; a corrupted file is `hash_mismatch`.
+- [ ] Two neighbouring fixture tiles weld with no gap; a deliberately moved border vertex is reported.
+- [ ] `derive_tile_payload` is byte-identical across two calls and two thread counts; the `ground` filter keeps only ground-class faces below the slope limit.
+
+## 16.7 Actors, routes and spawns
+04a §7, 05 §6.
+
+- [ ] Fix the layout of `actors.bin` and write it into 04a §7: a header (`"AVWA"`, version, counts), recorded actors (`track_id u32`, `class u8`, `extent f32x3`, `anchor_cell u64`, `height_offset f32`, `flags u8` with `height_offset_large`, sample range), stationary actors (`track_id`, class, extent, anchor, pose `f64x3` + `f64x4`, height offset, flags, drive), and the track samples (`time_ns i64`, position `f64x3`, orientation `f64x4`) in the anchor frame of the cell where the track starts.
+- [ ] `world_asset/actors.h`: read `actors.bin` into `recorded_actor` and `stationary_actor` lists, sorted by track id.
+- [ ] `world_asset/routes.h`: read `routes.yaml`: named routes (`f64` anchor-frame points, optional speed hints per vertex, and for `recorded_drive` its timed poses at the recorded rate), named spawns (a pose on the drivable surface, or a distance along a route). Conversion helpers to the run frame.
+- [ ] Interpolation helpers used by the World (05 §6.1) and the world builder's tests: `pose_at(track, t)` (position `lerp` in `f64`, orientation `slerp`), `route_point_at(route, distance)` with the tangent.
+
+**Tests** (`test_world_asset_actors_routes.cpp`): the fixture's actors and routes read back; `pose_at` at a sample time returns the sample exactly and halfway the interpolated pose; `route_point_at(0)` is the first point and `route_point_at(length)` the last.
+
+## 16.8 Sequence-pack readers
+04 §4, §4.2, §4.3, §4.7, §4.8.
+
+- [ ] `dataset/pack_file.h`: the `.avs` pack file of format **3** (04 §4.2): header, stream descriptors, pages; memory-mapped. `stream_reader<Record>` checks the stream's field layout against the record type's declared layout (`stream_layout_mismatch`), and offers `size()`, `at(index)`, `find(timestamp)` (binary search over pages by their first record, then within the page), iteration.
+- [ ] `dataset/blob_reader.h`: variable-size records (04 §4.2): an index stream `{timestamp, offset, size}` plus the `.avd` blob file (`"AVBL"` header); `read(index) → sender of bytes` through `async_file` (async reads for records, 04 §5). Payload decoders: camera image bytes (the source's encoding, unchanged) and `lidar_sweep` (`u32 point_count`, `u8 channel_mask`, positions as one block, channels in bit order).
+- [ ] `dataset/box_reader.h`: the `.avb` box file (04 §4.3): static object table and the dynamic instance stream.
+- [ ] `dataset/sequence_manifest.h` and `rig.h`: `manifest.yaml` (04 §4.7: `avis_pack: 2`, `time_base_ns`, epoch, geo frame, frames, split, products, streams with hashes, content hash) and `rig.yaml` (04 §4.8: sensors with kind, model and intrinsics — `pinhole` with distortion, `mei`, `kannala_brandt` — extrinsics in Avis's convention, time source, kind-specific properties).
+- [ ] `verify_hashes(pack) → sender`: checks each file's xxh3 against the manifest, for `avis-pack-inspect` and the World's load of recorded frames.
+
+**Tests** (`[dataset]`, on task 18.2's tiny synthetic sequence fixture, checked into `tests/data/dataset/`):
+- [ ] Every stream of the fixture reads with the right record count, first and last timestamps; `find` returns the record at or before a timestamp.
+- [ ] A lidar sweep with `intensity | ring | time_offset` decodes with the channels in bit order; one without channels decodes too.
+- [ ] A wrong record type for a stream is `stream_layout_mismatch`; a truncated blob is `blob_invalid`; a changed byte fails `verify_hashes`.
+
+## 16.9 Round trip with the world builder, docs
+- [ ] `test_world_asset_synthetic.cpp` (`[world_asset]`): once task 18.9 has written `tests/data/worlds/synthetic/`, read it whole: manifest, every tile and LOD, face attributes, actors, routes, spawns; check the welded borders at every LOD and the classes the synthetic world was built with (road, kerb, wall, bridge deck, hole). This is the C++ side of 04b §11's "C++ tests reading the tool's output tiles".
+- [ ] Update [04a](../design/04a-mesh-world.md) with the `index.bin`, `actors.bin` and `AVIS_face_attributes` layouts, and [08 §5](../design/08-scene-management.md#5-assets-gltf) with the extension spike's outcome and the hook.
+- [ ] Add rows to the [README](README.md), and an **As implemented** section here.
+
+## Acceptance criteria
+- `avis::geo` passes every shared golden vector; its tile corners and ownership rule make neighbouring tiles meet exactly.
+- The world asset pack reader reads the manifest, the index (with pinned cell versions), tiles with their per-face attributes, actors, routes and spawns, and refuses unknown major versions.
+- Tiles convert to welded `f32` run-frame meshes, and tile payloads are byte-identical for the same tile, filter and LOD.
+- The sequence-pack readers read format 3 packs with variable-size records and verify their hashes.
+- H3 is gone from `external/`.
+- All tests pass in Debug, Release and ASan.
+
+## Open points
+- **One class table for C++ and Python.** Proposed: `data/world/class_table.yaml` as the only source, compiled into a C++ header at build time and read by the world builder; a test on each side checks the version. Alternative: a C++ table and a Python table checked against each other by a test.
+- **The binary layouts** of `index.bin`, `actors.bin` and `AVIS_face_attributes` aren't fixed by 04a; this task fixes them (16.4, 16.5, 16.7) and writes them back into 04a, so task 18 writes them. A YAML or JSON index would be simpler to write from Python but slower to search; the index is memory-mapped, so binary is proposed.
+- **Where tile conversion lives.** 05 §5.1 puts the load-time conversion in the World's world store. Proposed: the pure parts (load, run-frame conversion, welding, payload derivation) in `avis::world_asset`, so the Workbench and tests share them; residency and BVHs stay in the World.
+- **Plate motion.** Implemented and tested now, used from milestone 5 (fusion of drives years apart). It can be left as a stub that returns the point unchanged if the pole table needs a source decision.
