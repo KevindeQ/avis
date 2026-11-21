@@ -103,7 +103,9 @@ target_sources(AVIS_LIB
 		io/io_context.cpp
 		io/mapped_file.cpp
 
+		network/declarations.cpp
 		network/error.cpp
+		network/message_buffer.cpp
 		network/session.cpp
 		network/session_configuration.cpp
 		network/zenoh_configuration.cpp

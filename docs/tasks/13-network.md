@@ -85,17 +85,17 @@ flowchart LR
 ## 13.3 Publishers, subscribers, liveliness, shared-memory buffers
 02 §1, §2.1, §3.
 
-- [ ] `network/publisher.h`: `publisher_options { reliability; congestion_control; bool shared_memory; }` with 02 §1's defaults (reliable, block, no shared memory); `publisher::put(message_buffer)` returns `result<void>` and blocks under back-pressure with `block`. Move-only, undeclared on destruction.
-- [ ] `session::allocate(const publisher&, size) → result<message_buffer>`: a buffer in Zenoh's shared-memory provider when the publisher has `shared_memory` and the session has it enabled, a heap buffer otherwise. The caller can't tell the difference: the same `put`, the same subscriber view (02 §2.1, D-235).
-- [ ] `network/subscriber.h`: `message_handler = std::move_only_function<void(message_view sample)>`, called on a Zenoh thread with the payload bytes and the key. `message_view` is valid only during the call; `message_buffer::copy_of(view)` copies it out. A shared-memory sample is read in place when it's one slice. Move-only, undeclared on destruction, after which no handler runs.
-- [ ] `network/liveliness.h`: `liveliness_token` (undeclared on destruction) and `liveliness_watch` with `liveliness_handler(key, liveliness_event::{appeared, disappeared})`, including tokens that already exist (Zenoh's history option), so a Workbench that starts after a World sees it.
+- [x] `network/publisher.h`: `publisher_options { reliability; congestion_control; bool shared_memory; }` with 02 §1's defaults (reliable, block, no shared memory); `publisher::put(message_buffer)` returns `result<void>` and blocks under back-pressure with `block`. Move-only, undeclared on destruction.
+- [x] `session::allocate(const publisher&, size) → result<message_buffer>`: a buffer in Zenoh's shared-memory provider when the publisher has `shared_memory` and the session has it enabled, a heap buffer otherwise. The caller can't tell the difference: the same `put`, the same subscriber view (02 §2.1, D-235). *As implemented: heap only until the 13.6 spike adds the shared-memory branch; `message_buffer` itself (13.8) was implemented here, since `put` and `allocate` need it.*
+- [x] `network/subscriber.h`: `message_handler = std::move_only_function<void(message_view sample)>`, called on a Zenoh thread with the payload bytes and the key. `message_view` is valid only during the call; `message_buffer::copy_of(view)` copies it out. A shared-memory sample is read in place when it's one slice. Move-only, undeclared on destruction, after which no handler runs.
+- [x] `network/liveliness.h`: `liveliness_token` (undeclared on destruction) and `liveliness_watch` with `liveliness_handler(key, liveliness_event::{appeared, disappeared})`, including tokens that already exist (Zenoh's history option), so a Workbench that starts after a World sees it.
 
 **Tests** (`[network]`, loopback):
-- [ ] 1,000 reliable puts arrive in order on one topic. A 32 MiB payload arrives intact.
-- [ ] A best-effort publisher with `drop` never blocks (a subscriber that sleeps in its handler).
-- [ ] Liveliness: a token declared before the watch is `appeared`; undeclaring it, or closing its session, is `disappeared` within the lease.
-- [ ] A subscriber destroyed while messages are in flight gets no handler call afterwards.
-- [ ] With `shared_memory.enabled: false`, a `shared_memory` publisher's `allocate` returns a heap buffer and the round trip works unchanged.
+- [x] 1,000 reliable puts arrive in order on one topic. A 32 MiB payload arrives intact.
+- [x] A best-effort publisher with `drop` never blocks (a subscriber that sleeps in its handler).
+- [x] Liveliness: a token declared before the watch is `appeared`; undeclaring it, or closing its session, is `disappeared` within the lease.
+- [x] A subscriber destroyed while messages are in flight gets no handler call afterwards.
+- [x] With `shared_memory.enabled: false`, a `shared_memory` publisher's `allocate` returns a heap buffer and the round trip works unchanged.
 
 ## 13.4 Queryables and the query sender
 02 §1, §3, §7.1.
@@ -160,7 +160,7 @@ The design asks for this spike "at the start of the World's implementation". It 
 - [ ] **Three version pairs** (02 §4): `workbench_world_protocol`, `workbench_host_protocol` and `world_host_api`, each `{1, 0}` to start. The header carries the version of the catalogue the message belongs to; `message_type`'s range tells which.
 - [ ] **Message classes** (02 §4): request/reply (1 MiB), bulk request (32 MiB: host `load`, `register_vehicle`), bulk reply (32 MiB: `tile`, `asset`, timed `route`, `capture` payloads), stream (32 MiB), sample (32 MiB). Each message type names its class; the encoder and the decoder check the limit (`payload_too_large`), so the World can turn an oversized message into `data_error`.
 - [ ] Flags: bit 0 (compressed) is reserved and decoding it is `invalid_value`; other bits must be 0.
-- [ ] `network/message_buffer.h`: owned bytes (heap or shared memory) with `span()`, `copy_of(view)`, move-only (`clone()` is explicit).
+- [x] `network/message_buffer.h` (done in 13.3): owned bytes (heap or shared memory) with `span()`, `copy_of(view)`, move-only (`clone()` is explicit).
 - [ ] `protocol/message_type.h`: `enum class message_type : std::uint16_t`, ranges per catalogue: 0x01xx Workbench ↔ World, 0x02xx Workbench ↔ host, 0x03xx scene stream, 0x04xx diagnostics, 0x05xx World ↔ host lockstep and registration, 0x06xx sensor samples, 0x07xx world services and privileged requests, 0x08xx capture. Values are fixed once released.
 
 **Tests** (`test_network_framing.cpp`, `[network][unit]`):

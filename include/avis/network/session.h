@@ -2,17 +2,23 @@
 #define AVIS_NETWORK_SESSION_H
 
 // A Zenoh session (docs/design/02-communication.md §1, §2). Applications never see Zenoh types: the session holds its
-// zenoh-cpp objects in a private state. Publishers, subscribers, queryables and liveliness (task 13.3), allocate
-// (13.3) and query (13.4) are declared on it.
+// zenoh-cpp objects in a private state. Publishers, subscribers and liveliness (task 13.3), queryables and query
+// (13.4) are declared on it. Declarations hold no reference to the session object: they may outlive it, and stop
+// working (undeclared) when it closes.
 //
 // Threads: open, connect, close and the queries may be called from any thread, and concurrently. Handlers of
 // declarations run on Zenoh's threads; a handler must never close its own session (debug builds check it, and the
 // close is refused).
 
 #include "avis/error.h"
+#include "avis/network/liveliness.h"
+#include "avis/network/message_buffer.h"
+#include "avis/network/publisher.h"
 #include "avis/network/session_configuration.h"
+#include "avis/network/subscriber.h"
 
 #include <chrono>
+#include <cstddef>
 #include <memory>
 #include <span>
 #include <string>
@@ -53,6 +59,19 @@ namespace avis::network
         // session is closed.
         result<void> connect(
             std::span<const std::string> locators, std::chrono::milliseconds timeout = std::chrono::seconds{ 5 });
+
+        // Declarations on a key expression (02 §3). network_error_kind::invalid_key_expression when Zenoh rejects
+        // the key, declaration_failed when Zenoh refuses the declaration or the session is closed.
+        result<publisher> declare_publisher(std::string_view key, publisher_options options = {});
+        result<subscriber> declare_subscriber(std::string_view key, message_handler handler);
+        result<liveliness_token> declare_liveliness(std::string_view key);
+        // Reports the tokens matching key_pattern that already exist, then each change
+        result<liveliness_watch> watch_liveliness(std::string_view key_pattern, liveliness_handler handler);
+
+        // A writable payload of size bytes for publisher's next put: in Zenoh shared memory when the publisher has
+        // shared_memory and the session has shared_memory.enabled (task 13.6), on the heap otherwise. The caller
+        // can't tell the difference (02 §2.1, D-235). declaration_failed when the session or the publisher is gone.
+        result<message_buffer> allocate(const publisher& publisher, std::size_t size);
 
         // This session's Zenoh id as Zenoh prints it: up to 32 lowercase hex characters. Empty when closed.
         std::string zenoh_id() const;

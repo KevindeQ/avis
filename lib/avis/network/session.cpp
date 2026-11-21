@@ -2,6 +2,7 @@
 
 #include "avis/detail/check.h"
 #include "avis/log.h"
+#include "avis/network/declarations.h"
 #include "avis/network/error.h"
 #include "avis/network/session_state.h"
 #include "avis/network/zenoh_configuration.h"
@@ -128,6 +129,30 @@ namespace avis::network
             return is_loopback(remote.host) || equal_ignoring_case(local.host, remote.host);
         }
 
+        error closed_error(const std::string_view what)
+        {
+            return make_error(network_error_kind::declaration_failed, std::format("{}: the session is closed", what));
+        }
+
+        template<typename State>
+        std::shared_ptr<State>
+            new_declaration(const std::shared_ptr<detail::session_state>& session, const zenoh::KeyExpr& key)
+        {
+            auto state = std::make_shared<State>();
+            state->key = std::string{ key.as_string_view() };
+            state->session = session;
+            state->session_identity = session.get();
+            return state;
+        }
+
+        error
+            refused(const detail::zenoh_error_capture& capture, const std::string_view what, const std::string_view key)
+        {
+            return make_error(
+                network_error_kind::declaration_failed,
+                capture.describe(std::format("Zenoh refused to declare {} on '{}'", what, key)));
+        }
+
         const session_configuration& empty_configuration()
         {
             static const session_configuration configuration;
@@ -230,6 +255,184 @@ namespace avis::network
             }
             std::this_thread::sleep_for(std::chrono::milliseconds{ 10 });
         }
+    }
+
+    result<publisher> session::declare_publisher(const std::string_view key, const publisher_options options)
+    {
+        if (!is_open())
+        {
+            return std::unexpected{ closed_error("declare_publisher") };
+        }
+        auto expression = detail::make_key_expression(key);
+        if (!expression)
+        {
+            return std::unexpected{ std::move(expression).error() };
+        }
+
+        auto state = new_declaration<detail::publisher_state>(state_, *expression);
+        state->options = options;
+        state->session_shared_memory = state_->configuration.shared_memory.enabled;
+
+        auto zenoh_options = zenoh::Session::PublisherOptions::create_default();
+        zenoh_options.congestion_control =
+            options.congestion == congestion_control::block ? Z_CONGESTION_CONTROL_BLOCK : Z_CONGESTION_CONTROL_DROP;
+        zenoh_options.reliability =
+            options.reliability == reliability::reliable ? Z_RELIABILITY_RELIABLE : Z_RELIABILITY_BEST_EFFORT;
+
+        const detail::zenoh_error_capture capture;
+        zenoh::ZResult status = Z_OK;
+        zenoh::Publisher declared = state_->session.declare_publisher(*expression, std::move(zenoh_options), &status);
+        if (status != Z_OK)
+        {
+            return std::unexpected{ refused(capture, "a publisher", key) };
+        }
+        state->object.emplace(std::move(declared));
+        if (!detail::register_with_session(*state_, state))
+        {
+            return std::unexpected{ closed_error("declare_publisher") };
+        }
+        return publisher{ std::move(state) };
+    }
+
+    result<subscriber> session::declare_subscriber(const std::string_view key, message_handler handler)
+    {
+        if (!is_open())
+        {
+            return std::unexpected{ closed_error("declare_subscriber") };
+        }
+        auto expression = detail::make_key_expression(key);
+        if (!expression)
+        {
+            return std::unexpected{ std::move(expression).error() };
+        }
+
+        auto state = new_declaration<detail::subscriber_state>(state_, *expression);
+        state->handler = std::move(handler);
+
+        // The closure keeps the state alive while Zenoh may still call it; undeclaring drops the closure
+        auto on_sample = [state](zenoh::Sample& sample)
+        {
+            state->gate.run(
+                state->session_identity,
+                [&]
+                {
+                    std::vector<std::byte> gathered;
+                    const std::span<const std::byte> payload =
+                        detail::contiguous_payload(sample.get_payload(), gathered);
+                    state->handler(message_view{ sample.get_keyexpr().as_string_view(), payload });
+                });
+        };
+
+        const detail::zenoh_error_capture capture;
+        zenoh::ZResult status = Z_OK;
+        zenoh::Subscriber<void> declared = state_->session.declare_subscriber(
+            *expression, std::move(on_sample), [] {}, zenoh::Session::SubscriberOptions::create_default(), &status);
+        if (status != Z_OK)
+        {
+            return std::unexpected{ refused(capture, "a subscriber", key) };
+        }
+        {
+            const std::scoped_lock lock{ state->mutex };
+            state->object.emplace(std::move(declared));
+        }
+        if (!detail::register_with_session(*state_, state))
+        {
+            return std::unexpected{ closed_error("declare_subscriber") };
+        }
+        return subscriber{ std::move(state) };
+    }
+
+    result<liveliness_token> session::declare_liveliness(const std::string_view key)
+    {
+        if (!is_open())
+        {
+            return std::unexpected{ closed_error("declare_liveliness") };
+        }
+        auto expression = detail::make_key_expression(key);
+        if (!expression)
+        {
+            return std::unexpected{ std::move(expression).error() };
+        }
+
+        auto state = new_declaration<detail::liveliness_token_state>(state_, *expression);
+        const detail::zenoh_error_capture capture;
+        zenoh::ZResult status = Z_OK;
+        zenoh::LivelinessToken declared = state_->session.liveliness_declare_token(
+            *expression, zenoh::Session::LivelinessDeclarationOptions::create_default(), &status);
+        if (status != Z_OK)
+        {
+            return std::unexpected{ refused(capture, "a liveliness token", key) };
+        }
+        state->object.emplace(std::move(declared));
+        if (!detail::register_with_session(*state_, state))
+        {
+            return std::unexpected{ closed_error("declare_liveliness") };
+        }
+        return liveliness_token{ std::move(state) };
+    }
+
+    result<liveliness_watch> session::watch_liveliness(const std::string_view key_pattern, liveliness_handler handler)
+    {
+        if (!is_open())
+        {
+            return std::unexpected{ closed_error("watch_liveliness") };
+        }
+        auto expression = detail::make_key_expression(key_pattern);
+        if (!expression)
+        {
+            return std::unexpected{ std::move(expression).error() };
+        }
+
+        auto state = new_declaration<detail::liveliness_watch_state>(state_, *expression);
+        state->handler = std::move(handler);
+
+        auto on_sample = [state](zenoh::Sample& sample)
+        {
+            const liveliness_event event =
+                sample.get_kind() == Z_SAMPLE_KIND_DELETE ? liveliness_event::disappeared : liveliness_event::appeared;
+            state->gate.run(
+                state->session_identity, [&] { state->handler(sample.get_keyexpr().as_string_view(), event); });
+        };
+
+        // history: the tokens that exist already are reported as appeared
+        auto zenoh_options = zenoh::Session::LivelinessSubscriberOptions::create_default();
+        zenoh_options.history = true;
+
+        const detail::zenoh_error_capture capture;
+        zenoh::ZResult status = Z_OK;
+        zenoh::Subscriber<void> declared = state_->session.liveliness_declare_subscriber(
+            *expression, std::move(on_sample), [] {}, std::move(zenoh_options), &status);
+        if (status != Z_OK)
+        {
+            return std::unexpected{ refused(capture, "a liveliness watch", key_pattern) };
+        }
+        {
+            const std::scoped_lock lock{ state->mutex };
+            state->object.emplace(std::move(declared));
+        }
+        if (!detail::register_with_session(*state_, state))
+        {
+            return std::unexpected{ closed_error("watch_liveliness") };
+        }
+        return liveliness_watch{ std::move(state) };
+    }
+
+    result<message_buffer> session::allocate(const publisher& publisher, const std::size_t size)
+    {
+        if (!is_open())
+        {
+            return std::unexpected{ closed_error("allocate") };
+        }
+        const auto& declared = publisher.state_;
+        if (!declared || !declared->is_declared() || declared->session.lock() != state_)
+        {
+            return std::unexpected{ make_error(
+                network_error_kind::declaration_failed, "allocate: the publisher isn't declared on this session") };
+        }
+
+        // The shared-memory branch (a shared_memory publisher on a session with shared_memory.enabled) is task
+        // 13.6's spike; until then every buffer is on the heap, the path the LAN uses anyway
+        return message_buffer{ size };
     }
 
     std::string session::zenoh_id() const
