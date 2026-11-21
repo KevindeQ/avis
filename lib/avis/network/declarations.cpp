@@ -160,6 +160,142 @@ namespace avis::network
         return state_ && state_->is_declared();
     }
 
+    // queryable
+
+    queryable::queryable(std::shared_ptr<detail::queryable_state> state) noexcept : state_{ std::move(state) } {}
+
+    queryable::queryable(queryable&& other) noexcept = default;
+
+    queryable& queryable::operator=(queryable&& other) noexcept
+    {
+        if (this != &other)
+        {
+            undeclare();
+            state_ = std::move(other.state_);
+        }
+        return *this;
+    }
+
+    queryable::~queryable()
+    {
+        undeclare();
+    }
+
+    void queryable::undeclare() noexcept
+    {
+        detail::undeclare_declaration(state_);
+    }
+
+    const std::string& queryable::key() const noexcept
+    {
+        return state_ ? state_->key : no_key();
+    }
+
+    bool queryable::is_declared() const noexcept
+    {
+        return state_ && state_->is_declared();
+    }
+
+    // incoming_query
+
+    namespace detail
+    {
+        incoming_query_state::incoming_query_state(zenoh::Query query_in, std::string queryable_key_in) :
+            query{ std::move(query_in) },
+            key{ query.get_keyexpr().as_string_view() },
+            queryable_key{ std::move(queryable_key_in) }
+        {
+            if (const auto bytes = query.get_payload())
+            {
+                payload = contiguous_payload(bytes->get(), gathered);
+            }
+        }
+    } // namespace detail
+
+    namespace
+    {
+        bool has_wildcard(const std::string_view key) noexcept
+        {
+            return key.find('*') != std::string_view::npos;
+        }
+
+        // What a reply is sent on: it must intersect the query's key, and be a key rather than a pattern where it can
+        const std::string& reply_key(const detail::incoming_query_state& state) noexcept
+        {
+            return has_wildcard(state.key) && !has_wildcard(state.queryable_key) ? state.queryable_key : state.key;
+        }
+    } // namespace
+
+    incoming_query::incoming_query(std::unique_ptr<detail::incoming_query_state> state) noexcept :
+        state_{ std::move(state) }
+    {}
+
+    incoming_query::incoming_query(incoming_query&& other) noexcept = default;
+    incoming_query& incoming_query::operator=(incoming_query&& other) noexcept = default;
+    incoming_query::~incoming_query() = default;
+
+    const std::string& incoming_query::key() const noexcept
+    {
+        return state_ ? state_->key : no_key();
+    }
+
+    std::span<const std::byte> incoming_query::payload() const noexcept
+    {
+        return state_ ? state_->payload : std::span<const std::byte>{};
+    }
+
+    bool incoming_query::is_valid() const noexcept
+    {
+        return state_ != nullptr;
+    }
+
+    result<void> incoming_query::reply(message_buffer payload)
+    {
+        if (!state_)
+        {
+            return std::unexpected{ make_error(network_error_kind::declaration_failed, "reply: no query") };
+        }
+
+        const std::string& key = reply_key(*state_);
+        auto expression = detail::make_key_expression(key);
+        if (!expression)
+        {
+            return std::unexpected{ std::move(expression).error() };
+        }
+
+        zenoh::Bytes bytes = detail::message_buffer_access::into_bytes(std::move(payload));
+        const detail::zenoh_error_capture capture;
+        zenoh::ZResult status = Z_OK;
+        state_->query.reply(*expression, std::move(bytes), zenoh::Query::ReplyOptions::create_default(), &status);
+        if (status != Z_OK)
+        {
+            return std::unexpected{ make_error(
+                network_error_kind::publish_failed,
+                capture.describe(std::format("Zenoh refused a reply on '{}'", key))) };
+        }
+        return {};
+    }
+
+    result<void> incoming_query::reply_error(message_buffer payload)
+    {
+        if (!state_)
+        {
+            return std::unexpected{ make_error(network_error_kind::declaration_failed, "reply_error: no query") };
+        }
+
+        zenoh::Bytes bytes = detail::message_buffer_access::into_bytes(std::move(payload));
+        const detail::zenoh_error_capture capture;
+        zenoh::ZResult status = Z_OK;
+        state_->query.reply_err(std::move(bytes), zenoh::Query::ReplyErrOptions::create_default(), &status);
+        if (status != Z_OK)
+        {
+            return std::unexpected{ make_error(
+                network_error_kind::publish_failed,
+                capture.describe(std::format("Zenoh refused an error reply on '{}'", state_->key))) };
+        }
+        return {};
+    }
+
     // liveliness
 
     std::string_view to_string(const liveliness_event event) noexcept

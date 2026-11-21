@@ -101,6 +101,7 @@ target_sources(AVIS_TESTS
 		network/test_network_error.cpp
 		network/test_network_public_headers.cpp
 		network/test_network_publish_subscribe.cpp
+		network/test_network_query.cpp
 		network/test_network_session.cpp
 		test_observables.cpp
 		test_operation_registry.cpp

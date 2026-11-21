@@ -11,7 +11,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <format>
 #include <string>
 #include <thread>
 #include <utility>
@@ -54,6 +56,30 @@ namespace avis::tests
             std::this_thread::sleep_for(std::chrono::milliseconds{ 5 });
         }
         return true;
+    }
+
+    // Declarations reach a linked session asynchronously. Waits until `observing` knows every declaration `declaring`
+    // made so far: a liveliness token declared after them travels behind them on the link, so once it appears they
+    // have arrived.
+    inline void wait_until_declarations_arrive(network::session& declaring, network::session& observing)
+    {
+        static std::atomic<int> next_barrier{ 0 };
+        const std::string key = std::format("avis/test/barrier/{}", next_barrier.fetch_add(1));
+
+        auto token = declaring.declare_liveliness(key);
+        REQUIRE(token);
+        std::atomic<bool> appeared{ false };
+        auto watch = observing.watch_liveliness(
+            key,
+            [&](std::string_view, const network::liveliness_event event)
+            {
+                if (event == network::liveliness_event::appeared)
+                {
+                    appeared.store(true);
+                }
+            });
+        REQUIRE(watch);
+        REQUIRE(wait_for([&] { return appeared.load(); }));
     }
 
     // Two sessions linked over loopback: `first` listens, `second` connects to it

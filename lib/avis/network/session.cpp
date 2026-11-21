@@ -7,6 +7,7 @@
 #include "avis/network/session_state.h"
 #include "avis/network/zenoh_configuration.h"
 #include "avis/network/zenoh_log.h"
+#include "avis/runtime.h"
 
 #include <algorithm>
 #include <cctype>
@@ -340,6 +341,68 @@ namespace avis::network
             return std::unexpected{ closed_error("declare_subscriber") };
         }
         return subscriber{ std::move(state) };
+    }
+
+    result<queryable> session::declare_queryable(const std::string_view key, query_handler handler)
+    {
+        if (!is_open())
+        {
+            return std::unexpected{ closed_error("declare_queryable") };
+        }
+        auto expression = detail::make_key_expression(key);
+        if (!expression)
+        {
+            return std::unexpected{ std::move(expression).error() };
+        }
+
+        auto state = new_declaration<detail::queryable_state>(state_, *expression);
+        state->handler = std::move(handler);
+
+        // The handler gets a clone of Zenoh's query, so it can keep it after the callback returns. Zenoh finishes the
+        // query (the querier's final, no_reply if nothing was sent) when the last clone is dropped.
+        auto on_query = [state](zenoh::Query& query)
+        {
+            state->gate.run(
+                state->session_identity,
+                [&]
+                {
+                    auto received = std::make_unique<detail::incoming_query_state>(query.clone(), state->key);
+                    state->handler(detail::incoming_query_access::make(std::move(received)));
+                });
+        };
+
+        const detail::zenoh_error_capture capture;
+        zenoh::ZResult status = Z_OK;
+        zenoh::Queryable<void> declared = state_->session.declare_queryable(
+            *expression, std::move(on_query), [] {}, zenoh::Session::QueryableOptions::create_default(), &status);
+        if (status != Z_OK)
+        {
+            return std::unexpected{ refused(capture, "a queryable", key) };
+        }
+        {
+            const std::scoped_lock lock{ state->mutex };
+            state->object.emplace(std::move(declared));
+        }
+        if (!detail::register_with_session(*state_, state))
+        {
+            return std::unexpected{ closed_error("declare_queryable") };
+        }
+        return queryable{ std::move(state) };
+    }
+
+    query_sender session::query(
+        const std::string_view key, message_buffer payload, const std::chrono::milliseconds timeout) const
+    {
+        return query(runtime::io_context(), key, std::move(payload), timeout);
+    }
+
+    query_sender session::query(
+        io::io_context& context,
+        const std::string_view key,
+        message_buffer payload,
+        const std::chrono::milliseconds timeout) const
+    {
+        return query_sender{ state_, context, std::string{ key }, std::move(payload), timeout };
     }
 
     result<liveliness_token> session::declare_liveliness(const std::string_view key)

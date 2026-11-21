@@ -100,17 +100,22 @@ flowchart LR
 ## 13.4 Queryables and the query sender
 02 §1, §3, §7.1.
 
-- [ ] `network/queryable.h`: `query_handler(incoming_query)`, called on a Zenoh thread. `incoming_query` has `key()`, `payload()`, `reply(message_buffer)` and `reply_error(message_buffer)`. It's **movable out of the handler**, so a service thread can hold a query and answer later: the held retry of 02 §7.1 and 02a §3.5, and the deferred requests while a step runs. A query destroyed without a reply finishes with no reply (`no_reply` for the querier).
-- [ ] `network/query.h`: `query_sender session::query(key, message_buffer payload, std::chrono::milliseconds timeout)`. It completes with the first reply's `message_buffer`, with `query_timeout`, `query_failed` (error reply) or `no_reply`. It's stoppable: a stop request cancels the pending query and completes with `set_stopped`; a late reply is ignored. The completion is posted to the IO context.
-- [ ] **Bulk replies** (02 §4: `tile`, `asset`, timed `route`, `capture` payloads) use the same query path with their class's limit; the reply is one Zenoh reply that Zenoh fragments.
+- [x] `network/queryable.h`: `query_handler(incoming_query)`, called on a Zenoh thread. `incoming_query` has `key()`, `payload()`, `reply(message_buffer)` and `reply_error(message_buffer)`. It's **movable out of the handler**, so a service thread can hold a query and answer later: the held retry of 02 §7.1 and 02a §3.5, and the deferred requests while a step runs. A query destroyed without a reply finishes with no reply (`no_reply` for the querier). *As implemented: the query holds a shallow clone of Zenoh's query, so Zenoh finishes it when the last owner drops it. A reply goes out on the query's key, or on the queryable's when the query's key has wildcards. A reply Zenoh refuses is `publish_failed`.*
+- [x] `network/query.h`: `query_sender session::query(key, message_buffer payload, std::chrono::milliseconds timeout)`. It completes with the first reply's `message_buffer`, with `query_timeout`, `query_failed` (error reply) or `no_reply`. It's stoppable: a stop request cancels the pending query and completes with `set_stopped`; a late reply is ignored. The completion is posted to the IO context. *As implemented:*
+  - *The completion goes to the runtime's IO context, or to the one passed to an overload, `query(io::io_context&, key, payload, timeout)`. Failures found at start (a bad key, a closed session) complete inline.*
+  - *The query registers with the IO context's operation registry, so `io_context::request_stop()` stops it.*
+  - *Stops and timeouts cancel the Zenoh get through a cancellation token (zenoh-c's unstable API). Zenoh's own get timeout is set 1 s later, as a backstop.*
+  - *The get asks for no reply consolidation. Zenoh's default holds every reply back until the queryable finishes the query, so a held query's reply would arrive only when it was dropped. See Open points.*
+  - *An error reply's payload goes into the `query_failed` message, as text when it reads as text.*
+- [x] **Bulk replies** (02 §4: `tile`, `asset`, timed `route`, `capture` payloads) use the same query path with their class's limit; the reply is one Zenoh reply that Zenoh fragments. *As implemented: the reply is copied out of Zenoh into one `message_buffer`; the class limit is checked by the framing (13.8).*
 
 **Tests** (`test_network_query.cpp`, `[network]`):
-- [ ] A round trip with a 1 MiB request and reply, and a 32 MiB bulk reply.
-- [ ] A queryable that never replies times out within 20% of the timeout.
-- [ ] A held query answered from another thread 500 ms later completes the sender.
-- [ ] A query dropped unanswered gives `no_reply`.
-- [ ] A stop request completes with `set_stopped`, and a reply arriving afterwards does nothing.
-- [ ] 100 concurrent queries complete with their own replies.
+- [x] A round trip with a 1 MiB request and reply, and a 32 MiB bulk reply.
+- [x] A queryable that never replies times out within 20% of the timeout.
+- [x] A held query answered from another thread 500 ms later completes the sender.
+- [x] A query dropped unanswered gives `no_reply`.
+- [x] A stop request completes with `set_stopped`, and a reply arriving afterwards does nothing.
+- [x] 100 concurrent queries complete with their own replies.
 
 ## 13.5 Scouting
 02 §2, A-97.
@@ -287,4 +292,5 @@ The design asks for this spike "at the start of the World's implementation". It 
 - **Local peer detection.** 02a §5.4 has the World choose `raw` or `qoi` "from whether the host's session peer is local". Zenoh exposes the peer's locators; a locator on a loopback or own-machine address counts as local. Recommended: `session::is_local_peer` from the transport's locators, with a test on loopback; a `world.yaml` override if it misjudges a setup.
 - **PNG and JPEG in `decode_pixels`.** Recorded frames are PNG (`recorded_frames`) and a host may ask for JPEG. Decoding them needs WIC, which `AVIS_LIB` already uses in `avis::scene`. Recommended: `decode_pixels` handles `raw` and `qoi` only; PNG/JPEG consumers (the Workbench's camera panels, a model) call the scene's WIC decoder.
 - **Multicast in CI.** Scouting tests are tagged `[scouting]` and skip when no hello comes back from the test's own session.
+- **Query consolidation (found in 13.4).** `session::query` turns Zenoh's reply consolidation off, so each reply is delivered as it arrives and the sender takes the first. A query on a pattern that several queryables answer (`describe` on `avis/world/*/rpc/describe`) therefore completes with whichever replies first. The Workbench's discovery needs every reply, which wants a collecting variant, for example a `query_all` that completes with every reply at the query's end. Recommended: add it with the Workbench's discovery (task 12 Part B) and record it in 02 §1 (13.14).
 - **Payload copies.** A fragmented payload is copied into one buffer by the subscriber view. A slice-aware reader can come later if profiling shows large lidar sweeps copied twice.

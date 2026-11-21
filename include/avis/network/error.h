@@ -26,7 +26,7 @@ namespace avis::network
         query_timeout, // no reply before the query's timeout
         query_failed, // the queryable answered with an error reply
         no_reply, // the query finished without any reply
-        publish_failed, // a put Zenoh refused
+        publish_failed, // a put or a query reply Zenoh refused
         shared_memory_unavailable, // the shared-memory provider couldn't be created or allocate
         connect_failed // session::connect found no link to the given locators within its timeout
     };

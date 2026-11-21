@@ -14,6 +14,8 @@
 #include "avis/network/liveliness.h"
 #include "avis/network/message_buffer.h"
 #include "avis/network/publisher.h"
+#include "avis/network/query.h"
+#include "avis/network/queryable.h"
 #include "avis/network/session_configuration.h"
 #include "avis/network/subscriber.h"
 
@@ -64,6 +66,7 @@ namespace avis::network
         // the key, declaration_failed when Zenoh refuses the declaration or the session is closed.
         result<publisher> declare_publisher(std::string_view key, publisher_options options = {});
         result<subscriber> declare_subscriber(std::string_view key, message_handler handler);
+        result<queryable> declare_queryable(std::string_view key, query_handler handler);
         result<liveliness_token> declare_liveliness(std::string_view key);
         // Reports the tokens matching key_pattern that already exist, then each change
         result<liveliness_watch> watch_liveliness(std::string_view key_pattern, liveliness_handler handler);
@@ -72,6 +75,17 @@ namespace avis::network
         // shared_memory and the session has shared_memory.enabled (task 13.6), on the heap otherwise. The caller
         // can't tell the difference (02 §2.1, D-235). declaration_failed when the session or the publisher is gone.
         result<message_buffer> allocate(const publisher& publisher, std::size_t size);
+
+        // A request on key with payload, answered by a queryable (query.h has the completions). The completion is
+        // posted to the runtime's IO context, or to `context`. Nothing is sent until the sender starts; the sender
+        // keeps what it needs of the session, so it may outlive this object (it then fails with declaration_failed
+        // once the session is closed). The timeout counts from the start.
+        query_sender query(std::string_view key, message_buffer payload, std::chrono::milliseconds timeout) const;
+        query_sender query(
+            io::io_context& context,
+            std::string_view key,
+            message_buffer payload,
+            std::chrono::milliseconds timeout) const;
 
         // This session's Zenoh id as Zenoh prints it: up to 32 lowercase hex characters. Empty when closed.
         std::string zenoh_id() const;
