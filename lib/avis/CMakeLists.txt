@@ -176,7 +176,9 @@ target_sources(AVIS_LIB
 		scene/types.cpp
 
 		simulation/clock.cpp
+		simulation/diagnostic.cpp
 		simulation/effective_speed.cpp
+		simulation/literals.cpp
 		simulation/pause_on_marker.cpp
 		simulation/random.cpp
 		simulation/step_pacer.cpp

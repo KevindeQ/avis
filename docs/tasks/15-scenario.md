@@ -6,7 +6,7 @@
 | Design | [04 — Run Files & Recordings](../design/04-scenario-and-dataset.md) §1–§2 (run files, validation, hashes, editing rules). Related: [05a §4](../design/05a-driver-host.md#4-parameter-schemas) for the parameter schema (shared by driving models and sensor models, [02a §4.2](../design/02a-world-host-protocol.md#42-sensor-models)), [02 §5.2–§5.8](../design/02-communication.md#52-world_describe) for the catalogues and the `load` messages, [03 §2, §3](../design/03-simulation-core.md) for the timestep and editing rules. Decisions D-07, D-09, D-209, D-232, D-240 ([99](../design/99-decisions-and-open-questions.md)). |
 | Namespace | `avis::simulation` |
 | New public headers | `include/avis/simulation/`: `literals.h`, `diagnostic.h`, `run_files.h` (the three file structs), `run_files_yaml.h`, `run_files_validation.h`, `run_file_hash.h`, `parameter_schema.h`, `catalogue.h`, `run_document.h`, `run_files_protocol.h` |
-| New sources | `lib/avis/simulation/`: `literals.cpp`, `run_files_yaml.cpp` (yaml-cpp, private), `run_files_validation.cpp`, `run_file_hash.cpp`, `parameter_schema.cpp`, `run_document.cpp`, `run_files_protocol.cpp`, `yaml_location.h` (private) |
+| New sources | `lib/avis/simulation/`: `literals.cpp`, `diagnostic.cpp`, `run_files_yaml.cpp` (yaml-cpp, private), `run_files_validation.cpp`, `run_file_hash.cpp`, `parameter_schema.cpp`, `run_document.cpp`, `run_files_protocol.cpp`, `yaml_location.h` (private) |
 | Data | `data/runs/` with `kitti360_0000_lane_follower.avis.yaml`, `worlds/kitti360_0000.yaml`, `hosts/lane_follower.yaml` (04 §2.2–§2.4, with placeholders for the hashes until task 18's first world exists); fixtures under `tests/data/runs/` |
 | Tests | `tests/simulation/`: `test_simulation_literals.cpp`, `test_run_files_yaml.cpp`, `test_run_files_validation.cpp`, `test_run_file_hash.cpp`, `test_parameter_schema.cpp`, `test_run_files_catalogue.cpp`, `test_run_document.cpp`, `test_run_files_protocol.cpp` |
 | Prerequisites | [Task 0](00-external-dependencies.md) (yaml-cpp), [Task 1](01-foundations.md), [Task 5](05-io-layer.md) (`read_file`, `write_file` with atomic replace), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash), [Task 14.1](14-simulation-core.md) (timestep limits), [Task 14.5](14-simulation-core.md) (`pause_set` for `visualization.pause_on`). Only 15.9 needs [Task 13](13-network.md), for the protocol types. |
@@ -56,16 +56,28 @@ flowchart LR
 ## 15.1 Literals and diagnostics
 04 §2.2–§2.4.
 
-- [ ] `simulation/literals.h`:
+- [x] `simulation/literals.h`:
   - `parse_duration` / `format_duration` (`20ms`, `0.3s`, `120s`; whole nanoseconds; no space, no negative values)
   - `parse_distance` / `format_distance` (`20m`, `250m`, `0.5m`) for spawns and `active_radius`
   - `parse_angle` / `format_angle` (`90deg`, `0.61rad`; a bare number is radians, see Open points)
   - `parse_hash` / `format_hash`: 16 hex characters (04 §2.6)
   - `parse_cell_id` for `run_anchor` (`16/34311/22477`) through `avis::geo::cell_id` once task 16.1 exists; until then a local `z/x/y` parser with the same rules
   - errors are `error_domain::parse` with the offending text
-- [ ] `simulation/diagnostic.h`: `diagnostic`, `diagnostic_severity`, `source_location`, `has_errors(span)`, `format_diagnostic` as `file:line:column: path: message`.
+
+  *As implemented:*
+  - **Durations** take a non-negative decimal and `ns`, `us`, `ms` or `s`, computed in exact integer arithmetic, so `0.3s` is 300 ms and `1.5ns` is refused. Trailing zeros in the fraction don't count. `format_duration` uses the largest unit in which the value is whole (`1500ms` stays `1500ms`), and `0` is `0s`.
+  - **Distances** are metres only (`m`), non-negative and finite. `format_distance` writes the shortest fixed-notation text that parses back to the same double, never an exponent.
+  - **Angles** are an `angle { value, unit }` that keeps the unit as written, so a canonical save writes `90deg` back, not radians. `parse_angle` returns `parsed_angle { angle, bare }`, where `bare` says the number had no unit and is radians, for the loader's warning. Angles can be negative.
+  - **Hashes** accept either case and format as lowercase.
+  - **Cells:** `parse_cell_id` returns a `cell_xyz { level, x, y }` stand-in, with `format_cell_id`. The level is at most `maximum_cell_level` = 29, the deepest the 64-bit id layout of 04a §3.3 holds, and x and y are below 2^level. Requiring level 16 for `run_anchor` is local validation's job (15.5). Task 16.1 swaps this for `geo::cell_id`.
+  - **Text rules:** none of the literals accept spaces, a leading `+`, exponents, or `inf` and `nan`. The error message is `'<text>' isn't <what>: <why>`, with code 0, as the configuration parsers use.
+- [x] `simulation/diagnostic.h`: `diagnostic`, `diagnostic_severity`, `source_location`, `has_errors(span)`, `format_diagnostic` as `file:line:column: path: message`.
+
+  *As implemented:* the functions are in a new `lib/avis/simulation/diagnostic.cpp`. `source_location` lines and columns count from 1; the loader converts yaml-cpp's `Mark`. `format_diagnostic` leaves out the position when there's no location, and the path when it's empty. The severity isn't in the text, as specified; `to_string(diagnostic_severity)` gives it for the problems list. There's also `count(span, severity)`.
 
 **Tests** (`test_simulation_literals.cpp`): every unit parses and round-trips; `20 ms`, `20min`, `-5ms`, `1.5ns`, `3km`, an empty string, a 15-digit hash are rejected.
+
+  *As implemented:* the file is `tests/simulation/test_simulation_literals.cpp`, with 8 test cases. Every rejection checks that the error is `error_domain::parse` and names the text. Durations also round-trip at `int64` nanoseconds' maximum. The diagnostics' formatting and counting are covered too.
 
 ## 15.2 Run-file structs
 04 §2.2–§2.4.
