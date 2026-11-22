@@ -183,6 +183,7 @@ target_sources(AVIS_LIB
 		simulation/parameter_schema.cpp
 		simulation/pause_on_marker.cpp
 		simulation/random.cpp
+		simulation/run_document.cpp
 		simulation/run_file_hash.cpp
 		simulation/run_files.cpp
 		simulation/run_files_format.cpp

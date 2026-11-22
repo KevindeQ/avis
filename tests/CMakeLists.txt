@@ -118,6 +118,7 @@ target_sources(AVIS_TESTS
 		network/test_protocol_world.cpp
 		network/test_protocol_world_host.cpp
 		simulation/test_parameter_schema.cpp
+		simulation/test_run_document.cpp
 		simulation/test_run_file_hash.cpp
 		simulation/test_run_files.cpp
 		simulation/test_run_files_catalogue.cpp

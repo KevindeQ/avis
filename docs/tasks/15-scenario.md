@@ -330,12 +330,31 @@ flowchart LR
 
 *Note from 15.6:* `save_run` takes `run_files` and completes with the run as saved. The document's save replaces its run with that result and calls `mark_saved` for each file written.
 
-- [ ] `simulation/run_document.h`: the in-memory run the Workbench edits, as **tabs**: the scenario, the world setup and each host setup, each with its path, dirty flag and revision; `new_run()`, `from_load(run_files)`, `mark_saved(file)`.
-- [ ] Typed setters for every editable value of the three files, each returning the previous value so an undo command can restore it: simulation settings, the world reference, host entries (add, remove, spawn, route, group), window, actors, routes, spawns (including `set_spawn_pose` for picking on the mesh, 12 §6.1), run anchor, active radius, vehicle files, sensors (add, remove, each field), model and parameters, privileged switches, actuation delay, and the `visualization` setters.
-- [ ] `editing_allowed` is a predicate the owner sets (`clock.editing_allowed()`, 14.2). Every setter returns a `logic_error` when it's false (04 §2.7's second line of defence), except the `visualization` setters, which are presentation edits (12 §4.1; see Open points).
-- [ ] Renaming a host in the scenario reports that its binding changes (12 §6.2, A-98), so the Workbench can reconnect it.
+- [x] `simulation/run_document.h`: the in-memory run the Workbench edits, as **tabs**: the scenario, the world setup and each host setup, each with its path, dirty flag and revision; `new_run()`, `from_load(run_files)`, `mark_saved(file)`.
+
+  *As implemented:* `run_document` holds a `run_files`, so `plan_save` and `save_run` take `files()` as they are.
+  - **Tabs:** `tabs()` lists the scenario, the world setup, then one tab per distinct host setup, in the order of its first host. A tab is a `document_file { kind, host }` with its path, `file_state { dirty, revision }` and, for a host setup, the hosts using it. A host setup shared by several hosts is one tab, and an edit through any of them changes all of them.
+  - **Revisions:** each file's revision counts its edits and is never reset. The document's `revision()` counts every edit.
+  - **New and loaded:** `new_run()` has a default scenario and an empty world setup, both dirty since they were never saved. `from_load` starts with every file clean. A file without a value (it didn't parse) keeps its tab, but its setters fail.
+  - **Saving:** `apply_save(saved, at)` replaces the run with what `save_run` completed with and marks every file saved. It's refused when the document was edited since revision `at` (taken when the save started), so edits made during a save aren't lost.
+- [x] Typed setters for every editable value of the three files, each returning the previous value so an undo command can restore it: simulation settings, the world reference, host entries (add, remove, spawn, route, group), window, actors, routes, spawns (including `set_spawn_pose` for picking on the mesh, 12 §6.1), run anchor, active radius, vehicle files, sensors (add, remove, each field), model and parameters, privileged switches, actuation delay, and the `visualization` setters.
+
+  *As implemented:* every setter returns `result<previous value>`, and calling it again with that value is the undo. Setting a value always counts as an edit, even an equal one.
+  - **Lists:** actors, routes, spawns, sensors and hosts have `add_*(index, value)`, `remove_*(index)` (returning the entry) and `set_*(index, value)`. An index out of range is a `logic_error`.
+  - **Whole-file swaps:** `set_world(document_world)` swaps the world reference together with its file and tab state. `set_vehicle(host, document_vehicle)` swaps the vehicle files with their meshes as read, which the Workbench reads.
+  - **Hosts:** `remove_host` returns a `document_host` (the entry, its files, its tab state) that `add_host(index, document_host)` puts back exactly. `add_host(index, host_entry)` shares the files of a host whose setup has the same path, or else starts a new, unread host setup with the defaults (dirty).
+  - **Spawns:** `set_spawn_pose(index, pose)` turns the spawn into a pose spawn and returns its previous placement.
+  - **Visualization:** `set_layers(host_id, nullopt)` removes the host's entry.
+- [x] `editing_allowed` is a predicate the owner sets (`clock.editing_allowed()`, 14.2). Every setter returns a `logic_error` when it's false (04 §2.7's second line of defence), except the `visualization` setters, which are presentation edits (12 §4.1; see Open points).
+
+  *As implemented:* `set_editing_allowed(std::function<bool()>)`; with none set, every edit is allowed. A refused setter changes no value and no revision. Setters also fail with `logic_error` on a file without a value.
+- [x] Renaming a host in the scenario reports that its binding changes (12 §6.2, A-98), so the Workbench can reconnect it.
+
+  *As implemented:* `set_host_id(host, id)` returns `host_rename { previous, binding_changed }`; `binding_changed` is false when the id didn't change. Only the id changes: `visualization`'s layers, follow target and plots keep the previous id, so a Workbench command that renames those too composes it from the setters.
 
 **Tests** (`test_run_document.cpp`): each setter changes its field, returns the old value, bumps the revision and dirties only its own file; with editing disallowed setters fail and change nothing, except `visualization`; renaming a host reports the slot change.
+
+*As implemented:* 15 test cases on 04's example run, with three hosts, two of which share a host setup. One checker runs every setter: field changed, old value returned, revision bumped, only its own tab dirtied, the old value restored, and with editing disallowed a `logic_error` and nothing changed (the `visualization` setters succeed). Further cases cover list entries, adding and removing hosts, shared host setups, vehicles, swapping the world setup, picked spawns, renames, `apply_save`, and files that didn't parse.
 
 ## 15.11 Example run and docs
 - [ ] `data/runs/` holds 04 §2.2–§2.4's example run in canonical form (the hashes are filled in by task 18.6 once the first world exists, and by task 20.8 for the vehicle meshes); a test loads it and validates it locally.
