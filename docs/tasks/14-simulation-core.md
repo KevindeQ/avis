@@ -65,7 +65,7 @@ flowchart LR
 ## 14.2 Clock state machine
 03 §3.
 
-- [ ] `simulation/clock.h`: `simulation_clock_state` with the states `stopped`, `loading`, `running` and `paused`, built on `avis::finite_state_machine`, with the transitions of 03 §3's diagram. The events are:
+- [x] `simulation/clock.h`: `simulation_clock_state` with the states `stopped`, `loading`, `running` and `paused`, built on `avis::finite_state_machine`, with the transitions of 03 §3's diagram. The events are:
   - `start` (`stopped` → `loading`; the guard is the caller's validation result)
   - `run_ready` (`loading` → `running`, once the World and every host are loaded and step 0 is committed, 03 §3)
   - `load_failed` (`loading` → `stopped`)
@@ -73,21 +73,29 @@ flowchart LR
   - `resume` and `retry_succeeded` (`paused` → `running`)
   - `stop` (`running` or `paused` → `stopped`)
   - `end_of_data` (`running` → `stopped`)
-- [ ] `single_step` is allowed only in `paused`. It leaves the state unchanged but records "one tick requested", which the tick controller consumes (14.5).
-- [ ] Queries:
+
+  *As implemented:* the class is `simulation_clock_state` in `simulation/clock.h`, with `clock_state` as the state enum (`simulation_clock` is already the `std::chrono` facade in `time.h`). The `avis::state_machine` is private to `clock.cpp`, behind a pointer, so the class is movable and keeps its listeners when moved. Each arrow of 03 §3's diagram is one transition. `marker`, `failure` and `fault` are the same pause event with a different pause reason, and `retry_succeeded` is the resume event. `start(const result<void>& validation)` returns a failed validation's error unchanged and stays in `stopped`. In any other state, `start` is a `logic_error` whatever the validation says.
+- [x] `single_step` is allowed only in `paused`. It leaves the state unchanged but records "one tick requested", which the tick controller consumes (14.5).
+- [x] Queries:
   - `state()`
   - `ticks()`: true only in `running`, or while a single step is pending
   - `editing_allowed()`: only `stopped`
   - `pause_reason()`: user, marker (with the marker's kind and step), failure or fault, with the message, for the UI banner
-- [ ] Each event returns `result<void>`, with a `logic_error` for an event the state doesn't accept. The current state is unchanged in that case.
-- [ ] State-change listeners: `on_state_changed(std::move_only_function<void(clock_state previous, clock_state next)>)`, called synchronously inside the event call. The tick controller uses it for the anchors.
+
+  *As implemented:* `pause_reason()` returns `optional<pause_reason>`. It's set only in `paused` and cleared on leaving it. `pause_reason` holds a `pause_cause` (`user`, `marker`, `failure` or `fault`), the marker's kind as its `pause_on` name (a string, so the clock doesn't depend on 14.5's marker type), the step and a message (a marker's detail, such as a model event's name). There's also `single_step_pending()`. The single step is consumed with `consume_single_step()`, which returns false when none is pending. A second `single_step` while one is pending is a `logic_error`. Leaving `paused` (resume, retry or stop) drops a pending single step.
+
+  **A note for 14.5:** the diagram has no transitions out of `paused` except resume, retry and stop. So when a single step's commit carries a marker, fails or is the last step, the clock doesn't change state. The tick controller decides: it keeps the clock `paused`, or calls `stop()` for `end_of_data`.
+- [x] Each event returns `result<void>`, with a `logic_error` for an event the state doesn't accept. The current state is unchanged in that case.
+- [x] State-change listeners: `on_state_changed(std::move_only_function<void(clock_state previous, clock_state next)>)`, called synchronously inside the event call. The tick controller uses it for the anchors.
+
+  *As implemented:* listeners run after the state has changed, in the order they were added. A listener that sends an event or adds a listener trips a debug check: the event returns a `logic_error`, and the listener isn't added. `to_string` names the states and the pause causes. The error message is `<event> isn't allowed while <state>`.
 
 **Tests** (`test_simulation_clock.cpp`):
-- [ ] Every transition of 03 §3's diagram is accepted, and every other `(state, event)` pair is rejected and leaves the state unchanged (an exhaustive table test).
-- [ ] `single_step` is accepted only in `paused`, and `ticks()` is true until it's consumed.
-- [ ] `editing_allowed()` is true only in `stopped`.
-- [ ] `pause_reason()` keeps the failure message until `resume`.
-- [ ] Listeners see every change once, in order.
+- [x] Every transition of 03 §3's diagram is accepted, and every other `(state, event)` pair is rejected and leaves the state unchanged (an exhaustive table test).
+- [x] `single_step` is accepted only in `paused`, and `ticks()` is true until it's consumed.
+- [x] `editing_allowed()` is true only in `stopped`.
+- [x] `pause_reason()` keeps the failure message until `resume`.
+- [x] Listeners see every change once, in order.
 
 ## 14.3 Step pacer
 03 §4.1, §4.2, 02 §6.2 rule 1, §6.4.
