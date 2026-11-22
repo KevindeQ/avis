@@ -108,7 +108,9 @@ target_sources(AVIS_TESTS
 		network/test_network_serializer.cpp
 		network/test_network_session.cpp
 		network/test_network_shared_memory.cpp
+		network/test_protocol_host.cpp
 		network/test_protocol_scene_stream.cpp
+		network/test_protocol_world.cpp
 		test_observables.cpp
 		test_operation_registry.cpp
 		test_parallel_backend.cpp
