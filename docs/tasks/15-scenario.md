@@ -178,7 +178,7 @@ flowchart LR
 ## 15.5 Local validation
 04 §2.5, 03 §2.
 
-- [ ] `simulation/run_files_validation.h`: `validate_local(const run_files&) → std::vector<diagnostic>`. It runs always, without a World or a host, and checks:
+- [x] `simulation/run_files_validation.h`: `validate_local(const run_files&) → std::vector<diagnostic>`. It runs always, without a World or a host, and checks:
   - `timestep` within 1–100 ms (14.1); `time_scale` one of the offered scales (14.3); a finite `duration` > 0
   - host ids are unique, valid key-expression ids (`[A-Za-z0-9_-]`, 13.9), and at most one host in iteration 2 is a warning, not an error (01 §3: the protocol allows more)
   - the referenced files exist; the scenario's spawn, route and visibility-group names exist in the world setup (`shared` always does)
@@ -186,9 +186,23 @@ flowchart LR
   - sensor names are unique per host; mounts are six numbers; `rate_hz > 0`
   - the contact mesh and display model together fit 32 MiB (02 §4)
   - `actuation_delay ≥ 0`; `visualization` values in range; `pause_on` kinds are known (14.5); `layers` and `plots` name hosts of the scenario
-- [ ] Each problem carries the path and the location from loading.
+
+  *As implemented:* `validate_local` checks the structs, so it also covers a run edited in memory (15.10). It returns only its own diagnostics; the loader's stay in `run_files::diagnostics`.
+  - **Simulation:** `validate_delta_time` (14.1). `time_scale` must be one of `finite_time_scales` (14.3), compared as doubles. A fixed `duration` must be > 0.
+  - **Host ids:** `is_valid_run_id` is 13.9's rule without depending on the network component, and a test checks it agrees with `network::keys::is_valid_id`. A repeated id is an error at the later entry. More than `supported_host_count` (1) hosts is a warning at `hosts[1]`.
+  - **Visibility groups:** a world setup declares no groups (04 §2.3), so a group is the hosts that name it. Any valid id is accepted, and `shared` always is.
+  - **Referenced files:** a file that wasn't read is an error at its reference (`world.setup`, `hosts[i].setup`, `<host>.vehicle.contact_mesh.file`), unless `run.diagnostics` already has an error at that path, as `load_run`'s are.
+  - **World setup:** spawn and route names must be unique, since they resolve by name. A spawn's `on_route` must name a route of the setup, with `at` ≥ 0. A time window's start must be ≥ 0.
+  - **Host setup:** mounts must be six finite numbers. The parser already requires six; validation catches edits. Sensor names must be non-empty, `phase_ns` ≥ 0, and kind parameters must match the sensor's kind. The mesh limit is `vehicle_mesh_limit` (32 MiB, 02 §4) over the bytes as read, at `<host>.vehicle`. `actuation_delay` is unsigned, so it needs no check.
+  - **Visualization:** `point_size` > 0. A sun override needs an elevation within ±90°, a finite azimuth and an illuminance ≥ 0. A follow target, a `layers` key and the host part of a plot signal (`<host>/<signal>`) must name a host of the scenario. `pause_on` is checked entry by entry with `pause_set::from_strings`, so each error has its index.
+  - **Skipped files:** a file that didn't parse isn't checked, and the cross-checks that need it are skipped. A scenario that didn't parse gives nothing.
+- [x] Each problem carries the path and the location from loading.
+
+  *As implemented:* each diagnostic is located with `locate` in the locations of the file it concerns, so it falls back to the nearest recorded parent. A block map is located at its first key, since the loader records value nodes.
 
 **Tests** (`test_run_files_validation.cpp`): one test per rule, with the expected path; a valid run gives no diagnostics; locations point at the right lines in a fixture.
+
+*As implemented:* 10 test cases. The unit cases parse a valid run from texts, then break one value in the structs and expect exactly that path, plus its line where it matters. The `[simulation]` case loads the fixture `tests/data/runs/scenarios/local_problems.avis.yaml` with `load_run` and checks the file and lines of its three problems.
 
 ## 15.6 Canonical saving
 04 §2.7, D-07.

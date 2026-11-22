@@ -1,0 +1,11 @@
+# A fixture run with local problems, for validate_local's locations (docs/tasks/15-scenario.md §15.5)
+avis_scenario: 2
+name: "Fixture: local problems"
+simulation: { timestep: 200ms, random_seed: 1, duration: 30s }
+world: { setup: ../worlds/small.yaml }
+hosts:
+  - id: host-a
+    setup: ../hosts/lane_follower.yaml
+    spawn: nowhere
+visualization:
+  pause_on: [contact_start, no_such_kind]
