@@ -179,6 +179,7 @@ target_sources(AVIS_LIB
 		simulation/diagnostic.cpp
 		simulation/effective_speed.cpp
 		simulation/literals.cpp
+		simulation/parameter_schema.cpp
 		simulation/pause_on_marker.cpp
 		simulation/random.cpp
 		simulation/run_file_hash.cpp

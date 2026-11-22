@@ -245,13 +245,27 @@ flowchart LR
 ## 15.7 Parameter schema
 05a §4, 02a §4.2.
 
-- [ ] `simulation/parameter_schema.h`:
+- [x] `simulation/parameter_schema.h`:
   - `parameter_schema` and `parameter_field { name; type (number, integer, boolean, text, enum, vector3, map, list); default; minimum; maximum; values; items; unit; description; fields (map); }`
   - `parse_parameter_schema(yaml_text) → result<parameter_schema>`: `avis_parameters: 1`, known types, a `default` for every non-map field of the right type and in range, `values` for enums, `items` for lists. A malformed schema is an `error_domain::parse` error with the field path.
-- [ ] `validate_parameters(schema, parameters_yaml, base_path) → parameter_validation { diagnostics; effective_yaml; }`: wrong type, out of range or unknown enum value is an error with the full path; an unknown key is a warning and passes through untouched; defaults fill missing fields (05a §4).
-- [ ] `validate_value(field, yaml_scalar)` for checks as you type; the field metadata is exposed for generated forms.
+
+  *As implemented:* `parameter_type` is `number`, `integer`, `boolean`, `text`, `enumeration` (`enum` in a schema), `vector3`, `map` and `list`.
+  - **Values:** a default is a typed `parameter_value`, a variant of double, int64, bool, string (text and enum), `std::array<double, 3>` and `std::vector<parameter_scalar>`. Each field also keeps `default_yaml`, the default as the schema writes it.
+  - **Fields:** a vector in the schema's order, not a map, so forms keep that order. `field(name)` and `parameter_schema::find("pid.kp")` look fields up.
+  - **Ranges:** `minimum`/`maximum` bound each component of a vector3, and a list's length. A list's `items` is a scalar type: number, integer, boolean or text.
+  - **Strictness:** unknown attributes and root keys are errors, and so are attributes on the wrong type (`values` on a number, a `default` on a map). The first problem fails the parse; its message starts with the path (`pid.kp.default: …`).
+- [x] `validate_parameters(schema, parameters_yaml, base_path) → parameter_validation { diagnostics; effective_yaml; }`: wrong type, out of range or unknown enum value is an error with the full path; an unknown key is a warning and passes through untouched; defaults fill missing fields (05a §4).
+
+  *As implemented:* every problem is reported. Diagnostics have no location, since the block is text; 15.8 can locate them through the run file's key paths.
+  - **Effective YAML:** the schema's fields in its order, then unknown keys. Maps are in block style and lists in flow style. Given values keep their text, and defaults use `default_yaml`.
+  - **Empty input:** an empty or null block is an empty map. A missing map is filled with its defaults, and so is a null one.
+- [x] `validate_value(field, yaml_scalar)` for checks as you type; the field metadata is exposed for generated forms.
+
+  *As implemented:* `validate_value(field, yaml) → result<parameter_value>`. It takes a scalar, or a flow list for a vector3 or a list, and returns the typed value or an `error_domain::parse` error with the reason. A map field always fails. `to_yaml(parameter_value)` writes a value back, for forms.
 
 **Tests** (`test_parameter_schema.cpp`): 05a §4's example schema parses; each malformed variant fails with its path; validation of an empty block gives the defaults; type, range, enum and `vector3` errors carry the right path; unknown keys warn and pass through; nested maps and list lengths; the effective YAML validates again with no diagnostics.
+
+*As implemented:* 8 test cases. They cover 05a's example and a schema with every type, 32 malformed variants each checked by path, plus a YAML syntax error, the exact effective YAML for an empty block and for partly given nested maps, and `validate_value` for every type.
 
 ## 15.8 Catalogue validation
 04 §2.5, 02 §5.2, §5.3, 02a §4.2.
