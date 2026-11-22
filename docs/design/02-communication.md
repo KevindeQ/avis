@@ -37,34 +37,45 @@ namespace avis::network
 
     struct scouted_node { std::string zenoh_id; node_kind kind; std::vector<std::string> locators; };   // from a Zenoh scouting reply
 
-    // multicast scouting; completes on the IO scheduler after `timeout` with every reply received
-    sender_of<result<std::vector<scouted_node>>> scout(const session_configuration& configuration,
-                                                       std::chrono::milliseconds timeout);
+    // multicast scouting; completes on the IO context after `timeout` (default: the configuration's, 1 s) with every
+    // node heard, de-duplicated by Zenoh id
+    scout_sender scout(const session_configuration& configuration,
+                       std::optional<std::chrono::milliseconds> timeout = std::nullopt);   // sender_of<…, std::vector<scouted_node>>
 
     class session
     {
     public:
         static result<session> open(const session_configuration& configuration);
 
-        result<void> connect(std::span<const std::string> locators);   // connect to scouted nodes
+        // confirms a link to one of a scouted node's locators (see below); connect_failed when none appears in time
+        result<void> connect(std::span<const std::string> locators, std::chrono::milliseconds timeout = 5s);
 
         result<publisher>  declare_publisher(std::string_view key, publisher_options options = {});
         result<subscriber> declare_subscriber(std::string_view key, message_handler handler);
-        result<queryable>  declare_queryable(std::string_view key, query_handler handler);
+        result<queryable>  declare_queryable(std::string_view key, query_handler handler);   // the incoming_query can be held
         result<liveliness_token> declare_liveliness(std::string_view key);
         result<liveliness_watch> watch_liveliness(std::string_view key_pattern, liveliness_handler handler);
 
         // a writable payload buffer: shared memory when the publisher has it and the session supports it, heap otherwise
         result<message_buffer> allocate(const publisher& publisher, std::size_t size);
 
-        // request/response with timeout; completes on the IO scheduler
-        sender_of<result<message_buffer>> query(std::string_view key, message_buffer payload,
-                                                std::chrono::milliseconds timeout);
+        // request/response with timeout; completes on the IO context with the first reply
+        query_sender query(std::string_view key, message_buffer payload,
+                           std::chrono::milliseconds timeout) const;   // sender_of<…, message_buffer>
+
+        std::string zenoh_id() const;
+        bool is_local_peer(std::string_view zenoh_id) const;   // a peer on this machine, for 02a §5.4's raw-or-QOI choice
+        void close();
     };
 }
 ```
 
-`scout` and `query` return stdexec senders, so the Workbench and the World compose discovery and request → timeout → continuation in the same style as the IO layer.
+`scout` and `query` return named stdexec senders (`scout_sender`, `query_sender`), so the Workbench and the World compose discovery and request → timeout → continuation in the same style as the IO layer. Like the IO layer's senders, they complete with the value on `set_value`, a failure on `set_error(avis::error)` (`query_timeout`, `query_failed` for an error reply, `no_reply` when the queryable finishes without answering) and a stop request with `set_stopped`. Both post their completion to the runtime's IO context, or to one given to an overload. Zenoh's handlers run on Zenoh's threads and only copy and post.
+
+- **Held queries.** A queryable's `incoming_query` can be moved out of its handler and answered later from another thread, or dropped without a reply (`no_reply` for the querier). The World and the hosts hold a retry of the step in progress this way, and defer requests that arrive while a step runs (§7.1, [02a §3.5](02a-world-host-protocol.md#35-retries-and-caches)). The query sender turns Zenoh's reply consolidation off, since the default holds every reply back until the queryable finishes the query.
+- **First reply only.** `query` completes with the first reply. A query on a pattern that several queryables answer (`describe` on `avis/world/*/rpc/describe`) needs every reply with its replier's Zenoh id; a collecting `query_all` comes with the Workbench's discovery ([12](12-workbench.md)).
+- **Declarations take time to arrive.** A query sent before the queryable's declaration has reached the querier gets `no_reply`, and a sample published before a subscriber's declaration has reached the publisher is lost. So the Workbench retries a `describe` or `connect` that gets `no_reply` for a short while, and a host that has declared its sample subscribers sends one more query to the World (`world_info`) before it answers `load`, which travels behind the declarations on the same link.
+- **Zenoh version.** zenoh-c and zenoh-cpp 1.10.2, vendored prebuilt for Windows with the `shared-memory` and `unstable` features ([13 §4](13-build-and-quality.md#4-dependency-management)). The unstable API is used for query cancellation and shared memory.
 
 ## 2. Zenoh topology, discovery and binding
 
@@ -73,6 +84,7 @@ namespace avis::network
 - **Discovery uses Zenoh scouting**, and the Workbench is the side that initiates it:
   - Worlds and hosts enable multicast scouting replies (`scouting.multicast.enabled: true`) but don't auto-connect to peers they hear (`autoconnect: []`). They answer scouting requests and wait.
   - The **Workbench** runs `network::scout` (default timeout 1 s) when the user opens *Connect* or presses *Refresh*. It connects to the locators of each replying peer, then sends `describe` to `avis/world/*/rpc/describe` and `avis/host/*/rpc/describe` to find out which peers are Avis Worlds and hosts, and what they offer (§5.2, §5.3).
+  - **How the link is made.** Zenoh 1.x can't add endpoints to an open session (zenoh-c has no runtime connect, and the admin space refuses configuration changes outside `plugins/`). So the Workbench keeps Zenoh's default multicast `autoconnect`, which links it to every World and host it hears, and `session::connect(locators)` only *confirms* a link to one of a node's locators (`connect_failed` when none appears in time). Binding stays at the Avis level (`connect`, §5.4). `scouting.multicast.autoconnect` applies to gossip too, so two Worlds with `autoconnect: []` don't link through the Workbench. In client mode, or without multicast, the links come from the configured `connect` endpoints.
   - Zenoh's scouting reply carries only the node id, kind and locators, so `describe` supplies the Avis-level information.
   - **Duplicate ids** (A-97): when two `describe` replies report the same `world_id` or `host_id` from different Zenoh ids, the Workbench binds neither; the Connect dialog shows them as a conflict until one is restarted with another `--world-id` / `--host-id`. Both would answer the same `connect` key, so binding one can't be guaranteed.
   - In client mode, scouting goes through the router.
@@ -138,14 +150,16 @@ Every payload starts with a fixed 24-byte header. Integers are little-endian.
 | 12 | 4 | `payload_size` | Bytes after the header |
 | 16 | 8 | `sequence` | Requests and replies: the step index (or 0). Scene stream: the source's **stream sequence** (§7.3). Sensor samples: the sensor key's sequence ([02a §5](02a-world-host-protocol.md#5-sensor-samples)). Logs and telemetry: monotonic per publisher. |
 
-Payload encoding uses the `serializer` concept (`include/avis/network/serializer.h`, moved from the old `apps/driver/serializer.h`):
+Payload encoding uses the `serializer` concept (`include/avis/network/serializer.h`):
 
 - Fixed-width scalars are little-endian. `bool` is a `u8`.
 - Strings: `u32` length followed by UTF-8 bytes.
 - Arrays: `u32` count followed by elements. Bulk arrays of scalars (positions, indices, colours, pixels) are written as one contiguous block, so the reader can copy them in one go.
-- `optional<T>`: a `u8` presence byte, then the value.
-- Eigen vectors and quaternions: raw components (`f32` or `f64`, as declared).
-- Each struct gets one `serialize(view)` function used for both reading and writing, so the two can't drift apart.
+- `optional<T>`: a `u8` presence byte, then the value. A presence byte or a `bool` other than 0 or 1 is refused.
+- Eigen vectors and quaternions: raw components (`f32` or `f64`, as declared); quaternions in `w, x, y, z` order.
+- A variant (a ground request's points or corridor, a geometry region): a `u8` index, then the alternative. Where another field already names the alternative (a subscription's `kind_parameters`, by its `kind`), only the alternative is written ([02a §4.5](02a-world-host-protocol.md#45-subscriptions)).
+- Each struct gets one `serialize(view)` function used for both reading and writing, so the two can't drift apart: a member `serialize(View&)` or a free one found by ADL, which calls `view.field(x)` per field.
+- **Enums** go through their underlying type, and each declares its valid values (`enum_values`: a contiguous range or a bit mask). A reader **refuses an unknown value** (`invalid_value`) rather than mapping it to "unknown", which is safer for lockstep: a new status value is a minor addition that the sender may use only with a peer whose minor version knows it.
 - **Forward compatibility:** new fields are only appended at the end of a message. Readers ignore trailing bytes they don't understand (minor version bump).
 - **No IDL.** Every contract is between Avis's own applications, so the custom serializer serves all of them, the World–host contract included (D-218). An IDL (FlatBuffers is the natural candidate) is considered only if own-process models in other languages become a goal, and then only for the World–host contract.
 
@@ -159,9 +173,24 @@ Payload encoding uses the `serializer` concept (`include/avis/network/serializer
 | Stream | 32 MiB | Scene stream messages; large geometry is split into chunks (§6.5) |
 | Sample | 32 MiB | Sensor samples ([02a §5](02a-world-host-protocol.md#5-sensor-samples)); always pub/sub, never a query reply |
 
-A single message over its class's limit is a `data_error`.
+A single message over its class's limit is a `data_error`. The encoder and the decoder both check the limit (`payload_too_large`). A type has one class, so `route` replies are bulk-reply class whether timed or not. The diagnostics (`world_status`, `log_record`, `telemetry`) and `host_status` are request/reply class.
 
-**Versions.** Three contracts carry their own `protocol_major/minor`: Workbench ↔ World, Workbench ↔ host (both under the header's version), and World ↔ host, which has its own major and minor, checked at `register_vehicle` ([02a §8](02a-world-host-protocol.md#8-versioning)). A major mismatch is refused; minor differences are handled by the append-only rule.
+**Versions.** Three contracts carry their own `protocol_major/minor`: Workbench ↔ World, Workbench ↔ host (both under the header's version), and World ↔ host, which has its own major and minor, checked at `register_vehicle` ([02a §8](02a-world-host-protocol.md#8-versioning)). A major mismatch is refused; minor differences are handled by the append-only rule. The constants are `workbench_world_protocol`, `workbench_host_protocol` and `world_host_api` in `framing.h`, each {1, 0}. The header carries the version of the catalogue the message type belongs to, which its range tells (below). So a host's scene stream and diagnostics carry the Workbench ↔ World version, like the World's; if the two versions ever diverge, the scene stream gets a version of its own.
+
+**Message types** (`protocol/message_type.h`) are numbered by catalogue; values are fixed once released, and a `constexpr` table gives each type's name, class and catalogue:
+
+| Range | Catalogue | Version in the header |
+|---|---|---|
+| `0x01xx` | Workbench ↔ World (§5.2, §5.4–§5.7, §5.10) | `workbench_world_protocol` |
+| `0x02xx` | Workbench ↔ host (§5.3, §5.4, §5.8, §5.9) | `workbench_host_protocol` |
+| `0x03xx` | Scene stream (§6) | `workbench_world_protocol` |
+| `0x04xx` | Diagnostics (§5.11, §5.12) | `workbench_world_protocol` |
+| `0x05xx` | World ↔ host lockstep, `host_status` and registration ([02a §3](02a-world-host-protocol.md#3-lockstep-advance-and-observe)) | `world_host_api` |
+| `0x06xx` | Sensor samples ([02a §5](02a-world-host-protocol.md#5-sensor-samples)) | `world_host_api` |
+| `0x07xx` | World services and privileged requests ([02a §6](02a-world-host-protocol.md#6-world-services-and-privileged-requests), [§7](02a-world-host-protocol.md#7-world-information-and-tiles)) | `world_host_api` |
+| `0x08xx` | `capture` ([02a §9](02a-world-host-protocol.md#9-capture)) | `world_host_api` |
+
+`connect` and `disconnect` have a type in both the `0x01xx` and `0x02xx` ranges, since the header's version comes from the range. The `asset` and `tile` requests are the key itself and have no message type. Flag bit 0 (compressed) is reserved: decoding it is refused, and so are the other bits unless 0.
 
 ## 5. Message catalogue
 
@@ -221,7 +250,7 @@ The Workbench reads no sensor recordings and no world asset packs. Scenario edit
 - **`connect` request**: `protocol_major/minor`, `workbench_version`, `session_id`; for a host also `as_host_id`, the scenario's id for it.
 - **`connect` reply**: `status (ok | busy | version_mismatch)`, the World's or host's id. On `ok` it declares the session-scoped queryables and publishers (a host also its session liveliness token, `avis/{session}/host/{host_id}` under its scenario id) and watches `avis/{session}/workbench`.
 - **A host's identity in a session** is the scenario's id (`as_host_id`, A-96). The host declares its session-scoped keys under it, and the World, the scene stream, seeds, plots, layers and markers all use it. The process's own `host_id` (`driver_host.yaml`, `--host-id`) names it only for discovery: its liveliness token and its `describe` and `connect` keys. So any Driver Host can take any scenario slot, and a run's results don't depend on which machine ran it. The slot is fixed while the host is bound: to change it, the Workbench disconnects and reconnects the host ([12 §6.2](12-workbench.md#62-connecting-a-world-and-hosts)).
-- **`disconnect` request**: empty. **Reply**: `status`. Any run is unloaded and the process returns to `unbound`.
+- **`disconnect` request**: empty. **Reply**: `status (ok | failed)` with a `message` (the `reply_status` that `disconnect`, `unload` and `layers` share). Any run is unloaded and the process returns to `unbound`. A request in the wrong state isn't an error for any of the three: `unload` while nothing is loaded is an `ok` no-op (§7.1).
 - The Workbench refuses a peer with a different `protocol_major`, and a host whose `world_host_api_major` differs from the World's.
 
 ### 5.5 `load` (World)
@@ -267,7 +296,7 @@ After `ok` the World is in `waiting_for_hosts` (§7.1): it waits for each listed
 | `timings[]` | `{process, phases[] {name, microseconds}}` | Per process: the World's phases (actors, advance wait, compose, contacts, sensors, observe wait, publishing) and each host's (advance, observe, publishing); diagnostics only, shown as signals ([12 §11.3](12-workbench.md#113-signal-plots)); excluded from determinism and `--record-hashes` ([03 §6](03-simulation-core.md#6-determinism-rules)) |
 
 ### 5.7 `unload` (World)
-- **Request**: empty. **Reply**: `status`. The World drops the run's state, subscriptions and registrations, releases the GPU resources of the run and stays bound. The loaded tiles stay cached for the next run of the same world.
+- **Request**: empty. **Reply**: `status (ok | failed)`, `message`. The World drops the run's state, subscriptions and registrations, releases the GPU resources of the run and stays bound. The loaded tiles stay cached for the next run of the same world.
 
 ### 5.8 `load` / `unload` (host)
 
@@ -289,10 +318,10 @@ After `ok` the World is in `waiting_for_hosts` (§7.1): it waits for each listed
 - The host validates its setup, creates the model from its parameters, calls `reset(initial_state)`, registers its vehicle and subscribes its sensors with the World ([02a §3.1](02a-world-host-protocol.md#31-load-sequence)), and only then replies. It sends `host_status` with `phase = loading` meanwhile.
 - **`load` reply**: `status (ok | model_not_found | invalid_parameters | invalid_setup | world_refused | load_failed)`, `message`, `diagnostics[]` (paths such as `host.model.parameters.target_speed`), `effective_parameters (YAML text)`, `sensors[]` (the effective subscriptions from the World: `{name, sensor_id, key, kind, model, effective_parameters, calibration}`), `privileged[]` (which privileged requests are switched on for this host).
 - A successful load starts with an **empty scene** for this host: the Workbench clears the host's entities, and the host resets its stream sequence.
-- **`unload`**: empty request, `status` reply. The host destroys its model instance and stays bound.
+- **`unload`**: empty request, `status (ok | failed)` and `message` reply. The host destroys its model instance and stays bound.
 
 ### 5.9 `layers`
-- **Request**: `enabled_layers[]`. **Reply**: `status`, `known_layers[]` (every layer name the model has used so far in this run).
+- **Request**: `enabled_layers[]`. **Reply**: `status (ok | failed)`, `message`, `known_layers[]` (every layer name the model has used so far in this run).
 - Allowed in every bound state. It takes effect from the next step the host starts. Disabled layers aren't drawn or published, so they cost nothing on the wire; the model's simulation results don't depend on it ([05a §6](05a-driver-host.md#6-debug-drawing-signals-and-events)).
 
 ### 5.10 `asset`
@@ -417,7 +446,7 @@ Published by the World at step 0: the tiles of the loaded world, so the Workbenc
 |---|---|---|
 | `anchors[]` | `{anchor_cell u64, anchor_to_run (f64x3 translation, f64x4 rotation)}` | One rigid transform per anchor cell of the world |
 | `tiles[]` | `{tile_id u64, anchor_cell u64, lods[] {lod u8, hash u64}, origin f64x3, bounds (f32x3 min, max)}` | Origin and bounds in the anchor frame |
-| `sun` | struct | The run's sun direction and colour ([04a §8](04a-mesh-world.md#8-appearance)) |
+| `sun` | `{direction f32x3, color f32x3}` | The run's sun: a unit direction towards the sun in the run frame, and a linear-RGB colour ([04a §8](04a-mesh-world.md#8-appearance)); an intensity, if the Workbench's lighting needs one, is appended |
 
 The mesh itself never travels in the scene stream: the Workbench fetches missing tiles once with `asset` (§5.10).
 

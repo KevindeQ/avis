@@ -226,11 +226,17 @@ Each task document has an **Open points** section. They are collected here so th
 | 12 | A separate world-tile budget (`world_tiles.budget_mib`, coarser LODs first) instead of the dynamic-geometry budget |
 | 12 | Which lidars are shown (and hold the commit) by default: the followed vehicle's (proposed) |
 | 13 | *(Resolved: zenoh-c 1.10.2, whose prebuilt Windows package has shared memory; the 13.6 spike found it about 40× faster than loopback TCP for 6 MB. The switch stays off until task 21)* The Zenoh version to vendor (latest 1.x), and whether its prebuilt Windows package has shared memory (13.6) |
-| 13 | Senders complete with values and errors on `set_error`, instead of 02 §1's `sender_of<result<T>>` |
-| 13 | Strict rejection of unknown status values (recommended) or an "unknown" mapping |
-| 13 | Local-peer detection for raw vs. QOI images (02a §5.4): from the transport's locators, with a `world.yaml` override |
+| 13 | *(Resolved: values on `set_value`, errors on `set_error`, as the IO layer; 02 §1 updated)* Senders complete with values and errors on `set_error`, instead of 02 §1's `sender_of<result<T>>` |
+| 13 | *(Resolved: strict, `invalid_value`; 02 §4)* Strict rejection of unknown status values (recommended) or an "unknown" mapping |
+| 13 | *(Partly resolved: `session::is_local_peer` from the transport's links, tested on loopback; the `world.yaml` override comes with task 19 if needed)* Local-peer detection for raw vs. QOI images (02a §5.4): from the transport's locators, with a `world.yaml` override |
 | 13 | *(Planned: `network/image_codecs.h` decodes all four encodings, 22.14)* `decode_pixels` handles `raw` and `qoi`; PNG and JPEG consumers use WIC |
 | 13 | Scouting tests need multicast on loopback; skipped where it's blocked |
+| 13 | *(Resolved: `connect` confirms a link that the Workbench's default autoconnect makes; Worlds and hosts set `autoconnect: []`; 02 §2)* Zenoh 1.10 can't add endpoints to an open session |
+| 13 | `session::query_all` (every reply with its replier's Zenoh id) for the Workbench's discovery (task 12), replacing the two-Worlds test's direct zenoh-cpp query |
+| 13 | *(Recorded in 02 §1)* Declarations before the first query: the Workbench retries a `describe` or `connect` that gets `no_reply` (task 12); the Driver Host queries the World once after declaring its sample subscribers (task 20) |
+| 13 | Zenoh's transport-level shared memory for heap payloads: keep Zenoh's default or turn it off (task 21) |
+| 13 | *(Recorded in 02 §4, §5.4, §6.7 and 02a §4.5)* The host scene stream's version, the `reply_status` of `disconnect`, `unload` and `layers`, the `sun`'s types, untagged kind parameters |
+| 13 | The QOI reference images of the specification, checked in under `tests/data/qoi/` with their licence |
 | 14 | `tick_controller` and `pause_set` in `AVIS_LIB` (proposed) or in the Workbench's simulation library |
 | 14 | Rational time scales from the fixed list of 12 §6 (recommended) or per-mille scales |
 | 14 | PCG32 for model and sensor-noise streams, `mt19937_64` where a standard engine is required |

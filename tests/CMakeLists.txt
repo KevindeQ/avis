@@ -361,6 +361,24 @@ file(CONFIGURE
 ${AVIS_NETWORK_PUBLIC_HEADER_INCLUDES}"
 	@ONLY)
 
+# The catalogues' direction (02a §1, docs/tasks/13-network.md §13.14): the World ↔ host catalogue is what a host-side
+# component includes, so nothing under protocol/world_host/ may include the Workbench ↔ World (protocol/world/) or the
+# Workbench ↔ host (protocol/host/) catalogue. Checked at configure time, over the headers and their sources.
+file(GLOB_RECURSE AVIS_WORLD_HOST_PROTOCOL_FILES CONFIGURE_DEPENDS
+	"${AVIS_INCLUDE_DIR}/avis/network/protocol/world_host/*.h"
+	"${CMAKE_SOURCE_DIR}/lib/avis/network/protocol/world_host/*.h"
+	"${CMAKE_SOURCE_DIR}/lib/avis/network/protocol/world_host/*.cpp")
+if(NOT AVIS_WORLD_HOST_PROTOCOL_FILES)
+	message(FATAL_ERROR "No World ↔ host protocol files found under ${AVIS_INCLUDE_DIR}/avis/network/protocol/world_host")
+endif()
+foreach(protocol_file IN LISTS AVIS_WORLD_HOST_PROTOCOL_FILES)
+	file(STRINGS "${protocol_file}" forbidden_includes
+		REGEX "^[ \t]*#[ \t]*include[ \t]*[<\"](avis/network/)?protocol/(world|host)/")
+	if(forbidden_includes)
+		message(FATAL_ERROR "${protocol_file} includes another catalogue (02a §1): ${forbidden_includes}")
+	endif()
+endforeach()
+
 target_include_directories(AVIS_TESTS
 	PRIVATE
 		"${AVIS_TEST_GENERATED_DIRECTORY}")

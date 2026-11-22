@@ -205,10 +205,10 @@ There's no binding to another vehicle or actor, for hosts or the Workbench (D-23
 | `pose_binding` | enum | `vehicle` (default) or `world` |
 | `mount` | `pose` | Relative to the binding target; default identity |
 | `rate_hz`, `phase_ns` | f32, i64 | Capture schedule; default the model's `default_rate_hz` and 0 |
-| `kind_parameters` | per-kind struct | §4.3, all optional |
+| `kind_parameters` | per-kind struct | §4.3, all optional. Not tagged on the wire: `kind` names the alternative, and only its fields are written (none for `gnss_imu`); parameters of another kind are refused. A new kind appends an alternative. |
 | `parameters` | YAML text | Validated by the model's schema; defaults from the schema |
 
-Reply: per sensor `{sensor_id u32, key, effective_parameters (YAML), calibration (cameras), diagnostics[]}`, or a refusal with diagnostics (unknown model, missing world content, invalid parameters), which fails the host's load.
+Reply: `status (ok | refused)`, `diagnostics[]`, and per sensor `{name, sensor_id u32, key, effective_parameters (YAML), calibration (cameras), diagnostics[]}`, or a refusal with diagnostics (unknown model, missing world content, invalid parameters), which fails the host's load.
 
 - **Fixed for the run**: no `unsubscribe`, no subscribing after step 0 (D-232). A model that needs a sensor only sometimes keeps it and ignores samples.
 - **Rates**: a sensor captures on the steps closest to its schedule: step `k` has a capture when `t_k` is the step time nearest to a capture instant `phase_ns + n / rate_hz` (ties go to the earlier step). With `Δt` = 20 ms and 10 Hz, four steps out of five carry nothing. A rate above the step rate is clamped to one capture per step (A-91): `effective_parameters` give the effective rate, with a warning diagnostic, so a step never carries two samples of one sensor.
@@ -265,7 +265,7 @@ Decided in D-236:
 
 A mark in the Workbench therefore always means that the model used something a real car wouldn't have.
 
-Every request from a host carries `host_id`, `step_index` and a **request index** (the host counts its World requests per step, from 0). The World answers requests in any state of a run, from the **latest composed state** where it matters: during phase 1 of step `k` that's state `k−1`, during phase 2 state `k`, so a model never sees the others at `t_k` before reporting its own pose (§3).
+Every request from a host carries `host_id`, `step_index` and a **request index** (the host counts its World requests per step, from 0, across both phases), in a common prefix. Every reply of both groups starts with `status (ok | refused | not_found | invalid_request | failed)` and `diagnostics[]`; a switched-off privileged request is `refused`. The World answers requests in any state of a run, from the **latest composed state** where it matters: during phase 1 of step `k` that's state `k−1`, during phase 2 state `k`, so a model never sees the others at `t_k` before reporting its own pose (§3).
 
 ### 6.2 World services
 
@@ -319,7 +319,7 @@ Avis has no physics engine; a model that computes its own motion, possibly with 
 
 ## 8. Versioning
 
-The World–host contract has its own `world_host_api_major/minor`, reported in both `describe` replies and checked at `register_vehicle`: a major mismatch is refused, and minor additions follow the append-only rule ([02 §4](02-communication.md#4-message-framing)). The sensor payload format of each kind is stable within a major version; new kinds, models and requests are capabilities advertised in `world_describe`, not version checks. A host drives exactly one vehicle; several would need a new major version (D-239). Sensor-model parameters are versioned by their schemas, like driving-model parameters.
+The World–host contract has its own `world_host_api_major/minor`, reported in both `describe` replies and checked at `register_vehicle` (the constant `world_host_api`, {1, 0}, which the header of every `0x05xx`–`0x08xx` message carries, [02 §4](02-communication.md#4-message-framing)): a major mismatch is refused, and minor additions follow the append-only rule ([02 §4](02-communication.md#4-message-framing)). The sensor payload format of each kind is stable within a major version; new kinds, models and requests are capabilities advertised in `world_describe`, not version checks. A host drives exactly one vehicle; several would need a new major version (D-239). Sensor-model parameters are versioned by their schemas, like driving-model parameters.
 
 ## 9. `capture`
 
