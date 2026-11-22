@@ -107,6 +107,7 @@ target_sources(AVIS_LIB
 		network/byte_views.cpp
 		network/error.cpp
 		network/framing.cpp
+		network/key_expressions.cpp
 		network/message_buffer.cpp
 		network/query.cpp
 		network/scout.cpp

@@ -189,18 +189,18 @@ The design asks for this spike "at the start of the World's implementation". It 
 ## 13.9 Key expressions
 02 §3, 02a §2.
 
-- [ ] `network/key_expressions.h`, builders for every row of 02 §3 and 02a §2:
+- [x] `network/key_expressions.h`, builders for every row of 02 §3 and 02a §2: *As implemented: in namespace `avis::network::keys`, since names such as `sensor`, `objects` and `world_status` would clash with the catalogues' types. Each builder with an id returns `result<std::string>`; the wildcards with no parts return `std::string`. The choices are enums (`discovery_method`, `world_method`, `host_method`, `world_scene_channel`, `host_scene_channel`, `capture_part`, `tile_filter` `ground | drivable | obstacle | all` from 02a §7.2), each with `to_string`. `sensor_id` is a `u32`, `tile_id` a `u64`, `lod` a `u8` and hashes a `u64`, so those parts are valid when built. Added for the queryables and subscribers of 13.13 and tasks 12, 19 and 20: the patterns `all_session_host_liveliness(session)`, `all_host_sensors(…)`, `all_capture_payloads(…)`, `all_world_asset_tiles`, `all_world_asset_textures` and `all_world_tiles`, and the parsers `parse_world_asset_tile`, `parse_world_asset_texture`, `parse_world_tile`, `parse_sensor` and `parse_capture_payload`.*
   - discovery: `world_liveliness(world_id)`, `host_liveliness(host_id)`, `world_rpc(world_id, describe | connect)`, `host_rpc(host_id, describe | connect)`, the wildcards `all_world_describe()`, `all_host_describe()`, `all_world_liveliness()`, `all_host_liveliness()`
   - session: `workbench_liveliness(session)`, `session_host_liveliness(session, host_id)`, `session_world_rpc(session, world_id, disconnect | load | step | unload | register_vehicle | subscribe | world_info | ground | route | world_geometry | ideal_objects | capture)`, `session_host_rpc(session, host_id, disconnect | load | unload | layers | advance | observe)`
   - streams: `world_scene(session, world_id, entity | transform | vehicle | properties | geometry | tiles | event)`, `host_scene(session, host_id, entity | transform | properties | geometry | event)`, `world_status`, `host_status`, `world_log`, `world_telemetry`, `host_log`, `host_telemetry`
   - World ↔ host data: `sensor(session, world_id, host_id, sensor_id)`, `objects(session, world_id, host_id)`, `capture_payload(session, world_id, capture_id, sample | recorded)`
   - session-independent: `world_asset_tile(world_id, tile_id, lod, hash)`, `world_asset_texture(world_id, hash)`, `world_tile(world_id, tile_id, lod, hash, filter)`
-- [ ] Ids are validated: `[A-Za-z0-9_-]` only, since Zenoh reserves `/`, `*`, `$`, `#` and `?`. Hashes are 16 hex characters, tile ids and LODs decimal. An invalid part is `invalid_key_expression`.
-- [ ] `generate_session_id()` returns **16** random lowercase hex characters (02 §2), from `std::random_device` (not simulation logic).
+- [x] Ids are validated: `[A-Za-z0-9_-]` only, since Zenoh reserves `/`, `*`, `$`, `#` and `?`. Hashes are 16 hex characters, tile ids and LODs decimal. An invalid part is `invalid_key_expression`. *As implemented: ids must be non-empty, and the error names the part ("the host id 'a/b' …"). The session id is checked as an id, not as 16 hex characters, so tools and tests may use their own. The builders write hashes as 16 lowercase hex characters; the parsers accept only that, and only canonical decimal (no sign, no leading zero) within the field's range.*
+- [x] `generate_session_id()` returns **16** random lowercase hex characters (02 §2), from `std::random_device` (not simulation logic).
 
 **Tests** (`test_network_key_expressions.cpp`, `[network][unit]`):
-- [ ] Every builder gives the exact string of 02 §3 and 02a §2.
-- [ ] Ids with `/` or `*` are rejected. Session ids are 16 hex characters and differ across 1,000 calls.
+- [x] Every builder gives the exact string of 02 §3 and 02a §2.
+- [x] Ids with `/` or `*` are rejected. Session ids are 16 hex characters and differ across 1,000 calls. *As implemented: also empty ids and `$`, `#`, `?`, spaces, dots and non-ASCII, for every id position; the parsers read back what the builders make and reject other shapes, bad hashes, non-canonical or out-of-range numbers and unknown filters or parts.*
 
 ## 13.10 Shared types, scene stream, diagnostics
 02 §5.11, §5.12, §6.

@@ -100,6 +100,7 @@ target_sources(AVIS_TESTS
 		test_mapped_file.cpp
 		network/test_network_error.cpp
 		network/test_network_framing.cpp
+		network/test_network_key_expressions.cpp
 		network/test_network_public_headers.cpp
 		network/test_network_publish_subscribe.cpp
 		network/test_network_query.cpp
