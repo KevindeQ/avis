@@ -100,23 +100,38 @@ flowchart LR
 ## 14.3 Step pacer
 03 §4.1, §4.2, 02 §6.2 rule 1, §6.4.
 
-- [ ] `simulation/step_pacer.h`, the virtual target time `T` of 03 §4.2 as a pure state.
+- [x] `simulation/step_pacer.h`, the virtual target time `T` of 03 §4.2 as a pure state.
   - `time_scale`: a rational `{ numerator, denominator }` for the finite scales of 12 §6 (0.1×, 0.25×, 0.5×, 1×, 2×, 4× and 10×), plus `max`. `from_double(s)` maps a double to the nearest scale in the list, and rejects values outside it.
   - `step_pacer::advance(wall_now)`: `T += (wall_now − wall_previous) × numerator / denominator`, computed in integer nanoseconds with 128-bit intermediates (or splitting) so it can't overflow, then clamped to `time_of_step(k_c + 1, Δt)`. At `max`, `T` isn't used.
   - `due()`: a step should be sent when `!in_flight` and either `T ≥ t_{k_c+1}` or the scale is `max`. It also returns true once for a pending single step.
   - `on_step_sent()`, `on_step_committed(k)` (sets `k_c`, clears `in_flight`) and `on_step_failed()` (clears `in_flight`; `T` stays clamped).
   - `next_due_wall_time(wall_now) → optional<time_point>`: when `T` will reach `t_{k_c+1}` at the current scale, so the simulation thread knows how long to wait. It's `nullopt` while a step is in flight or the clock is paused.
   - `resume(wall_now)` and `pause()`: `wall_previous` resets on resume, so a pause doesn't advance `T`.
-- [ ] Silent slowdown is the clamp: a slow World or host leaves `T` at `t_{k_c+1}`, so nothing accumulates and there's no catch-up burst (03 §4.2).
+
+  *As implemented:* `simulation/step_pacer.h`.
+  - **`time_scale`:** `{ numerator, denominator, unlimited }`, built with `time_scale::ratio(n, d)` or `time_scale::max()`. The 12 §6 list is `finite_time_scales`.
+    - `from_double` picks the nearest listed scale by ratio (log distance, so 0.3 maps to 0.25). It maps +∞ to `max`, and rejects NaN and anything outside 0.1–10 with `invalid_configuration`.
+    - `to_double()` gives the double for `s_effective`, and ∞ for `max`.
+  - **Exact advance:** `advance` keeps the remainder of the integer division (`elapsed × numerator mod denominator`) for the next call, so `T` advances exactly at 0.25× and 0.1×. To avoid overflow, it splits `elapsed` by the denominator and clamps before it forms a product larger than the gap. A ratio's terms must stay below 2³¹, which is a debug check.
+  - **Before any commit:** the pacer starts paused with no committed step, so `next_step()` is 0. The tick controller sends step 0 itself after the load and calls `resume` at `run_ready`.
+  - **Single step:** `request_single_step()` makes one step due while paused, and `on_step_sent` consumes it.
+  - **On commit:** `on_step_committed(k)` raises `T` to `t_k` when it's behind, so after a single step `T` never trails the committed time, and `max` hands over cleanly to a finite scale.
+  - **On failure:** `on_step_failed` brings `T` back to `t_{k_c+1}`.
+  - **`next_due_wall_time`:** counts from the last `advance`, as `ceil((gap × denominator − remainder) / numerator)` nanoseconds. It returns `wall_now` when the step is due already, at `max`, or for a pending single step.
+- [x] Silent slowdown is the clamp: a slow World or host leaves `T` at `t_{k_c+1}`, so nothing accumulates and there's no catch-up burst (03 §4.2).
+
+  *As implemented:* **the clamp is the time of the next step not yet sent:** `t_{k_c+1}`, or `t_{k_c+2}` while step `k_c+1` is in flight. Clamping to `t_{k_c+1}` while a step is in flight, as 03 §4.2 first wrote it, loses each step's round trip. Then commits taking 100 ms give one step per 120 ms, not the 100 ms this task's test expects, and even a 10 ms round trip at 1× gives one step per 30 ms. With the clamp one step further, a slow commit leaves exactly one step due, which isn't a burst. 03 §4.2 has been corrected.
 
 **Tests** (`test_step_pacer.cpp`, with a fake wall clock):
-- [ ] At 1× with Δt = 20 ms and instant commits, steps are due every 20 ms of wall time over 10 s: 500 steps ± 1.
-- [ ] At 0.5×, due every 40 ms; at 10×, every 2 ms. At `max`, a step is due right after each commit.
-- [ ] A slow World (commits take 100 ms at 1×) gives one step per 100 ms. When commits become instant again, the next step is due 20 ms after the last commit, with no burst.
-- [ ] A pause of 5 s followed by a resume doesn't advance `T` by 5 s.
-- [ ] A single step is due once while paused and doesn't change `T`'s clamp.
-- [ ] `next_due_wall_time` is exact at 1× and 0.25×.
-- [ ] 10× for a simulated hour: `T` never exceeds `t_{k_c+1}`, and there's no integer overflow.
+- [x] At 1× with Δt = 20 ms and instant commits, steps are due every 20 ms of wall time over 10 s: 500 steps ± 1.
+- [x] At 0.5×, due every 40 ms; at 10×, every 2 ms. At `max`, a step is due right after each commit.
+- [x] A slow World (commits take 100 ms at 1×) gives one step per 100 ms. When commits become instant again, the next step is due 20 ms after the last commit, with no burst.
+  *As implemented:* when commits become instant again, the step that waited goes out at once (it was due at the slow commit), and the one after it is due 20 ms after that step's commit. There's also a test where commits take 15 ms at Δt = 20 ms, which keeps one step per 20 ms.
+- [x] A pause of 5 s followed by a resume doesn't advance `T` by 5 s.
+- [x] A single step is due once while paused and doesn't change `T`'s clamp.
+- [x] `next_due_wall_time` is exact at 1× and 0.25×.
+- [x] 10× for a simulated hour: `T` never exceeds `t_{k_c+1}`, and there's no integer overflow.
+  *As implemented:* `T` never exceeds the clamp, which is `t_{k_c+1}`, or `t_{k_c+2}` while a step is in flight. The test also crosses a 100-year gap in wall time with a step in flight, without overflow.
 
 ## 14.4 Effective speed and time anchor
 03 §5, §5.1, §5.2, D-56.

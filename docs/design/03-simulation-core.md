@@ -85,8 +85,8 @@ loop:
     wall_now = steady_clock::now()
     if state == running:
         T += (wall_now - wall_previous) * s          # in simulation_duration, integer arithmetic via ratio
-        # silent slowdown: never let T run more than one step ahead of committed time
-        T = min(T, time_of_step(k_c + 1, delta_time))
+        # silent slowdown: never let T run past the next step not yet sent
+        T = min(T, time_of_step(k_c + (2 if in_flight else 1), delta_time))
         if not in_flight and T >= time_of_step(k_c + 1, delta_time):
             send step_request(k_c + 1) to the World  # async; reply, streams and samples post to the simulation thread queue
             in_flight = true
@@ -111,7 +111,7 @@ loop:
     wait until next event, next due tick or pending republish (condition variable with timeout)
 ```
 
-- **Clamping `T`** is how silent slowdown works. If the World or a host is slow, `T` stops at `t_{k_c+1}`. Slowness is never a failure: only silence pauses ([02 §7.2](02-communication.md#72-rules)). Nothing accumulates, so there are no catch-up bursts.
+- **Clamping `T`** is how silent slowdown works. `T` stops at the time of the next step not yet sent: `t_{k_c+1}`, or `t_{k_c+2}` while step `k_c+1` is in flight. So the time the World and the hosts spend on a step counts towards the next one: a step that commits within `Δt / s` of wall time keeps the full speed. A slower one leaves exactly one step due at its commit. Slowness is never a failure: only silence pauses ([02 §7.2](02-communication.md#72-rules)). Nothing accumulates, so there are no catch-up bursts. A failed step brings `T` back to `t_{k_c+1}`. (Clamping to `t_{k_c+1}` while a step is in flight, as iteration 2 first wrote it, would lose each step's round trip: a 10 ms round trip at 1× with `Δt` = 20 ms would give one step per 30 ms. Task 14.3 found this.)
 - With `s = max`, the `T` check is skipped and the next step is sent the moment the previous one commits.
 - The loop doesn't spin. It blocks on a condition variable until a result, a command or the next due time.
 - **Effective speed** is `s_effective` (§5.1), published to the UI status bar for information only.

@@ -163,6 +163,7 @@ target_sources(AVIS_TESTS
 		test_sender_of.cpp
 		test_simulation_clock.cpp
 		test_simulation_time.cpp
+		test_step_pacer.cpp
 		test_thread_pool.cpp
 		test_transient_resource_pool.cpp
 		workbench/rendering/test_blue_noise.cpp
