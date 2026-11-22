@@ -38,7 +38,7 @@ plus integrating the vendored external libraries (spdlog, yaml-cpp, fastgltf, si
 | 11 | [11-renderer.md](11-renderer.md) | `AVIS_WORKBENCH_RENDERING`: render settings, the shader manifest parser (format 2), residency, extraction, sort keys, draw lists, pipeline variants, every pass of 11 §2.3, picking, debug blit, screenshots; tested headless | 6, 7, 8, 9, 10 |
 | 12 | [12-workbench.md](12-workbench.md) | Part A: configuration, device setup and completions, the shared frame ring and Qt blit, the frame loop, the simulation thread's presentation path with a demo scene, the scene representation, camera, picking, panels, screenshots, errors. **Part B (milestone 1):** scene stream per source, discovery and binding of a World and hosts, lockstep coordinator, lidar and `ideal_objects` observer, tick loop with pause on marker, run history (timeline, plots, logs), debug layers, world tiles and tile cache, run editor, World and host panels, local processes, lidar capture and sensor check | A: 6, 7, 9, 10, 11. B: 13, 14, 15, 16 |
 | 13 | [13-network.md](13-network.md) | zenoh-c / zenoh-cpp vendored, `avis::network` (sessions, pub/sub with shared-memory buffers, liveliness, queryables, query and scout senders), the shared-memory spike, serializer and framing with message classes, key expressions, QOI, the three catalogues (Workbench ↔ World, Workbench ↔ host, World ↔ host with sensor payloads), a fake World and a fake host; removes `apps/driver/` | 1, 3, 4, 5, 8.1, 10.1 |
-| 14 | [14-simulation-core.md](14-simulation-core.md) | The clock state machine, step pacer with silent slowdown, effective speed, time anchors and `render_time`, pause on marker (`pause_set`), `tick_controller`, the committed-tick clock facade, the seed derivations of 03 §6 | 1, 8.1, 10.1 |
+| 14 | [14-simulation-core.md](14-simulation-core.md) | The clock state machine, step pacer with silent slowdown and rational time scales, effective speed, time anchors and `render_time`, pause on marker (`pause_set`), `tick_controller`, the committed-tick clock facade, the seed derivations of 03 §6 and `pcg32` | 1, 8.1, 10.1 |
 | 15 | [15-scenario.md](15-scenario.md) | Run files: scenario v2, world setup, host setup; YAML load and canonical save with diagnostics, hashes and changed files, local, catalogue and parameter-schema validation, `run_document`, the mapping onto the World's and hosts' `load` | 0, 1, 5, 8.1, 14.1, 14.5 (13 for 15.9) |
 | 16 | [16-geo-and-world-assets.md](16-geo-and-world-assets.md) | `avis::geo` (frames, datum, quadtree, anchors), the class table, the glTF extension hook and `AVIS_face_attributes`, the world asset pack reader (manifest, index, tiles in the run frame, payloads, actors, routes), the sequence-pack readers (`avis::dataset`); removes H3 | 1, 5, 8.1, 10 (18.1, 18.2, 18.9 for test data) |
 | 17 | [17-rhi-ray-tracing.md](17-rhi-ray-tracing.md) | DXR 1.1 as an optional capability, the `ray_tracing` view, BLAS/TLAS builds, compaction and barriers, inline ray queries, acceleration structures in the render graph, repeatability | 6, 8, 9 (16.6, 18.9 for 17.6) |
@@ -237,9 +237,14 @@ Each task document has an **Open points** section. They are collected here so th
 | 13 | Zenoh's transport-level shared memory for heap payloads: keep Zenoh's default or turn it off (task 21) |
 | 13 | *(Recorded in 02 §4, §5.4, §6.7 and 02a §4.5)* The host scene stream's version, the `reply_status` of `disconnect`, `unload` and `layers`, the `sun`'s types, untagged kind parameters |
 | 13 | The QOI reference images of the specification, checked in under `tests/data/qoi/` with their licence |
-| 14 | `tick_controller` and `pause_set` in `AVIS_LIB` (proposed) or in the Workbench's simulation library |
-| 14 | Rational time scales from the fixed list of 12 §6 (recommended) or per-mille scales |
-| 14 | PCG32 for model and sensor-noise streams, `mt19937_64` where a standard engine is required |
+| 14 | *(Resolved: in `AVIS_LIB`; 03's code placement updated)* `tick_controller` and `pause_set` in `AVIS_LIB` (proposed) or in the Workbench's simulation library |
+| 14 | *(Resolved: the fixed list, with exact remainders; 03 §4.1, §4.2)* Rational time scales from the fixed list of 12 §6 (recommended) or per-mille scales |
+| 14 | *(Resolved: `pcg32` and `make_engine` in `simulation/random.h`; 03 §6)* PCG32 for model and sensor-noise streams, `mt19937_64` where a standard engine is required |
+| 14 | *(Resolved: `tick_controller` measures it, send to commit; 03 §5.1)* The round trip that seeds `max` speed's effective speed |
+| 14 | *(Recorded in 03 §2: `virtual_clock_state` holds only the committed tick's time)* Removing the clock state's wall-clock mode |
+| 14 | *(Recorded in 03 §4.2, found in 14.3)* The silent-slowdown clamp is the next step not yet sent, `t_{k_c+2}` while a step is in flight |
+| 14 | *(Recorded in 03 §5.3 and 04 §2.2)* `pause_on` names a model event as `model_event:<name>` |
+| 14 | *(Recorded in 03 §3)* After a fault only stop or a new start; *Retry* after a failure re-sends the failed step |
 | 15 | `load_result<T>` with an optional value, the diagnostics and the path locations (proposed) |
 | 15 | Keeping unknown keys on save (proposed) |
 | 15 | Bare-number angles: radians with a warning (proposed) or a required suffix |

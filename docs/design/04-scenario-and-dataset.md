@@ -70,7 +70,7 @@ visualization:                           # Workbench only, never sent anywhere
     follow: { target: host-a, offset: [-8.0, 0.0, 3.0], lag: 0.3s }
   layers: { host-a: [planner/candidates, perception/clusters] }   # debug layers on at start (12 §11.2)
   plots:  [ { signals: [host-a/control.steering, host-a/planner.cost] } ]   # signal plots open at start (12 §11.3)
-  pause_on: [contact_start, left_drivable, host_fault]             # marker kinds that pause (03 §5.3); overrides workbench.yaml
+  pause_on: [contact_start, left_drivable, host_fault]             # marker kinds, or model_event:<name>, that pause (03 §5.3); overrides workbench.yaml
 ```
 
 A sun other than `world` is sent to the World as the run's sun override, since it lights the World's camera renders too ([02 §5.5](02-communication.md#55-load-world)); the run then shows a warning marker that baked shadows won't match ([04a §8](04a-mesh-world.md#8-appearance)).

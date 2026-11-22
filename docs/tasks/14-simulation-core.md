@@ -7,7 +7,7 @@
 | Namespace | `avis::simulation`, plus `avis` for the existing clock facade |
 | New public headers | `include/avis/simulation/`: `time.h` (extended; task 10.1 added the types), `clock.h`, `step_pacer.h`, `effective_speed.h`, `time_anchor.h`, `pause_on_marker.h`, `tick_controller.h`, `random.h` |
 | New sources | `lib/avis/simulation/`: `time.cpp`, `clock.cpp`, `step_pacer.cpp`, `effective_speed.cpp`, `time_anchor.cpp`, `pause_on_marker.cpp`, `tick_controller.cpp`, `random.cpp` |
-| Changed | `include/avis/virtual_clock_state.h`, `lib/avis/virtual_clock_state.cpp` (reduced to the committed-tick facade, §14.6), `lib/avis/CMakeLists.txt`, `tests/CMakeLists.txt` |
+| Changed | `include/avis/virtual_clock_state.h` (reduced to the committed-tick facade and made header-only, §14.6; `lib/avis/virtual_clock_state.cpp` is removed), `include/avis/simulation/time.h`, `lib/avis/CMakeLists.txt`, `tests/CMakeLists.txt` |
 | Tests | `tests/test_simulation_time.cpp`, `test_simulation_clock.cpp`, `test_step_pacer.cpp`, `test_effective_speed.cpp`, `test_time_anchor.cpp`, `test_pause_on_marker.cpp`, `test_tick_controller.cpp`, `test_simulation_random.cpp`, `test_virtual_clock.cpp` |
 | Prerequisites | [Task 1](01-foundations.md) (`avis::error`, `AVIS_CHECK`), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash, for the seeds of 14.7), [Task 10.1](10-scene-management.md) (`simulation/time.h` with `simulation_duration`, `step_index`, `time_of_step`, `time_anchor`). The existing `avis::finite_state_machine` is used for the clock. |
 
@@ -310,14 +310,34 @@ flowchart LR
   *As implemented:* the golden values cover `name_hash`, `host_seed`, `sensor_seed`, `mix_seed`, `ideal_objects_seed`, and the first output of `pcg32` and `make_engine` from a derived seed. `name_hash("")` is XXH3-64's published value for the empty input. There's also a test that `bounded` stays in range and hits every value.
 
 ## 14.8 Docs and cleanup
-- [ ] Update [03](../design/03-simulation-core.md) wherever the implementation differs:
+- [x] Update [03](../design/03-simulation-core.md) wherever the implementation differs:
   - the rational `time_scale`
   - `tick_controller` placed in the library rather than only in the Workbench's simulation thread (code placement table)
   - the reduced `virtual_clock_state`
   - the PRNG choice
-- [ ] Check task 12 Part B's tick-loop step against what was built: it wires `tick_controller`'s actions to the coordinator and the simulation thread.
-- [ ] Add rows to the [README](README.md), and an **As implemented** section here.
-- [ ] Run the `[simulation]` tests 20 times in random order, in Debug and ASan.
+
+  *As implemented:* 03's code placement has rows for the library's components and puts the simulation thread in `AVIS_WORKBENCH_SIMULATION`. §2 describes the reduced `virtual_clock_state`, §3 faults and *Retry*, §4.1–§4.2 the rational scales and `tick_controller`'s inputs and actions, §5.1 the round trip and commits while paused, §5.3 the `pause_on` syntax, and §6 the PRNG choice and the seed derivations. 04 §2.2's example names the `model_event:<name>` syntax.
+- [x] Check task 12 Part B's tick-loop step against what was built: it wires `tick_controller`'s actions to the coordinator and the simulation thread.
+
+  *As implemented:* 12.21 has a note mapping each command, report and action onto `tick_controller`'s methods. What the controller doesn't do is listed there too: binding the clock facade on the simulation thread and calling `set_committed` at each commit.
+- [x] Add rows to the [README](README.md), and an **As implemented** section here.
+
+  *As implemented:* the README's row for 14 names the rational scales and `pcg32`. Its three open points for 14 are marked resolved, and five rows record what 14 found and settled.
+- [x] Run the `[simulation]` tests 20 times in random order, in Debug and ASan.
+
+  *As implemented:* 78 test cases, 40 runs, all passed, with no AddressSanitizer reports.
+
+## As implemented
+Each step's differences from the plan are recorded in its own section, and 03 was updated to match in 14.8, so those notes are the history and 03 the reference. Across the steps:
+- **Done:** 14.1–14.8.
+- **The components** (`AVIS_LIB`, `avis::simulation`): the time helpers, `simulation_clock_state`, `step_pacer` with rational `time_scale`s, `effective_speed`, the anchors and `render_time`, `pause_set`, `tick_controller`, and the seeded random streams. The `virtual_clock_state` is reduced to the committed tick's time.
+- **Found on the way:**
+  - The silent-slowdown clamp of 03 §4.2 lost each step's round trip; it's now the next step not yet sent (14.3).
+  - `pause_on` needed a syntax for model events by name: `model_event:<name>` (14.5).
+  - Faults leave only stop or a new start, and *Retry* re-sends the failed step (14.5).
+  - The pacer needed `cancel_single_step()`, since resume or stop dropped a single step only in the clock (14.5).
+- **Tests:** the `[simulation]` tests (78 test cases) passed 20 random-order runs in Debug and in ASan, and the whole Debug suite passed (894 test cases) in 14.5. The Release run is left to you, as for the earlier tasks.
+- **Open for later tasks:** the simulation thread's loop and the coordinator (12.21, Part B), the determinism check mode (tasks 19–21), the renderer's interpolation with `render_time` (11.5).
 
 ## Acceptance criteria
 - Simulation time comes only from `k × Δt` in integer nanoseconds, and pacing uses integer ratio arithmetic.
@@ -329,9 +349,9 @@ flowchart LR
 - All tests pass in Debug, Release and ASan.
 
 ## Open points
-- **Where the tick logic lives.** 03's code placement puts the tick loop in `apps/workbench/simulation/simulation_thread.*`. This task puts the pure decision logic (`tick_controller`) in `AVIS_LIB` so it's testable without the Workbench, and leaves the loop (threads, queues, waits) in the Workbench. The alternative is putting the controller in task 12's `AVIS_WORKBENCH_SIMULATION` library.
-- **Rational scales.** 03 §4.2 asks for "integer arithmetic via ratio". A rational per listed scale does that exactly. A free-form scale from a slider would need a denominator such as 1000 (per-mille). Recommended: the fixed list of 12 §6, since the UI only offers those.
-- **`max` speed's first sample.** 03 §5.1 seeds the EMA with `Δt` over the first step's round-trip time at `max`. The round trip is measured by the coordinator (send to commit), so the tick controller takes it as an input.
-- **Removing `virtual_clock_state`'s wall-clock mode.** Its only user, the iteration-1 Driver prototype, is removed by task 13.14. A free-running clock for tools would be a separate type, not a mode of the simulation clock.
-- **PRNG choice per subsystem.** 03 §6 allows `std::mt19937_64` or PCG32. Recommended: PCG32 for the streams models and sensor noise use (small state, cheap to fork per object) and `mt19937_64` only where a standard engine is required by a library API.
-- **Where the pause set lives.** 03's code placement puts pause on marker in `apps/workbench/simulation/marker_pause.*`. This task puts the matching (`pause_set`) in `AVIS_LIB` next to the tick controller, since the controller acts on it, and leaves the marker mapping and the UI in the Workbench. The headless stepper (task 21) reuses it to stop at a marker.
+- **Where the tick logic lives.** 03's code placement puts the tick loop in `apps/workbench/simulation/simulation_thread.*`. This task puts the pure decision logic (`tick_controller`) in `AVIS_LIB` so it's testable without the Workbench, and leaves the loop (threads, queues, waits) in the Workbench. The alternative is putting the controller in task 12's `AVIS_WORKBENCH_SIMULATION` library. *Settled:* in `AVIS_LIB`; 03's code placement updated (14.8).
+- **Rational scales.** 03 §4.2 asks for "integer arithmetic via ratio". A rational per listed scale does that exactly. A free-form scale from a slider would need a denominator such as 1000 (per-mille). Recommended: the fixed list of 12 §6, since the UI only offers those. *Settled in 14.3:* the fixed list; 03 §4.1–§4.2 updated (14.8).
+- **`max` speed's first sample.** 03 §5.1 seeds the EMA with `Δt` over the first step's round-trip time at `max`. The round trip is measured by the coordinator (send to commit), so the tick controller takes it as an input. *Settled in 14.5:* the tick controller measures it itself, from its `send_step` to the commit, so the coordinator needn't report it; recorded in 03 §5.1 (14.8).
+- **Removing `virtual_clock_state`'s wall-clock mode.** Its only user, the iteration-1 Driver prototype, is removed by task 13.14. A free-running clock for tools would be a separate type, not a mode of the simulation clock. *Settled in 14.6:* removed; recorded in 03 §2 (14.8).
+- **PRNG choice per subsystem.** 03 §6 allows `std::mt19937_64` or PCG32. Recommended: PCG32 for the streams models and sensor noise use (small state, cheap to fork per object) and `mt19937_64` only where a standard engine is required by a library API. *Settled in 14.7:* both are in `simulation/random.h`; recorded in 03 §6 (14.8).
+- **Where the pause set lives.** 03's code placement puts pause on marker in `apps/workbench/simulation/marker_pause.*`. This task puts the matching (`pause_set`) in `AVIS_LIB` next to the tick controller, since the controller acts on it, and leaves the marker mapping and the UI in the Workbench. The headless stepper (task 21) reuses it to stop at a marker. *Settled:* in `AVIS_LIB`; 03's code placement updated (14.8).

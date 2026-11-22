@@ -6,10 +6,14 @@ Covers the virtual clock, the fixed-timestep tick loop in the Workbench, time sc
 
 | Feature | Namespace | CMake target | Location |
 |---|---|---|---|
-| Virtual clock facade (`basic_virtual_clock`, `virtual_clock_state`) | `avis` | `AVIS_LIB` | `include/avis/virtual_clock*.h` (existing) |
+| Virtual clock facade (`basic_virtual_clock`, `virtual_clock_state`: the committed tick's time, §2) | `avis` | `AVIS_LIB` | `include/avis/virtual_clock*.h` (existing) |
 | Finite state machine | `avis` | `AVIS_LIB` | `include/avis/finite_state_machine.h` (existing) |
 | Simulation time types (`simulation_duration`, `step_index`), clock state machine | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/time.h`, `clock.h` |
-| Tick loop, `apply_result`, pause on marker, interpolation anchor publishing | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/simulation/simulation_thread.*` |
+| Step pacer and `time_scale` (§4.2), effective speed (§5.1), time anchors and `render_time` (§5.2), the pause set (§5.3), and `tick_controller`: the tick loop's decisions | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/step_pacer.h`, `effective_speed.h`, `time_anchor.h`, `pause_on_marker.h`, `tick_controller.h` |
+| Seeded random streams and seed derivations (§6) | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/random.h` |
+| Tick loop (the thread, its queue and waits, carrying out `tick_controller`'s actions), `apply_result`, mapping timeline events onto markers, the pause-on UI, interpolation anchor publishing | `avis::workbench` | `AVIS_WORKBENCH_SIMULATION` | `apps/workbench/simulation/simulation_thread.*` |
+
+The tick loop's **decisions** live in the library as `tick_controller`, a pure, single-threaded component driven by explicit wall times, with no threads, network or scene. So all of this document can be tested with a fake wall clock and a fake World, and the headless stepper (task 21) can reuse them. The Workbench's simulation thread only wires the inputs and carries out the actions (§4.2).
 | Render interpolation | `avis::workbench::rendering` | `AVIS_WORKBENCH_RENDERING` | `apps/workbench/rendering/` |
 
 ## 1. Requirements
@@ -38,7 +42,9 @@ namespace avis::simulation
 
 - Simulation time is always derived from the **step index**: `t_k = k · delta_time`. Accumulating floating-point time is forbidden.
 - `delta_time` must be a whole number of nanoseconds. It defaults to **20 ms (50 Hz)**, and the scenario may set any value from 1 ms to 100 ms. Sensors typically run at about 10 Hz, so 50 Hz leaves the models' motion finer resolution than the sensor rate.
-- The existing `avis::basic_virtual_clock<StoragePolicy>` / `virtual_clock_state` stay as the **`std::chrono`-compatible clock facade**: `now()` returns the time of the current committed tick, bound to the simulation thread's state through `tls_state_policy`.
+- `validate_delta_time` checks the range; the scenario parser's `validate_parsed_delta_time` takes the parsed double and also rejects NaN and infinity.
+- The existing `avis::basic_virtual_clock<StoragePolicy>` / `virtual_clock_state` stay as the **`std::chrono`-compatible clock facade** (`simulation_clock`, with `tls_state_policy`): `now()` returns the time of the current committed tick, bound to the simulation thread's state.
+- `virtual_clock_state` holds **only** that time, in an atomic. The simulation thread sets it with `set_committed(t_k)` when step `k` commits, and `reset()`s it for a new run; it never advances by itself. Its iteration-1 wall-clock mode (resume, pause, scale, update from real time) is gone, since it read the wall clock for simulation time (§6). A free-running clock for tools would be a separate type.
 
 ## 3. Clock state machine
 
@@ -65,6 +71,8 @@ stateDiagram-v2
 
 There's also a **single step** command, available while paused, which issues exactly one tick.
 
+A **fault** (a host's fault, or a `host_fault` marker) pauses too, but the run can then only be stopped or started again: *resume*, *single step* and *retry* are refused. After a **failure**, *Retry* ([02 §8](02-communication.md#8-failure-handling)) re-sends the failed step, and the clock runs again when it commits; if the step already committed late, the clock runs again at once.
+
 `loading` covers the whole load order of [02 §7.2](02-communication.md#72-rules) rule 4: the World's `load`, then every host's, then step 0. Reaching the end of the run (`end_of_data`) moves the clock to `stopped`. The final state stays visible until *Reset*.
 
 ## 4. Tick loop
@@ -73,7 +81,7 @@ There's also a **single step** command, available while paused, which issues exa
 
 | Symbol | Meaning |
 |---|---|
-| `s` | Time scale: 0.1×–10×, plus `max` (as fast as the World and hosts allow) |
+| `s` | Time scale: a **rational** from the fixed list of the simulation bar ([12 §6](12-workbench.md#6-panels-and-controls)): 0.1×, 0.25×, 0.5×, 1×, 2×, 4×, 10×, plus `max` (as fast as the World and hosts allow) |
 | `k_c` | Last **committed** step (its result has been applied) |
 | `T` | Virtual target time, advanced by wall time × `s` |
 | `in_flight` | Whether a step request is outstanding |
@@ -112,9 +120,12 @@ loop:
 ```
 
 - **Clamping `T`** is how silent slowdown works. `T` stops at the time of the next step not yet sent: `t_{k_c+1}`, or `t_{k_c+2}` while step `k_c+1` is in flight. So the time the World and the hosts spend on a step counts towards the next one: a step that commits within `Δt / s` of wall time keeps the full speed. A slower one leaves exactly one step due at its commit. Slowness is never a failure: only silence pauses ([02 §7.2](02-communication.md#72-rules)). Nothing accumulates, so there are no catch-up bursts. A failed step brings `T` back to `t_{k_c+1}`. (Clamping to `t_{k_c+1}` while a step is in flight, as iteration 2 first wrote it, would lose each step's round trip: a 10 ms round trip at 1× with `Δt` = 20 ms would give one step per 30 ms. Task 14.3 found this.)
+- **Integer scaling.** `s` is a ratio `n / d`, so `T` advances by `elapsed × n / d` in integer nanoseconds, and the remainder of the division carries over to the next advance. So 0.25× and 0.1× are exact over any run, and no floating point touches simulation time. A free-form scale (a slider) would need a fixed denominator such as per-mille; the UI offers only the list.
 - With `s = max`, the `T` check is skipped and the next step is sent the moment the previous one commits.
 - The loop doesn't spin. It blocks on a condition variable until a result, a command or the next due time.
 - **Effective speed** is `s_effective` (§5.1), published to the UI status bar for information only.
+- **`tick_controller`** makes the loop's decisions. Its inputs are the commands (start with the validation outcome, pause, resume, single step, retry, stop, set scale, set the pause set), the lockstep coordinator's reports (load completed, step `k` committed with its markers, step failed as a failure or a fault, end of data), presentation changes, and the wall time. Each call returns the **actions**: send `load`, a step request or `unload`; publish or republish the snapshot with its anchor; the clock's new state; and `wake_at`, the next due wall time or republish time, which bounds the condition-variable wait. A command the state doesn't accept is an error and changes nothing. The simulation thread carries out the actions, and sets the clock facade's committed time (§2) at each commit.
+- `unload` is sent after a failed load and on *stop*, but not at the end of data: the World is then `ended`, and the next load restarts it.
 
 ### 4.3 `apply_result(k)`
 On the simulation thread, in a fixed order:
@@ -153,7 +164,8 @@ The rendered time should advance as fast as steps **actually** commit, not as fa
 
 - At every commit the simulation thread measures `r = Δt / (wall_commit_k − wall_commit_{k−1})` and keeps an exponential moving average over about the last 8 commits: `ema = ema + (r − ema) / 8`.
 - `s_effective = min(s, ema)` for a finite scale, and `s_effective = ema` for `max`.
-- Intervals that contain a pause aren't measured: the first commit after *start* or *resume* only records its wall time. Until there's a sample, `ema` starts at `s` (or, for `max`, at `Δt` divided by that first step's round-trip time).
+- Intervals that contain a pause aren't measured: the first commit after *start* or *resume* only records its wall time, and commits while paused (single steps) aren't measured at all. Until there's a sample, `ema` starts at `s` (or, for `max`, at `Δt` divided by that first step's round-trip time, from send to commit, which `tick_controller` measures).
+- A commit several steps after the last measured one measures `(k − k_last) · Δt` over its interval.
 
 ### 5.2 Time anchor: commit, pause, single step, resume
 
@@ -173,7 +185,7 @@ Interpolation per entity:
 - Interpolation lives purely in the renderer. Simulation state is never interpolated.
 
 ### 5.3 Pause on marker
-The developer chooses **marker kinds** that pause the run as soon as they occur ([02 §6.8](02-communication.md#68-timeline_event)): for example `contact_start`, `left_drivable`, `host_fault`, `privileged_use`, or `model_event`s by name. The defaults come from `workbench.yaml` and the scenario's `visualization` section can override them ([04 §2.2](04-scenario-and-dataset.md#22-scenario)).
+The developer chooses **marker kinds** that pause the run as soon as they occur ([02 §6.8](02-communication.md#68-timeline_event)): for example `contact_start`, `left_drivable`, `host_fault`, `privileged_use`, or `model_event`s by name. The defaults come from `workbench.yaml` and the scenario's `visualization` section can override them ([04 §2.2](04-scenario-and-dataset.md#22-scenario)). A scenario's list replaces the configured one, even when it's empty. Each `pause_on` entry is a marker kind's name, or `model_event:<name>` for a model event by name; an unknown entry is a configuration error naming it. The Workbench's own `long_step` marker can be chosen too.
 
 - The check runs at **commit**, on the committed step's markers, so the run stops with step `k` on screen, exactly the step in which the marker occurred (§4.2).
 - A fault always pauses, whether or not `host_fault` is in the set.
@@ -187,7 +199,7 @@ The developer chooses **marker kinds** that pause the run as soon as they occur 
 |---|---|
 | Simulation time comes from `step_index · delta_time`, never from wall clock | All |
 | No reading of wall-clock time in simulation logic (pacing only) | All |
-| A single seeded PRNG per subsystem, seeded via SplitMix64: each host from `scenario.random_seed` and `xxh3(host_id)`, with the scenario's host id, never the process's ([02 §5.4](02-communication.md#54-connect--disconnect)); each sensor from the host's seed and `xxh3(sensor name)`; `ideal_objects` noise from the host's seed, the step index and the request index. Use `std::mt19937_64` or PCG32, never `std::random_device` | World, models |
+| A single seeded PRNG per subsystem, seeded via SplitMix64: each host from `scenario.random_seed` and `xxh3(host_id)`, with the scenario's host id, never the process's ([02 §5.4](02-communication.md#54-connect--disconnect)); each sensor from the host's seed and `xxh3(sensor name)`; `ideal_objects` noise from the host's seed, the step index and the request index. PCG32 for the streams models and sensor noise use (small state, cheap to fork per object), `std::mt19937_64` only where a library API needs a standard engine, never `std::random_device` | World, models |
 | The World processes host replies in **host-index order**, never arrival order, and iterates actors, tiles and hosts in id order | World |
 | The set of tiles that take part in a step follows the active-set rule, never load timing; a step waits for missing active tiles ([05 §5.2](05-world.md#52-active-set-and-far-ring)) | World |
 | CPU ray casts (`ground`, contacts, `ideal_objects` occlusion) use the fixed traversal order and tie-break of [05 §5.3](05-world.md#53-cpu-bvh) | World |
@@ -199,6 +211,14 @@ The developer chooses **marker kinds** that pause the run as soon as they occur 
 | Debug-layer settings change only what a host publishes, never what its model computes | Driver Host, models |
 | Floating-point environment: default rounding, `/fp:precise` | All |
 | Containers iterated for simulation logic must have deterministic order (no iteration over `unordered_map` for logic) | All |
+
+The seeds come from named functions in `avis/simulation/random.h`, which every process uses, so they can't drift apart. `mix_seed(seed, v)` is one SplitMix64 step over `seed XOR v · 0xD6E8FEB86659FD93`, and:
+
+- `host_seed = mix_seed(scenario.random_seed, xxh3(host_id))`, which the Workbench sends in the host's `load`
+- `sensor_seed = mix_seed(host_seed, xxh3(sensor name))`
+- `ideal_objects_seed = mix_seed(mix_seed(host_seed, k), request index)`
+
+where `xxh3` is the 64-bit XXH3 with seed 0. `pcg32` is the PCG-XSH-RR 64/32 reference algorithm with a stream selector. The `<random>` distributions' results differ between standard libraries, so values that must match across platforms come from an engine's raw output or `pcg32::bounded`.
 
 **Rendering in the Workbench is not part of determinism.** TAA jitter, async compute timing and frame pacing are free to vary there. Rendering in the World for camera samples is: that's what the deterministic profile is for.
 
