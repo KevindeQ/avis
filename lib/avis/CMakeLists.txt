@@ -110,6 +110,8 @@ target_sources(AVIS_LIB
 		network/key_expressions.cpp
 		network/message_buffer.cpp
 		network/protocol/scene_stream.cpp
+		network/protocol/world_host/sensor_payloads.cpp
+		network/qoi.cpp
 		network/query.cpp
 		network/scout.cpp
 		network/session.cpp

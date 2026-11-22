@@ -103,6 +103,7 @@ target_sources(AVIS_TESTS
 		network/test_network_key_expressions.cpp
 		network/test_network_public_headers.cpp
 		network/test_network_publish_subscribe.cpp
+		network/test_network_qoi.cpp
 		network/test_network_query.cpp
 		network/test_network_scout.cpp
 		network/test_network_serializer.cpp
@@ -111,6 +112,7 @@ target_sources(AVIS_TESTS
 		network/test_protocol_host.cpp
 		network/test_protocol_scene_stream.cpp
 		network/test_protocol_world.cpp
+		network/test_protocol_world_host.cpp
 		test_observables.cpp
 		test_operation_registry.cpp
 		test_parallel_backend.cpp

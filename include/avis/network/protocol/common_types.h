@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -103,6 +104,69 @@ struct avis::network::enable_bulk_serialization<avis::network::protocol::color> 
 
 namespace avis::network::protocol
 {
+    // ---- Variants on the wire
+
+    namespace detail
+    {
+        template<typename Variant, std::size_t... Index>
+        void emplace_alternative(Variant& value, const std::size_t index, std::index_sequence<Index...>)
+        {
+            ((index == Index ? (void)value.template emplace<Index>() : (void)0), ...);
+        }
+    } // namespace detail
+
+    // A variant whose alternative another field already names (a sensor's kind picks its kind parameters): the
+    // writer refuses a variant holding another alternative (invalid_value), the reader emplaces alternative index.
+    // An index past the last alternative is invalid_value on both sides.
+    template<typename View, typename... Alternatives>
+    void field_alternative(View& view, std::variant<Alternatives...>& value, const std::size_t index)
+    {
+        if (!view.ok())
+        {
+            return;
+        }
+        if (index >= sizeof...(Alternatives))
+        {
+            view.fail(
+                protocol_error_kind::invalid_value,
+                "a variant index past its last alternative: " + std::to_string(index));
+            return;
+        }
+        if constexpr (View::is_reader)
+        {
+            detail::emplace_alternative(value, index, std::index_sequence_for<Alternatives...>{});
+        }
+        else if (value.index() != index)
+        {
+            view.fail(
+                protocol_error_kind::invalid_value,
+                "a variant holds alternative " + std::to_string(value.index()) + " where " + std::to_string(index) +
+                    " is expected");
+            return;
+        }
+        std::visit([&](auto& alternative) { view.field(alternative); }, value);
+    }
+
+    // A variant as a u8 alternative index, then the alternative
+    template<typename View, typename... Alternatives>
+    void field_variant(View& view, std::variant<Alternatives...>& value)
+    {
+        static_assert(sizeof...(Alternatives) <= 256);
+        auto index = static_cast<std::uint8_t>(value.index());
+        view.field(index);
+        field_alternative(view, value, index);
+    }
+
+    // An alternative with no fields
+    struct no_fields
+    {
+        bool operator==(const no_fields&) const = default;
+
+        template<typename View>
+        void serialize(View&)
+        {}
+    };
+
     // ---- property_value: a u8 tag, then the value (02 §6.1)
 
     enum class property_type : std::uint8_t

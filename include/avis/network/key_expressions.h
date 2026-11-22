@@ -15,6 +15,7 @@
 // is the process's own id.
 
 #include "avis/error.h"
+#include "avis/network/serializer.h"
 
 #include <cstdint>
 #include <string>
@@ -95,6 +96,12 @@ namespace avis::network::keys
         obstacle,
         all
     };
+
+    // tile_filter is also a field of world_geometry_request (02a §7.1)
+    constexpr enum_range<tile_filter> enum_values(tile_filter) noexcept
+    {
+        return { tile_filter::ground, tile_filter::all };
+    }
 
     // The key segment of each value, for example "register_vehicle"
     std::string_view to_string(discovery_method method) noexcept;
