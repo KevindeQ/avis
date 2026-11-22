@@ -103,6 +103,7 @@ target_sources(AVIS_TESTS
 		network/test_network_publish_subscribe.cpp
 		network/test_network_query.cpp
 		network/test_network_scout.cpp
+		network/test_network_serializer.cpp
 		network/test_network_session.cpp
 		network/test_network_shared_memory.cpp
 		test_observables.cpp

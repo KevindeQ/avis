@@ -104,6 +104,7 @@ target_sources(AVIS_LIB
 		io/mapped_file.cpp
 
 		network/declarations.cpp
+		network/byte_views.cpp
 		network/error.cpp
 		network/message_buffer.cpp
 		network/query.cpp

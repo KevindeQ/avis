@@ -159,17 +159,17 @@ The design asks for this spike "at the start of the World's implementation". It 
 ## 13.7 Serializer
 02 §4.
 
-- [ ] Move `apps/driver/serializer.h` to `include/avis/network/serializer.h`, in namespace `avis::network`, keeping its concept: one `serialize(view)` per struct, used for both reading and writing.
-- [ ] `network/byte_views.h`: `byte_writer` (appends to a `std::vector<std::byte>` or writes into a `message_buffer` of known size, for shared memory) and `byte_reader` (bounds-checked; a short read sets a sticky `truncated` error; `finish()` returns `result<void>`).
-- [ ] Both views handle: little-endian fixed-width scalars, `bool` as `u8`, enums through their underlying type with a range check on read, `std::string` (`u32` length + UTF-8, not validated), `std::vector<T>` (`u32` count; trivially copyable `T` as one bulk block, with the count checked against the remaining bytes before allocating), `std::optional<T>` (presence `u8`), Eigen fixed-size vectors and quaternions (`w, x, y, z`), and `bulk_block<T>` for blocks whose length comes from another field (lidar channels, image rows).
-- [ ] **Forward compatibility:** the reader ignores trailing bytes after the last known field; the writer never writes them.
+- [x] Move `apps/driver/serializer.h` to `include/avis/network/serializer.h`, in namespace `avis::network`, keeping its concept: one `serialize(view)` per struct, used for both reading and writing. *As implemented: a struct has a member `serialize(View&)` or a free `serialize(T&, View&)` found by ADL, and calls `view.field(x)` for each field; `serialize_fields` dispatches. The prototype's `serializer` class is gone (its dispatch suppressed ADL). Enums declare their valid values with an ADL function `enum_values(E)` returning `enum_range<E>` (contiguous) or `enum_flags<E>` (a bit mask); an enum without one doesn't compile. `apps/driver/simulator_driver.cpp` still includes the old header; it isn't built, and 13.14 deletes it.*
+- [x] `network/byte_views.h`: `byte_writer` (appends to a `std::vector<std::byte>` or writes into a `message_buffer` of known size, for shared memory) and `byte_reader` (bounds-checked; a short read sets a sticky `truncated` error; `finish()` returns `result<void>`). *As implemented: `byte_writer` also counts only (default-constructed), for sizing a shared-memory buffer, and its errors are sticky too: `payload_too_large` for a full fixed buffer or a length over `u32`, `invalid_value` for an undeclared enum value or a `bulk_block` whose length field disagrees; its `finish()` gives the bytes written. Helpers `serialized_size`, `to_bytes` and `from_bytes<T>`. Both views count their copy operations (`copies()`), for the bulk test.*
+- [x] Both views handle: little-endian fixed-width scalars, `bool` as `u8`, enums through their underlying type with a range check on read, `std::string` (`u32` length + UTF-8, not validated), `std::vector<T>` (`u32` count; trivially copyable `T` as one bulk block, with the count checked against the remaining bytes before allocating), `std::optional<T>` (presence `u8`), Eigen fixed-size vectors and quaternions (`w, x, y, z`), and `bulk_block<T>` for blocks whose length comes from another field (lidar channels, image rows). *As implemented: bulk elements are arithmetic types other than `bool`, Eigen fixed-size matrices of them without padding, and types that opt in with `enable_bulk_serialization<T>`; a non-bulk vector's count is checked against the remaining bytes at one byte per element. `bool` and presence bytes other than 0 or 1 are `invalid_value`. `std::vector<bool>` doesn't compile. Eigen matrices are written in storage order.*
+- [x] **Forward compatibility:** the reader ignores trailing bytes after the last known field; the writer never writes them.
 
 **Tests** (`test_network_serializer.cpp`, `[network][unit]`):
-- [ ] Round trips for every supported type, empty strings and vectors, absent optionals, quaternions in `w, x, y, z` order.
-- [ ] Little-endian layout byte by byte for `u16`, `i64`, `f64`.
-- [ ] A bulk `std::vector<Eigen::Vector3f>` of 100,000 elements is one `memcpy`.
-- [ ] Every truncation point of a sample struct gives `truncated_payload`, never a crash (all prefixes, under ASan). A count of 2³² − 1 fails without allocating.
-- [ ] A reader for version *n* reads a struct written by version *n + 1* with an extra trailing field.
+- [x] Round trips for every supported type, empty strings and vectors, absent optionals, quaternions in `w, x, y, z` order.
+- [x] Little-endian layout byte by byte for `u16`, `i64`, `f64`.
+- [x] A bulk `std::vector<Eigen::Vector3f>` of 100,000 elements is one `memcpy`. *As implemented: checked through `copies()`: the count and one block, on both sides.*
+- [x] Every truncation point of a sample struct gives `truncated_payload`, never a crash (all prefixes, under ASan). A count of 2³² − 1 fails without allocating. *As implemented: run in Debug only; there is no ASan preset yet, so the ASan run waits for 13.14's.*
+- [x] A reader for version *n* reads a struct written by version *n + 1* with an extra trailing field.
 
 ## 13.8 Framing and `message_buffer`
 02 §4.
