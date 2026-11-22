@@ -20,12 +20,13 @@ namespace avis::simulation
         bool valid_ratio(const time_scale scale) noexcept
         {
             return scale.is_max() || (scale.numerator > 0 && scale.denominator > 0 &&
-                                         scale.numerator < maximum_ratio_term && scale.denominator < maximum_ratio_term);
+                                      scale.numerator < maximum_ratio_term && scale.denominator < maximum_ratio_term);
         }
 
         time_scale checked_scale(const time_scale scale) noexcept
         {
-            if (!AVIS_CHECK("simulation",
+            if (!AVIS_CHECK(
+                    "simulation",
                     valid_ratio(scale),
                     "step_pacer: a finite time scale needs a positive ratio with terms below 2^31"))
             {
@@ -36,7 +37,8 @@ namespace avis::simulation
 
         simulation_duration checked_delta_time(const simulation_duration delta_time) noexcept
         {
-            if (!AVIS_CHECK("simulation", delta_time > simulation_duration::zero(), "step_pacer: delta_time must be > 0"))
+            if (!AVIS_CHECK(
+                    "simulation", delta_time > simulation_duration::zero(), "step_pacer: delta_time must be > 0"))
             {
                 return default_delta_time;
             }
@@ -71,7 +73,8 @@ namespace avis::simulation
         const double highest = finite_time_scales.back().to_double();
         if (!(scale >= lowest * (1.0 - tolerance) && scale <= highest * (1.0 + tolerance)))
         {
-            return std::unexpected{ make_error(generic_error_kind::invalid_configuration,
+            return std::unexpected{ make_error(
+                generic_error_kind::invalid_configuration,
                 std::format("time scale {} is outside 0.1x to 10x", scale)) };
         }
 
@@ -250,6 +253,11 @@ namespace avis::simulation
     void step_pacer::request_single_step() noexcept
     {
         single_step_pending_ = true;
+    }
+
+    void step_pacer::cancel_single_step() noexcept
+    {
+        single_step_pending_ = false;
     }
 
     void step_pacer::set_scale(const time_scale scale) noexcept

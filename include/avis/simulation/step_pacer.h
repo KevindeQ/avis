@@ -65,13 +65,10 @@ namespace avis::simulation
     };
 
     // 0.1x, 0.25x, 0.5x, 1x, 2x, 4x and 10x (12 §6), in increasing order
-    inline constexpr std::array<time_scale, 7> finite_time_scales{ time_scale::ratio(1, 10),
-        time_scale::ratio(1, 4),
-        time_scale::ratio(1, 2),
-        time_scale::ratio(1, 1),
-        time_scale::ratio(2, 1),
-        time_scale::ratio(4, 1),
-        time_scale::ratio(10, 1) };
+    inline constexpr std::array<time_scale, 7> finite_time_scales{ time_scale::ratio(1, 10), time_scale::ratio(1, 4),
+                                                                   time_scale::ratio(1, 2),  time_scale::ratio(1, 1),
+                                                                   time_scale::ratio(2, 1),  time_scale::ratio(4, 1),
+                                                                   time_scale::ratio(10, 1) };
 
     class step_pacer
     {
@@ -114,6 +111,9 @@ namespace avis::simulation
 
         // One step while paused (03 §3): due once, then consumed by on_step_sent. T doesn't advance.
         void request_single_step() noexcept;
+
+        // Drops a pending single step (the clock drops it on leaving paused)
+        void cancel_single_step() noexcept;
 
         // Takes effect at the next advance, without resetting T
         void set_scale(time_scale scale) noexcept;

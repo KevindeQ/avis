@@ -160,6 +160,7 @@ target_sources(AVIS_TESTS
 		test_scene.cpp
 		test_scene_types.cpp
 		test_scene_viewing_aids.cpp
+		test_pause_on_marker.cpp
 		test_sender_of.cpp
 		test_effective_speed.cpp
 		test_simulation_clock.cpp
@@ -167,6 +168,7 @@ target_sources(AVIS_TESTS
 		test_step_pacer.cpp
 		test_time_anchor.cpp
 		test_thread_pool.cpp
+		test_tick_controller.cpp
 		test_transient_resource_pool.cpp
 		workbench/rendering/test_blue_noise.cpp
 		workbench/rendering/test_cascades.cpp

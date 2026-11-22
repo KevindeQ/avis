@@ -177,8 +177,17 @@ flowchart LR
 ## 14.5 Pause on marker and the tick controller
 03 §4.2, §4.4, §5.2, §5.3, 02 §7.2, §7.4.
 
-- [ ] `simulation/pause_on_marker.h`: `pause_set { kinds; model_event_names; }` over the marker kinds of 02 §6.8 (`contact_start`, `contact_end`, `left_drivable`, `entered_drivable`, `no_ground`, `host_fault`, `warning`, `sensor_degraded`, `sensor_no_data`, `privileged_use`, `model_event`, plus the Workbench's own `long_step`), with `from_strings` (the `pause_on` lists of `workbench.yaml` and the scenario's `visualization`, 04 §2.2; a scenario list replaces the configured one) and `matches(span<const marker>) → optional<marker>`, which returns the first matching marker in the order given. A `model_event` matches by name when names are listed, otherwise any. The marker type here is a small protocol-independent struct (kind, host id, name, step); task 12 maps `timeline_event` onto it. Faults always pause, whether listed or not (03 §5.3), so the controller handles them separately.
-- [ ] `simulation/tick_controller.h` combines the clock (14.2), the pacer (14.3), the effective speed and the anchors (14.4) into the decisions of 03 §4.2's loop. It has no threads, network or scene.
+- [x] `simulation/pause_on_marker.h`: `pause_set { kinds; model_event_names; }` over the marker kinds of 02 §6.8 (`contact_start`, `contact_end`, `left_drivable`, `entered_drivable`, `no_ground`, `host_fault`, `warning`, `sensor_degraded`, `sensor_no_data`, `privileged_use`, `model_event`, plus the Workbench's own `long_step`), with `from_strings` (the `pause_on` lists of `workbench.yaml` and the scenario's `visualization`, 04 §2.2; a scenario list replaces the configured one) and `matches(span<const marker>) → optional<marker>`, which returns the first matching marker in the order given. A `model_event` matches by name when names are listed, otherwise any. The marker type here is a small protocol-independent struct (kind, host id, name, step); task 12 maps `timeline_event` onto it. Faults always pause, whether listed or not (03 §5.3), so the controller handles them separately.
+
+  *As implemented:*
+  - **Model events by name:** a `pause_on` entry is a kind's name, or `model_event:<name>`, which lists the name and also adds `model_event`. 04 §2.2 doesn't give a syntax for names, so this one is new.
+  - **The marker:** it also carries the timeline event's `message`, which the pause banner uses.
+  - **The other functions:**
+    - `pauses(marker)` checks one marker.
+    - `resolve(configured, optional scenario)` gives the scenario's list when there is one, even an empty one.
+    - `add` and `add_model_event` build a set in code.
+  - **Errors:** an unknown kind, or `model_event:` with no name, fails with `invalid_configuration`, naming the entry.
+- [x] `simulation/tick_controller.h` combines the clock (14.2), the pacer (14.3), the effective speed and the anchors (14.4) into the decisions of 03 §4.2's loop. It has no threads, network or scene.
   - **Inputs:**
     - `command(simulation_command_kind, wall_now)`: start (with the validation outcome), pause, resume, single step, stop, set scale, set pause set
     - `load_completed(ok, step_count)`: the coordinator reports it after the World's and every host's `load` (02 §7.2 rule 4)
@@ -194,7 +203,23 @@ flowchart LR
     - `state_changed`
 
   It never decides on its own to talk to the World except through these actions.
-- [ ] Rules carried over from 03 and 02:
+
+  *As implemented:* `simulation/tick_controller.h`.
+  - **Commands:** one method per command instead of `command(kind, wall_now)`, since each carries different data:
+    - `start(validation, delta_time, wall_now)` also validates the timestep.
+    - `pause`, `resume`, `single_step`, `stop`, `set_scale(scale, wall_now)` and `set_pause_set(set)`.
+    - **`retry(wall_now)`** is the *Retry* command of 02 §8, for a clock paused by a failure. It re-sends the failed step, and the clock runs again when that step commits. If the step already committed late, it runs again at once, without re-sending.
+  - **Return values:** commands and reports return `result<tick_actions>`. A call the state doesn't accept returns a `logic_error` and changes nothing. `presentation_changed` and `update` can't fail.
+  - **Failures:** `step_failed` takes a `step_failure_kind`. A `failure` can be retried. A `fault` (also a `host_fault` marker) leaves only stop or a new start, so `resume`, `single_step` and `retry` are refused after one.
+  - **`tick_actions` fields:**
+    - `send_step { step, simulation_time, delta_time }`
+    - `publish_snapshot { step, anchor }`
+    - `republish` (the anchor)
+    - `send_load` and `send_unload`
+    - `wake_at`
+    - `state_changed` (the new state)
+  - **When unload is sent:** after a failed load (or a failed step 0) and on stop, but not at the end of data. The World is then `ended`, and the next load restarts it.
+- [x] Rules carried over from 03 and 02:
   - **One step in flight** (02 §7.2 rule 1): `send_step` only when the pacer is due and nothing is in flight.
   - **Step 0** is sent right after a successful load of the World and every host (02 §7.2 rule 4). The clock moves to `running` once step 0 commits.
   - **Pause on marker** (03 §5.3): at commit, when the step's markers match the pause set, the clock moves to `paused` with `pause_reason = marker` and `anchor_hold` at `t_k`, so step `k` is on screen. A `host_fault` marker always pauses.
@@ -203,19 +228,37 @@ flowchart LR
   - Pause, single step, resume and stop set their anchors and republish through the presentation path (03 §5.2).
   - **Presentation republish coalescing:** at most one republish per 16 ms (03 §4.4). A commit clears the dirty flag, since its publish includes the change.
   - `set_scale` takes effect at the next `update` without resetting `T`.
-- [ ] `step_index` and `simulation_time` queries for the simulation bar: `k_c`, `t_{k_c}`, `step_count`, `s_effective`.
+
+  *As implemented:*
+  - **Pause:**
+    - `pause` advances `T` to the pause time first, so the wall time up to the pause still counts.
+    - A step that was in flight when the clock paused still commits, held at its `t_k`.
+    - **Commits while paused:** a single step, a late commit or a step that was in flight at the pause is held at its `t_k`. These commits don't change the pause reason, since the clock has no transition for that.
+  - **Resume** keeps the anchor and doesn't republish. Leaving paused also drops a single step still waiting in the pacer, through the pacer's new `cancel_single_step()`.
+  - **Single step:**
+    - A second `single_step` is refused while the first is still in flight.
+    - A `single_step` requested while another step is in flight follows that step.
+    - When a single step reaches the end of data, the clock stops through `stop()` (the note for 14.5 in 14.2).
+  - **`set_scale`** advances `T` at the old scale first, then takes effect at once.
+  - **Republishes:**
+    - A pause, a failure or a stop republishes at once, and starts the 16 ms window.
+    - A presentation change republishes at once when the window is over. Otherwise it waits, and `wake_at` is the end of the window.
+  - **No step beyond the last:** the controller never sends step `step_count` or later.
+- [x] `step_index` and `simulation_time` queries for the simulation bar: `k_c`, `t_{k_c}`, `step_count`, `s_effective`.
+
+  *As implemented:* the queries are `committed_step()`, `committed_time()`, `step_count()` and `effective_speed()`. There are also `state()`, `pause_reason()`, `in_flight_step()`, `failed_step()`, `faulted()`, `scale()`, `delta_time()`, `anchor()`, `pauses()`, `clock()` and `pacer()`. `time_anchor` gained a defaulted `operator==`.
 
 **Tests** (`test_pause_on_marker.cpp`, `test_tick_controller.cpp`, scripted scenarios with a fake wall clock and a fake World that answers through the inputs):
-- [ ] `pause_set`: each kind matches; model events by name and by kind only; a scenario list replaces the configured one; an unknown kind name is an error with the name.
-- [ ] **Pause on marker:** a commit whose markers match pauses with the anchor at `t_k`, and running again from step 0 with the same commits pauses at the same step. Markers that don't match change nothing.
-- [ ] **Start to end:** start, then a successful load and step 0 committed puts the clock in `running`. Steps follow at Δt. `end_of_data` at `step_count − 1` stops the clock with the anchor held.
-- [ ] **One in flight:** a slow commit never produces a second `send_step` (silent slowdown).
-- [ ] **Pause and resume** follow the 03 §5.2 anchors, and resume doesn't send a step until it's due.
-- [ ] **Single step** while paused sends exactly one step, and the anchor holds at the new `t_k`.
-- [ ] **Failure** pauses with a republish. `retry_succeeded` resumes, and a late commit of the in-flight step is accepted (02 §7).
-- [ ] **Presentation:** 50 changes within 16 ms give one `republish`, and a commit within the window gives none.
-- [ ] **Commands in the wrong state** (resume while running, start while loading) return errors and produce no actions.
-- [ ] **Determinism:** the sequence of `send_step` values (k, times) is identical across two runs with different wall-time jitter and the same commits. Only the timing of `send_step` changes.
+- [x] `pause_set`: each kind matches; model events by name and by kind only; a scenario list replaces the configured one; an unknown kind name is an error with the name.
+- [x] **Pause on marker:** a commit whose markers match pauses with the anchor at `t_k`, and running again from step 0 with the same commits pauses at the same step. Markers that don't match change nothing.
+- [x] **Start to end:** start, then a successful load and step 0 committed puts the clock in `running`. Steps follow at Δt. `end_of_data` at `step_count − 1` stops the clock with the anchor held.
+- [x] **One in flight:** a slow commit never produces a second `send_step` (silent slowdown).
+- [x] **Pause and resume** follow the 03 §5.2 anchors, and resume doesn't send a step until it's due.
+- [x] **Single step** while paused sends exactly one step, and the anchor holds at the new `t_k`.
+- [x] **Failure** pauses with a republish. `retry_succeeded` resumes, and a late commit of the in-flight step is accepted (02 §7).
+- [x] **Presentation:** 50 changes within 16 ms give one `republish`, and a commit within the window gives none.
+- [x] **Commands in the wrong state** (resume while running, start while loading) return errors and produce no actions.
+- [x] **Determinism:** the sequence of `send_step` values (k, times) is identical across two runs with different wall-time jitter and the same commits. Only the timing of `send_step` changes.
 
 ## 14.6 Virtual clock facade
 03 §2.

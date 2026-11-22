@@ -79,7 +79,8 @@ namespace avis::simulation
 
     // The number of steps of a run of the given duration, steps 0 to ceil(duration / delta_time) inclusive
     // (02 §5.5: the World's step_count). For duration >= 0 and delta_time > 0.
-    constexpr step_index step_count_for(const simulation_duration duration, const simulation_duration delta_time) noexcept
+    constexpr step_index
+        step_count_for(const simulation_duration duration, const simulation_duration delta_time) noexcept
     {
         if (duration.count() <= 0)
         {
@@ -100,6 +101,8 @@ namespace avis::simulation
         simulation_duration t_base{};
         std::chrono::steady_clock::time_point wall_base{};
         double rate = 0.0;
+
+        bool operator==(const time_anchor&) const = default;
     };
 } // namespace avis::simulation
 
