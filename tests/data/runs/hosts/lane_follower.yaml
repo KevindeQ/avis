@@ -1,0 +1,10 @@
+avis_host_setup: 1
+name: "Fixture host"
+vehicle:
+  contact_mesh: { file: ../vehicles/contact.glb }
+  display_model: { file: ../vehicles/display.glb }
+sensors:
+  - { name: gnss, kind: gnss_imu, model: ideal_gnss_imu, rate_hz: 50 }
+model:
+  name: example_lane_follower
+  parameters: { target_speed: 8.0 }

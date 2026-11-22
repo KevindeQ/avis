@@ -5,8 +5,8 @@
 | Milestone | **1** (the first end-to-end run) |
 | Design | [04 — Run Files & Recordings](../design/04-scenario-and-dataset.md) §1–§2 (run files, validation, hashes, editing rules). Related: [05a §4](../design/05a-driver-host.md#4-parameter-schemas) for the parameter schema (shared by driving models and sensor models, [02a §4.2](../design/02a-world-host-protocol.md#42-sensor-models)), [02 §5.2–§5.8](../design/02-communication.md#52-world_describe) for the catalogues and the `load` messages, [03 §2, §3](../design/03-simulation-core.md) for the timestep and editing rules. Decisions D-07, D-09, D-209, D-232, D-240 ([99](../design/99-decisions-and-open-questions.md)). |
 | Namespace | `avis::simulation` |
-| New public headers | `include/avis/simulation/`: `literals.h`, `diagnostic.h`, `run_files.h` (the three file structs), `run_files_yaml.h`, `run_files_validation.h`, `run_file_hash.h`, `parameter_schema.h`, `catalogue.h`, `run_document.h`, `run_files_protocol.h` |
-| New sources | `lib/avis/simulation/`: `literals.cpp`, `diagnostic.cpp`, `run_files.cpp`, `run_files_yaml.cpp` (yaml-cpp, private), `run_files_validation.cpp`, `run_file_hash.cpp`, `parameter_schema.cpp`, `run_document.cpp`, `run_files_protocol.cpp`, `yaml_location.h` (private) |
+| New public headers | `include/avis/simulation/`: `literals.h`, `diagnostic.h`, `run_files.h` (the three file structs), `load_result.h`, `run_files_yaml.h` (with `detail/run_load_sender.h`), `run_files_validation.h`, `run_file_hash.h`, `parameter_schema.h`, `catalogue.h`, `run_document.h`, `run_files_protocol.h` |
+| New sources | `lib/avis/simulation/`: `literals.cpp`, `diagnostic.cpp`, `run_files.cpp`, `run_files_yaml.cpp` (yaml-cpp, private), `run_load.cpp`, `run_files_validation.cpp`, `run_file_hash.cpp`, `parameter_schema.cpp`, `run_document.cpp`, `run_files_protocol.cpp`, `yaml_location.h` (private) |
 | Data | `data/runs/` with `kitti360_0000_lane_follower.avis.yaml`, `worlds/kitti360_0000.yaml`, `hosts/lane_follower.yaml` (04 §2.2–§2.4, with placeholders for the hashes until task 18's first world exists); fixtures under `tests/data/runs/` |
 | Tests | `tests/simulation/`: `test_simulation_literals.cpp`, `test_run_files_yaml.cpp`, `test_run_files_validation.cpp`, `test_run_file_hash.cpp`, `test_parameter_schema.cpp`, `test_run_files_catalogue.cpp`, `test_run_document.cpp`, `test_run_files_protocol.cpp` |
 | Prerequisites | [Task 0](00-external-dependencies.md) (yaml-cpp), [Task 1](01-foundations.md), [Task 5](05-io-layer.md) (`read_file`, `write_file` with atomic replace), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash), [Task 14.1](14-simulation-core.md) (timestep limits), [Task 14.5](14-simulation-core.md) (`pause_set` for `visualization.pause_on`). Only 15.9 needs [Task 13](13-network.md), for the protocol types. |
@@ -110,21 +110,49 @@ flowchart LR
 ## 15.3 YAML loading
 04 §1, §2.5.
 
-- [ ] `simulation/run_files_yaml.h`: `parse_scenario`, `parse_world_setup`, `parse_host_setup` (text + source name → `load_result<T>`), and `detect_run_file_kind(text)` from the type key on the first line (04 §1).
-- [ ] A named sender `load_run(scenario_path)` reads the scenario, resolves and reads the world setup and every host setup, and the meshes each host setup names (their bytes, for hashing and for the host's `load`, 02 §5.8), through the IO layer; parses on the parallel scheduler; completes with a `run_files` value (the three kinds of file, their paths, texts, mesh bytes and every diagnostic). A missing referenced file is a diagnostic at the reference's path, not a failure of the whole load.
-- [ ] Parsing:
+- [x] `simulation/run_files_yaml.h`: `parse_scenario`, `parse_world_setup`, `parse_host_setup` (text + source name → `load_result<T>`), and `detect_run_file_kind(text)` from the type key on the first line (04 §1).
+
+  *As implemented:*
+  - **Roles:** each parser also takes a `role` that starts the diagnostics' paths. A scenario has none, so the paths read `hosts[0].setup`. A world setup's is `world`, and a host setup's is the host's id (or `host` when parsed on its own).
+  - **Syntax errors:** a YAML syntax error is a diagnostic, as this step says, not the `avis::error` of the Conventions. Only `load_run` fails with an `avis::error`, when it can't read the scenario.
+  - **Headers:** `load_result`, `path_locations` (with `locate(locations, path)`, which falls back to the nearest parent path) and the `run_files` types are in a new `simulation/load_result.h`, since the sender's header needs them complete. `load_result` also has `had_comments` and `ok()`.
+  - **`detect_run_file_kind`** returns `optional<run_file_header { kind, version }>`. It skips empty lines, comments and `---`.
+- [x] A named sender `load_run(scenario_path)` reads the scenario, resolves and reads the world setup and every host setup, and the meshes each host setup names (their bytes, for hashing and for the host's `load`, 02 §5.8), through the IO layer; parses on the parallel scheduler; completes with a `run_files` value (the three kinds of file, their paths, texts, mesh bytes and every diagnostic). A missing referenced file is a diagnostic at the reference's path, not a failure of the whole load.
+
+  *As implemented:* `simulation/detail/run_load_sender.h` and `lib/avis/simulation/run_load.cpp` follow `load_shader_library`'s pattern, with a hand-written operation and no type erasure (D-66).
+  - **Three rounds:** the load reads in three rounds: the scenario; then the world setup and every host setup; then the meshes. It hops to the parallel scheduler to parse between rounds.
+  - **Paths:** each path is resolved against the directory of the file that names it, then lexically normalised.
+  - **Unreadable files:** any read failure of a referenced file, not only a missing file, is an error diagnostic. It says `'<path>' can't be read: <IO message>` at the reference's path and location: `world.setup`, `hosts[i].setup`, or `<host>.vehicle.contact_mesh.file`.
+  - **The result:** `run_files` holds `scenario_file`, `world_file` (absent when the scenario didn't parse) and `hosts` (one per scenario entry, with the setup and the meshes' bytes), each as path, `read`, text and `load_result`, plus every diagnostic. A host setup that doesn't parse has no meshes read.
+  - **Stopping:** a stop request, or a read stopped by its IO context, completes with `set_stopped`.
+- [x] Parsing:
   - the type key is required and must match the file's role and a known version; an `avis_scenario: 1` file is refused with 04 §2.5's message that iteration-1 scenarios aren't converted
   - every field with type checks; literals through 15.1; flow and block forms
   - `parameters` blocks are re-emitted as YAML text with `YAML::Emitter`
   - missing required sections are errors; a missing `visualization` gives the defaults
-- [ ] Unknown keys are **warnings**, kept in `unknown_keys`. A YAML syntax error is one error diagnostic with yaml-cpp's location; parsing of that file stops there.
-- [ ] Whether the text contained comments is recorded (`had_comments`), for the save notice (D-07).
+
+  *As implemented:*
+  - **Required:** a scenario needs `simulation`, `world` (`setup`) and `hosts` (each `id`, `setup`, `spawn`). A world setup needs `world` (`id`) and `window`. A host setup needs `vehicle` (`contact_mesh.file`) and `model` (`name`), and each sensor `name`, `kind` and `model`. Everything else, hashes included, is optional with 15.2's defaults.
+  - **Types:** values are type-checked as written. Integers are decimal, and unsigned ones refuse a sign. Numbers are finite. Booleans are what yaml-cpp accepts. A null string is empty.
+  - **Lengths:** positions, offsets, route points and mount positions take a bare number of metres or a literal such as `-0.5m`.
+  - **Angles:** a bare `yaw`, `azimuth` or `elevation` other than 0 is radians with a warning (task 15's open point). A bare mount angle isn't warned about, since 04 §2.4 says mounts are in radians.
+  - **Sensors:** a sensor's kind parameters are a `kind_parameters` map, read by the sensor's `kind`; a `gnss_imu` sensor with any is an error. `phase_ns` is an integer number of nanoseconds, as on the wire.
+  - **One of two:** a window is `frames` or `start`/`end`, not both. A spawn is `on_route` (with an optional `at`, default 0 m) or `pose`, exactly one. `speed_hints` need `points`.
+  - **Parameter blocks** (`parameters`, a camera's `calibration`) must be maps, or null for none.
+- [x] Unknown keys are **warnings**, kept in `unknown_keys`. A YAML syntax error is one error diagnostic with yaml-cpp's location; parsing of that file stops there.
+
+  *As implemented:* a kept key's path is from the file's root, without the role prefix, and its value is emitted YAML text. Diagnostics and kept keys are sorted into file order. A wrong type key or version stops the file after one diagnostic. The type-key errors are: another kind's key (`this is a world setup (avis_world_setup), not a scenario`), a missing key, iteration 1, and an unknown version.
+- [x] Whether the text contained comments is recorded (`had_comments`), for the save notice (D-07).
+
+  *As implemented:* a `#` at the start of a line or after a space, outside quotes. Block scalars aren't tracked, so a `#` after a space in a folded description counts too; it only shows a notice.
 
 **Tests** (`test_run_files_yaml.cpp`):
-- [ ] 04 §2.2–§2.4's three examples parse field by field, including the variant forms (`duration: recorded` and `120s`, `window.frames` and times, both spawn kinds, both route kinds, `sun: world` and an override).
-- [ ] A wrong type key, a scenario of version 1, a missing section, a wrong type each give an error with path, line and column.
-- [ ] An unknown key is a warning and is kept. Several problems in one file are all reported.
-- [ ] `[simulation]`: `load_run` reads a fixture run with relative paths, and reports a missing host setup at `hosts[0].setup`.
+- [x] 04 §2.2–§2.4's three examples parse field by field, including the variant forms (`duration: recorded` and `120s`, `window.frames` and times, both spawn kinds, both route kinds, `sun: world` and an override).
+- [x] A wrong type key, a scenario of version 1, a missing section, a wrong type each give an error with path, line and column.
+- [x] An unknown key is a warning and is kept. Several problems in one file are all reported.
+- [x] `[simulation]`: `load_run` reads a fixture run with relative paths, and reports a missing host setup at `hosts[0].setup`.
+
+  *As implemented:* the fixtures are under `tests/data/runs/` (`scenarios/`, `worlds/`, `hosts/`, `vehicles/`), reached through a new `AVIS_TEST_RUNS_DIRECTORY` define. The examples in the tests have real hashes in place of 04's elided ones. There are 15 test cases. Besides the listed ones, they cover kind parameters, the bare-angle warning, `detect_run_file_kind`, `locate`, and a scenario that can't be read (an `error_domain::io` error).
 
 ## 15.4 Hashes and changed files
 04 §2.6.

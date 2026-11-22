@@ -182,6 +182,8 @@ target_sources(AVIS_LIB
 		simulation/pause_on_marker.cpp
 		simulation/random.cpp
 		simulation/run_files.cpp
+		simulation/run_files_yaml.cpp
+		simulation/run_load.cpp
 		simulation/step_pacer.cpp
 		simulation/tick_controller.cpp
 		simulation/time.cpp

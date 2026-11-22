@@ -1,0 +1,7 @@
+avis_scenario: 2
+simulation: { timestep: 20ms }
+world: { setup: ../worlds/small.yaml }
+hosts:
+  - id: host-a
+    setup: ../hosts/no_such_host.yaml
+    spawn: start

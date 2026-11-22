@@ -1,0 +1,7 @@
+# A fixture run for load_run (docs/tasks/15-scenario.md §15.3)
+avis_scenario: 2
+name: "Fixture: lane follower"
+simulation: { timestep: 20ms, random_seed: 42, duration: 30s }
+world: { setup: ../worlds/small.yaml, hash: 0123456789abcdef }
+hosts:
+  - { id: host-a, setup: ../hosts/lane_follower.yaml, spawn: start, route: recorded_drive }

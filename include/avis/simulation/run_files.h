@@ -56,7 +56,7 @@ namespace avis::simulation
     // A key the loader didn't know, with its value as YAML text, kept for saving
     struct unknown_key
     {
-        std::string path; // from the file's root, as in diagnostics: "visualization.lidar.colour"
+        std::string path; // from the file's root, without the diagnostics' role prefix: "visualization.lidar.colour"
         std::string yaml;
 
         bool operator==(const unknown_key&) const = default;

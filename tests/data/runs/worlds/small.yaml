@@ -1,0 +1,8 @@
+avis_world_setup: 1
+name: "Fixture world"
+world: { id: synthetic_small, manifest_hash: fedcba9876543210 }
+window: { start: 0s, end: 30s }
+routes:
+  - { name: recorded_drive }
+spawns:
+  - { name: start, on_route: recorded_drive, at: 0m }

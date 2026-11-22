@@ -118,6 +118,7 @@ target_sources(AVIS_TESTS
 		network/test_protocol_world.cpp
 		network/test_protocol_world_host.cpp
 		simulation/test_run_files.cpp
+		simulation/test_run_files_yaml.cpp
 		simulation/test_simulation_literals.cpp
 		test_observables.cpp
 		test_operation_registry.cpp
@@ -276,6 +277,11 @@ target_compile_definitions(AVIS_TESTS
 target_compile_definitions(AVIS_TESTS
 	PRIVATE
 		AVIS_TEST_DATA_DIRECTORY="${CMAKE_SOURCE_DIR}/data")
+
+# The run-file tests load their fixture runs from the source tree (docs/tasks/15-scenario.md §15.3)
+target_compile_definitions(AVIS_TESTS
+	PRIVATE
+		AVIS_TEST_RUNS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/data/runs")
 
 # test_scene_gltf.cpp loads its fixtures (Khronos sample models, hand-written invalid files) from the source tree
 target_compile_definitions(AVIS_TESTS
