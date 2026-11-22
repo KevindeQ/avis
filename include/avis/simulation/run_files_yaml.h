@@ -12,6 +12,7 @@
 
 #include <filesystem>
 #include <optional>
+#include <string>
 #include <string_view>
 
 namespace avis::io
@@ -45,6 +46,20 @@ namespace avis::simulation
         parse_world_setup(std::string_view text, std::string_view source_name, std::string_view role = "world");
     load_result<host_setup>
         parse_host_setup(std::string_view text, std::string_view source_name, std::string_view role = "host");
+
+    // --- Canonical saving (04 §2.7, D-07) ---
+
+    // A file as YAML in canonical form, which parses back to the same value:
+    // - keys in 04 §2.2–§2.4's order; unknown keys at the end of the map they were found in, as they were read
+    // - required keys and the simulation settings always; other keys only when they differ from what leaving them out
+    //   means (an absent optional, an empty text or list, a default)
+    // - canonical literals (15.1): durations in their largest whole unit, angles with their unit (bare radians in a
+    //   mount), hashes as 16 lowercase digits, numbers in their shortest exact form
+    // - maps and lists of maps in block style, lists of scalars in flow style, parameter blocks in block style
+    // Comments aren't kept (D-07). The text ends with a newline.
+    std::string format_scenario(const scenario& value);
+    std::string format_world_setup(const world_setup& value);
+    std::string format_host_setup(const host_setup& value);
 
     // --- A whole run ---
 

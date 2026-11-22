@@ -2,6 +2,7 @@
 
 #include "avis/simulation/run_files_yaml.h"
 
+#include "yaml_block.h"
 #include "yaml_location.h"
 
 #include <yaml-cpp/yaml.h>
@@ -320,7 +321,7 @@ namespace avis::simulation
                     error(path, node, "must be a map of parameters");
                     return std::nullopt;
                 }
-                return emit(node);
+                return detail::emit_block(node); // as canonical saving writes it (15.6)
             }
 
             // A list's elements, recorded; an error when it isn't a list
@@ -537,23 +538,40 @@ namespace avis::simulation
         // aren't tracked, so a '#' after a space in a folded description counts too; that only shows a notice.
         bool has_comments(const std::string_view text) noexcept
         {
+            // A quote opens a quoted scalar only where a token starts (quote"s is a plain scalar)
+            const auto starts_token = [](const char c)
+            { return c == '\n' || c == ' ' || c == '\t' || c == '[' || c == '{' || c == ','; };
             bool in_single = false;
             bool in_double = false;
+            bool escaped = false; // after a backslash in a double-quoted scalar
             char previous = '\n';
             for (const char c : text)
             {
-                if (c == '\n')
+                if (escaped)
+                {
+                    escaped = false;
+                }
+                else if (c == '\n')
                 {
                     in_single = false;
                     in_double = false;
                 }
-                else if (c == '\'' && !in_double)
+                else if (in_double)
                 {
-                    in_single = !in_single;
+                    escaped = c == '\\';
+                    in_double = c != '"';
                 }
-                else if (c == '"' && !in_single)
+                else if (in_single)
                 {
-                    in_double = !in_double;
+                    in_single = c != '\'';
+                }
+                else if (c == '\'' && (starts_token(previous) || previous == '\'')) // '' in a scalar reopens it
+                {
+                    in_single = true;
+                }
+                else if (c == '"' && starts_token(previous))
+                {
+                    in_double = true;
                 }
                 else if (
                     c == '#' && !in_single && !in_double && (previous == '\n' || previous == ' ' || previous == '\t'))

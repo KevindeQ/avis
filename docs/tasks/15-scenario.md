@@ -5,8 +5,8 @@
 | Milestone | **1** (the first end-to-end run) |
 | Design | [04 — Run Files & Recordings](../design/04-scenario-and-dataset.md) §1–§2 (run files, validation, hashes, editing rules). Related: [05a §4](../design/05a-driver-host.md#4-parameter-schemas) for the parameter schema (shared by driving models and sensor models, [02a §4.2](../design/02a-world-host-protocol.md#42-sensor-models)), [02 §5.2–§5.8](../design/02-communication.md#52-world_describe) for the catalogues and the `load` messages, [03 §2, §3](../design/03-simulation-core.md) for the timestep and editing rules. Decisions D-07, D-09, D-209, D-232, D-240 ([99](../design/99-decisions-and-open-questions.md)). |
 | Namespace | `avis::simulation` |
-| New public headers | `include/avis/simulation/`: `literals.h`, `diagnostic.h`, `run_files.h` (the three file structs), `load_result.h`, `run_files_yaml.h` (with `detail/run_load_sender.h`), `run_files_validation.h`, `run_file_hash.h`, `parameter_schema.h`, `catalogue.h`, `run_document.h`, `run_files_protocol.h` |
-| New sources | `lib/avis/simulation/`: `literals.cpp`, `diagnostic.cpp`, `run_files.cpp`, `run_files_yaml.cpp` (yaml-cpp, private), `run_load.cpp`, `run_files_validation.cpp`, `run_file_hash.cpp`, `parameter_schema.cpp`, `run_document.cpp`, `run_files_protocol.cpp`, `yaml_location.h` (private) |
+| New public headers | `include/avis/simulation/`: `literals.h`, `diagnostic.h`, `run_files.h` (the three file structs), `load_result.h`, `run_files_yaml.h` (with `detail/run_load_sender.h`), `run_files_validation.h`, `run_file_hash.h`, `run_files_save.h` (with `run_write_plan.h` and `detail/run_write_sender.h`), `parameter_schema.h`, `catalogue.h`, `run_document.h`, `run_files_protocol.h` |
+| New sources | `lib/avis/simulation/`: `literals.cpp`, `diagnostic.cpp`, `run_files.cpp`, `run_files_yaml.cpp` (yaml-cpp, private), `run_files_format.cpp` (yaml-cpp, private), `run_load.cpp`, `run_save.cpp`, `run_files_validation.cpp`, `run_file_hash.cpp`, `parameter_schema.cpp`, `run_document.cpp`, `run_files_protocol.cpp`, `yaml_location.h` and `yaml_block.h` (private) |
 | Data | `data/runs/` with `kitti360_0000_lane_follower.avis.yaml`, `worlds/kitti360_0000.yaml`, `hosts/lane_follower.yaml` (04 §2.2–§2.4, with placeholders for the hashes until task 18's first world exists); fixtures under `tests/data/runs/` |
 | Tests | `tests/simulation/`: `test_simulation_literals.cpp`, `test_run_files_yaml.cpp`, `test_run_files_validation.cpp`, `test_run_file_hash.cpp`, `test_parameter_schema.cpp`, `test_run_files_catalogue.cpp`, `test_run_document.cpp`, `test_run_files_protocol.cpp` |
 | Prerequisites | [Task 0](00-external-dependencies.md) (yaml-cpp), [Task 1](01-foundations.md), [Task 5](05-io-layer.md) (`read_file`, `write_file` with atomic replace), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash), [Task 14.1](14-simulation-core.md) (timestep limits), [Task 14.5](14-simulation-core.md) (`pause_set` for `visualization.pause_on`). Only 15.9 needs [Task 13](13-network.md), for the protocol types. |
@@ -207,12 +207,40 @@ flowchart LR
 ## 15.6 Canonical saving
 04 §2.7, D-07.
 
-- [ ] `format_scenario`, `format_world_setup`, `format_host_setup` write YAML in **canonical key order** (04 §2.2–§2.4's examples), with unknown keys appended at the end of their section, canonical literals, and parameter blocks in block style.
-- [ ] A named sender `save_run(run_document&)` writes every changed file with the IO layer's atomic replace, the world setup and host setups first and the scenario last, with their new hashes pinned (04 §2.6).
-- [ ] `autosave_path(path)` returns `<file>.autosave`; the 2-minute timer is the Workbench's.
-- [ ] `export_run(run_files, directory)` writes the scenario and every file it references (meshes included) into one folder with paths rewritten (04 §2.7).
+- [x] `format_scenario`, `format_world_setup`, `format_host_setup` write YAML in **canonical key order** (04 §2.2–§2.4's examples), with unknown keys appended at the end of their section, canonical literals, and parameter blocks in block style.
+
+  *As implemented:* in `run_files_yaml.h` and `run_files_format.cpp`, streamed through yaml-cpp's emitter.
+  - **What's written:** required keys and the `simulation` settings always. Other keys only when they differ from what leaving them out means: an absent optional, an empty text or list, or a default (`visibility_group: shared`, `pose_binding: vehicle`, `phase_ns: 0`, `run_anchor: auto`, the `visualization`, `actors` and `privileged` defaults).
+  - **Style:** maps and lists of maps are in block style, lists of scalars in flow style. Strings are double-quoted only when they wouldn't read back as themselves: empty, null-like or boolean-like, with control characters, or with surrounding spaces.
+  - **Numbers:** in their shortest exact form. Bare mount angles use `format_angle`'s fixed notation without `rad`, since angle literals take no exponent.
+  - **Unknown keys:** each map knows its key path. When it ends, it writes the unknown keys under it that no inner map took, so they stay where they were. A section left at its defaults is still written when an unknown key lies under it.
+  - **Parameter blocks:** the loader now keeps parameter blocks (and a camera's `calibration`) as block-style text (`yaml_block.h`), so the kept text is the text saving writes.
+  - **Comment check:** `had_comments`' check now opens a quoted scalar only where a token starts and skips `\"`. The random round trip found `quote"s` taken for a quote.
+- [x] A named sender `save_run(run_document&)` writes every changed file with the IO layer's atomic replace, the world setup and host setups first and the scenario last, with their new hashes pinned (04 §2.6).
+
+  *As implemented:* the run document is 15.10's, so saving works on `run_files` and has value semantics. `save_run(const run_files&)` completes with the run as saved, and 15.10's document replaces its run with it.
+  - **Plans:** saving is split into a pure `plan_save(run) → run_write_plan` and `write_run(context, plan)`. A plan lists the writes in order and holds `result`, the run once they're done: new text, parse, pins and diagnostics.
+  - **Changed files:** a file counts as changed when it wasn't read, or when its value isn't what its text as read parses to. Unedited files keep their comments, and pins changed by `accept_changes` (15.4) count as edits.
+  - **Pins:** each written setup is pinned by the hash of the text written, so the scenario changes whenever a pin does. This closes 15.4's caveat.
+  - **Shared host setups:** one used by several hosts is written once. Two different values for it are refused.
+  - **Writing:** `run_write_sender` (`detail/run_write_sender.h`) follows `load_run`'s pattern and writes one file after another with `write_policy::atomic_replace`. If a write fails, the earlier files stay written, the failing one is left untouched and no temporary file remains. After a stop request, no further write starts.
+- [x] `autosave_path(path)` returns `<file>.autosave`; the 2-minute timer is the Workbench's.
+
+  *As implemented:* in `run_files_save.h`, appended to the whole file name (`drive.avis.yaml.autosave`).
+- [x] `export_run(run_files, directory)` writes the scenario and every file it references (meshes included) into one folder with paths rewritten (04 §2.7).
+
+  *As implemented:* `plan_export(run, directory)` and `export_run`, on the same sender, which creates the directory first.
+  - **Names:** files keep their own names, made unique with `-2`, `-3`, … before the extension, compared without case. A file referenced twice is written once.
+  - **Copied or rewritten:** a file whose value is unchanged once its references are rewritten is copied byte for byte and keeps its pin. One that changes is written in canonical form and pinned by its new hash.
+  - **Order:** the meshes are copied first, then the world setup, the host setups and the scenario.
+  - **Refused:** a run with a file that wasn't read or didn't parse.
 
 **Tests** (in `test_run_files_yaml.cpp`): `parse(format(x)) == x` for the examples and 100 random valid files of each kind; `format(parse(format(x))) == format(x)` byte for byte; unknown keys survive; a file with comments saves without them; `[simulation]`: an atomic save that fails leaves no partial file, and `export_run` produces a folder that loads with no diagnostics and the same hashes.
+
+*As implemented:* 10 new test cases.
+- **Round trip:** the generator makes random valid files with tricky strings, both angle units, large and tiny numbers, optional parts and unknown keys. Before committing, 3,000 files of each kind passed with two seeds. The test keeps 100. 04's host setup example is also checked against its exact canonical text.
+- **Plans:** unit cases cover the order and pins of `plan_save`, a saved run saving to nothing more, accepted pins, a host setup shared by two hosts, and export naming.
+- **IO:** the `[simulation]` cases save and export a temporary copy of `tests/data/runs`. A save with an injected atomic-replace failure leaves the files as they were, with no `.tmp`. A successful save reloads with no diagnostics and every pin matching. The export reloads with no diagnostics and the same world and mesh hashes.
 
 ## 15.7 Parameter schema
 05a §4, 02a §4.2.
@@ -253,6 +281,8 @@ flowchart LR
 
 ## 15.10 Run document
 04 §2.7, 03 §3.
+
+*Note from 15.6:* `save_run` takes `run_files` and completes with the run as saved. The document's save replaces its run with that result and calls `mark_saved` for each file written.
 
 - [ ] `simulation/run_document.h`: the in-memory run the Workbench edits, as **tabs**: the scenario, the world setup and each host setup, each with its path, dirty flag and revision; `new_run()`, `from_load(run_files)`, `mark_saved(file)`.
 - [ ] Typed setters for every editable value of the three files, each returning the previous value so an undo command can restore it: simulation settings, the world reference, host entries (add, remove, spawn, route, group), window, actors, routes, spawns (including `set_spawn_pose` for picking on the mesh, 12 §6.1), run anchor, active radius, vehicle files, sensors (add, remove, each field), model and parameters, privileged switches, actuation delay, and the `visualization` setters.
