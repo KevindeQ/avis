@@ -124,7 +124,7 @@ D-203, 00 §6.
 - [ ] `dataset/sequence_manifest.h` and `rig.h`: `manifest.yaml` (04 §4.7: `avis_pack: 2`, `time_base_ns`, epoch, geo frame, frames, split, products, streams with hashes, content hash) and `rig.yaml` (04 §4.8: sensors with kind, model and intrinsics — `pinhole` with distortion, `mei`, `kannala_brandt` — extrinsics in Avis's convention, time source, kind-specific properties).
 - [ ] `verify_hashes(pack) → sender`: checks each file's xxh3 against the manifest, for `avis-pack-inspect` and the World's load of recorded frames.
 
-**Tests** (`[dataset]`, on task 18.2's tiny synthetic sequence fixture, checked into `tests/data/dataset/`):
+**Tests** (`[dataset]`, on task 18.2's tiny synthetic sequence fixture, checked into `tests/data/dataset/straight_drive/`; its layouts are in 04 §4.2, §4.3, §4.7, and it has no `rig.yaml` until task 18.3):
 - [ ] Every stream of the fixture reads with the right record count, first and last timestamps; `find` returns the record at or before a timestamp.
 - [ ] A lidar sweep with `intensity | ring | time_offset` decodes with the channels in bit order; one without channels decodes too.
 - [ ] A wrong record type for a stream is `stream_layout_mismatch`; a truncated blob is `blob_invalid`; a changed byte fails `verify_hashes`.

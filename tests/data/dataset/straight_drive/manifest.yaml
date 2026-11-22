@@ -1,0 +1,29 @@
+avis_pack: 2
+dataset: synthetic
+sequence: straight_drive
+source_version: '1'
+packer_version: 0.2.0
+adapter: {name: synthetic, version: 0.1.0}
+time_base_ns: 1600000000000000000
+epoch: 2020.7
+geo_frame:
+  kind: local_enu
+  origin: {latitude_deg: 49.0, longitude_deg: 8.4, height_m: 115.0}
+frames: {first: 0, last: 19}
+split: train
+products: [poses, boxes]
+streams:
+  frames: {file: frames.avs, records: 20, rate_hz: 10.0, xxh3: d9810badc098fa8b}
+  poses: {file: poses.avs, records: 19, rate_hz: 10.0, xxh3: cca6a1ca3b5527d6}
+  ins: {file: ins.avs, records: 191, rate_hz: 100.0, xxh3: bc6d6b79e24d6ec7}
+  image_00: {file: image_00.avs, blob: image_00.avd, records: 20, rate_hz: 10.0, xxh3: 1a75e79bc9d548d6, blob_xxh3: 551d99e5dd733e20}
+  velodyne:
+    file: velodyne.avs
+    blob: velodyne.avd
+    records: 20
+    rate_hz: 10.0
+    channels: [intensity, ring, time_offset]
+    xxh3: 0453b5c2e7346174
+    blob_xxh3: a49fa341eb6addb1
+boxes: {file: boxes.avb, objects: 2, frames: 20, xxh3: e651c15493212613}
+content_hash: 5e8ac81d4dc9ab3a

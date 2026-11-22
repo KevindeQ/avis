@@ -206,13 +206,13 @@ A paged container of one or more **streams** of fixed-size, timestamped records,
 
 The file stores neither stream names nor type names: a reader identifies a stream by its position and checks its field layout. The manifest names the file and carries its xxh3 hash.
 
-**Variable-size records** (images, sweeps): a stream of fixed-size **index records** `{timestamp, offset u64, size u32}` points into a companion **blob file** (`<stream>.avd`), which holds the payloads back to back. The blob file has a 16-byte header (`"AVBL"`, `version u32`, `payload_count u64`) and no other structure; the index stream is authoritative. Payload layouts:
-- **Camera image**: the source's encoded bytes unchanged (PNG for KITTI-360, A-14), decoded with WIC; optional `exposure_us f32` and `gain f32` in the index record.
-- **Lidar sweep**: `u32 point_count`, `u8 channel_mask` (`intensity`, `ring`, `time_offset`), then `f32x3` positions in the sensor frame as one block, then one block per present channel in bit order (`f32` intensity, `u8` ring, `i32` time offset in ns from the record's timestamp). Per-point time and ring are **optional channels** from the start, so recordings that have them never need re-packing.
+**Variable-size records** (images, sweeps): a stream of fixed-size **index records** `{timestamp, offset u64, size u32}` points into a companion **blob file** (`<stream>.avd`), which holds the payloads back to back in record order. The blob file has a 16-byte header (`"AVBL"`, `version u32` (1), `payload_count u64`) and no other structure; the index stream is authoritative. An index record's `offset` counts from the start of the blob file, so the first payload is at 16. Payload layouts:
+- **Camera image**: the source's encoded bytes unchanged (PNG for KITTI-360, A-14), decoded with WIC; optional `exposure_us f32` and `gain f32` in the index record (type `camera_index_exposure`, 28 bytes, against `camera_index`'s 20; either every image of a stream has them or none has).
+- **Lidar sweep**: `u32 point_count`, `u8 channel_mask` (`intensity`, `ring`, `time_offset`), then `f32x3` positions in the sensor frame as one block, then one block per present channel in bit order (`f32` intensity, `u8` ring, `i32` time offset in ns from the record's timestamp). Every sweep of a stream has the same channels; the manifest lists them. Per-point time and ring are **optional channels** from the start, so recordings that have them never need re-packing.
 
 **Timestamps.** Each stream's timestamps come from its sensor's own timestamps; KITTI-360 writes local time without a zone, which the packer converts as if it were UTC, parsing the fraction as an integer. Timestamps are stored **absolute**; a reader measures them from the manifest's `time_base_ns`.
 
-**Stream types** (`data_trace/types/`): `gps`, `orientation` (existing); `frame` (`u8 has_pose`); `pose` (`f64[12]` row-major 3×4 transform, vehicle → source frame, plus `quality u8` and `sigma f32[6]`, position and attitude standard deviations, for later stages to down-weight bad segments); `ins` (the 30 OXTS fields as `f64` and `i32`, 228 bytes with the timestamp); `camera_index` and `lidar_index` (the index records above).
+**Stream types** (`data_trace/types/`): `gps`, `orientation` (existing); `frame` (`u8 has_pose`, 9 bytes); `pose` (`f64[12]` row-major 3×4 transform, vehicle → source frame, plus `quality u8` and `sigma f32[6]`, position and attitude standard deviations, for later stages to down-weight bad segments; 129 bytes); `ins` (the 30 OXTS fields in file order, 25 `f64` then 5 `i32`, 228 bytes with the timestamp); `camera_index`, `camera_index_exposure` and `lidar_index` (the index records above). An array is one field per element (`transform_00` … `transform_23`, `sigma_x`, `sigma_y`, `sigma_z`, `sigma_roll`, `sigma_pitch`, `sigma_yaw`), so every field descriptor is a scalar.
 
 **Lookup by time.** A reader binary-searches a stream's pages by the timestamp of each page's first record, then the records within the page.
 
@@ -220,8 +220,16 @@ The file stores neither stream names nor type names: a reader identifies a strea
 For sources with a frame index shared across sensors (KITTI-360), the **reference timestamp of a frame is its `image_00` timestamp**; `frames.avs` holds one record per frame index. A world setup's `window.frames` refers to this timeline of the main drive (§2.3). Sources without frames have no `frames.avs`, and their windows are given in time.
 
 ### 4.3 Box file (`.avb`)
-- A static object table: `object_id u32`, `class u8`, `semantic_id u16`, `instance_id u32`, `center f64x3`, `extent f32x3`, `rotation f32x4`, and the 8 corner vertices.
-- Dynamic instance stream: an index of `(timestamp_ns, first_instance, count)` per frame, plus instance records `object_id`, `center`, `extent`, `rotation`.
+Little-endian, not aligned; coordinates in the source frame like the poses (`data_trace/formats/format_boxes.py` documents the same layout).
+
+| Section | Contents |
+|---|---|
+| Header (24 B) | `"AVBX"`, `version u32` (1), `object_count u32`, `frame_count u32`, `instance_count u64` |
+| Object table | `object_count ×` 256 B, in object id order: `object_id u32`, `class u8` (Avis class id), `dynamic u8`, `semantic_id u16` (the source's label), `instance_id u32` (the source's instance), `center f64x3`, `extent f32x3` (full size along the box's x, y, z), `rotation f32x4` (unit quaternion `w, x, y, z`, box → source frame, `w ≥ 0`), 8 corners `f64x3` (corner `i` takes `+extent/2` on x for bit 0 of `i`, on y for bit 1, on z for bit 2, else `−extent/2`) |
+| Dynamic index | `frame_count ×` 16 B: `timestamp_ns i64` (strictly increasing), `first_instance u32`, `count u32` |
+| Dynamic instances | `instance_count ×` 56 B, grouped by frame, in object id order within a frame: `object_id u32`, `center f64x3`, `extent f32x3`, `rotation f32x4` |
+
+- The object table holds **every** object, static and dynamic, so each track has its class and source ids; a dynamic object's pose in the table is its first instance's. Instances refer only to dynamic objects.
 - Object ids are stable per sequence; the conversion uses them as actors' track ids.
 
 ### 4.4 Coordinate frames
@@ -255,8 +263,13 @@ streams:
   image_00: { file: image_00.avs, blob: image_00.avd, records: 11518, rate_hz: 10.0, xxh3: "9f1c...", blob_xxh3: "a210..." }
   velodyne: { file: velodyne.avs, blob: velodyne.avd, records: 11518, rate_hz: 10.0, channels: [intensity], xxh3: "07ab...", blob_xxh3: "e4f1..." }
   ...
+boxes: { file: boxes.avb, objects: 412, frames: 11518, xxh3: "5d02..." }   # when the pack has boxes (§4.3)
 content_hash: "3b5e0a7c91d24f60"      # xxh3 over the sorted list of file hashes
 ```
+- Hashes are xxh3 (64 bit) as 16 lowercase hexadecimal digits. **`content_hash`** is the xxh3 of the hashes of every file the manifest names (streams' `xxh3` and `blob_xxh3`, `boxes`, later `rig`), sorted and concatenated as ASCII: it names the content whatever the files are called. The manifest itself isn't hashed.
+- **`time_base_ns`** is the first frame's reference timestamp, or, for sources without frames, the earliest first timestamp of any stream. `frames` is present only with `frames.avs`. `split` is `train`, `test` or `none`; `products` are drawn from `poses`, `fused_points`, `labels`, `boxes`, `label_taxonomy`.
+- `geo_frame.kind` names the source frame: `kitti360_mercator` (above) or `local_enu` with an `origin { latitude_deg, longitude_deg, height_m }` (the synthetic fixture).
+- **Idempotence**: the packer writes each file next to its destination and replaces it only when the hashes differ, so packing twice rewrites nothing.
 
 ### 4.8 Rig (`rig.yaml`)
 The **rig** replaces iteration 1's `calibration.yaml` ([04b §2.2](04b-world-conversion.md#22-the-canonical-recording)): per sensor its kind, model and intrinsics (`pinhole` with distortion, `mei`, `kannala_brandt`), extrinsics to the vehicle frame in Avis's convention (x forward, y left, z up; camera optical axes only inside the camera model), time source and kind-specific properties. The `kitti360` adapter derives KITTI-360's extrinsics by chaining `calib_cam_to_pose.txt`, `calib_cam_to_velo.txt` and `calib_sick_to_velo.txt` with the fixed IMU-to-vehicle offset, and its intrinsics from `perspective.txt` and `image_0{2,3}.yaml` (MEI).

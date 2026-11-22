@@ -26,3 +26,9 @@ class UnknownFormat(RuntimeError):
     """
     Raised when an unknown input or output format is encountered
     """
+
+
+class PackFormatError(RuntimeError):
+    """
+    Raised when a pack file, a blob file, a payload or a sequence pack's manifest doesn't follow its format
+    """
