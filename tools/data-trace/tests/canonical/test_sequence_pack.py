@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import yaml
 
-from data_trace.canonical.manifest import SequenceMetadata, content_hash, file_hash, load_manifest, verify_sequence_pack
+from data_trace.canonical.manifest import Product, SequenceMetadata, content_hash, file_hash, load_manifest, verify_sequence_pack
 from data_trace.canonical.sequence_pack import CameraImage, SequencePackWriter
 from data_trace.exceptions import ConfigurationError, PackFormatError
 from data_trace.formats.format_boxes import read_box_file
@@ -38,7 +38,8 @@ def test_the_manifest_has_the_fields_of_the_design(pack):
     manifest = load_manifest(pack)
     assert list(manifest) == [
         "avis_pack", "dataset", "sequence", "source_version", "packer_version", "adapter", "time_base_ns", "epoch",
-        "geo_frame", "frames", "split", "products", "streams", "boxes", "content_hash"]
+        "geo_frame", "frames", "split", "products", "rig", "streams", "boxes", "content_hash"]
+    assert manifest["products"]["poses"] == {"source": "synthetic", "caveats": ["a straight line at constant speed"]}
     assert manifest["time_base_ns"] == straight_drive.TIME_BASE_NS
     assert manifest["frames"] == {"first": 0, "last": 19}
     assert manifest["streams"]["velodyne"]["channels"] == ["intensity", "ring", "time_offset"]
@@ -122,7 +123,7 @@ def test_the_checked_in_fixture_is_what_the_generator_writes(pack):
 
 def metadata(**changes) -> SequenceMetadata:
     values = dict(dataset="test", sequence="s", source_version="1", adapter_name="test", adapter_version="0",
-                  epoch=2020.0, geo_frame={"kind": "local_enu"}, split="none", products=[])
+                  epoch=2020.0, geo_frame={"kind": "local_enu"}, split="none", products={})
     values.update(changes)
     return SequenceMetadata(**values)
 
@@ -153,7 +154,9 @@ def test_invalid_streams_are_rejected_and_leave_nothing_behind(tmp_path, write):
     assert not any((tmp_path / "s").iterdir()) if (tmp_path / "s").exists() else True
 
 
-@pytest.mark.parametrize("changes", [{"split": "validation"}, {"products": ["poses"]}, {"products": ["dragons"]}, {"geo_frame": {}}])
+@pytest.mark.parametrize("changes", [
+    {"split": "validation"}, {"products": {"poses": Product("x")}}, {"products": {"dragons": Product("x")}},
+    {"products": {"fused_points": Product("x")}}, {"geo_frame": {}}])
 def test_invalid_metadata_is_rejected(tmp_path, changes):
     writer = SequencePackWriter(tmp_path / "s")
     writer.write_camera_stream("camera", [CameraImage(1, b"a")])

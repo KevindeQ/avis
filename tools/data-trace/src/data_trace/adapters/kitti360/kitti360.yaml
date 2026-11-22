@@ -1,0 +1,75 @@
+# The kitti360 adapter's fixed configuration (04 §3, §4.8; 04b §2.3). A run's own configuration (dt ingest) names the
+# source, the sequence and the output; these values are the same for every KITTI-360 sequence.
+kitti360_adapter: 1
+
+source_version: "KITTI-360 v1.0"
+
+# KITTI-360's pose frame (kitti360scripts convertOxtsPose): a spherical Mercator projection scaled by the cosine of the
+# latitude of its origin, a lake in Karlsruhe; heights are the OXTS altitudes.
+mercator:
+  origin_latitude_deg: 48.9843445
+  origin_longitude_deg: 8.4295857
+
+# OXTS altitudes are above mean sea level; Avis heights are ellipsoidal (04a §2.1). Without a geoid model the adapter
+# adds one undulation for the whole recording area (EGM2008 around Karlsruhe; good to about a metre, the same offset
+# for every record, so relative geometry is unaffected).
+geoid_undulation_m: 47.7
+
+# The pack's geo frame: local ENU at the Mercator origin, on the ellipsoid. Every KITTI-360 sequence shares it.
+local_frame_height_m: 0.0
+
+# The IMU (KITTI-360's pose frame: x forward, y right, z down) in the vehicle frame (rear-axle centre on the ground, x
+# forward, y left, z up). KITTI-360 doesn't give the IMU's position relative to the rear axle: it's taken as above the
+# axle; its height comes from the Velodyne, 1.75 m above the ground in the sweeps and 0.84 m above the IMU.
+imu_in_vehicle:
+  translation: [0.0, 0.0, 0.91]
+  note: "x assumed (IMU above the rear axle, not documented by KITTI-360); z from the Velodyne's height above the ground (1.75 m in the sweeps) less its height above the IMU in the calibration (0.84 m)"
+
+# KITTI-360 label → Avis class (data/world/class_table.yaml), 04 §3.2. Every label of labels.py is listed.
+class_mapping:
+  unlabeled: unknown
+  ego vehicle: unknown
+  rectification border: unknown
+  out of roi: unknown
+  static: other_static_object
+  dynamic: unknown
+  ground: terrain
+  road: road
+  sidewalk: sidewalk
+  parking: parking
+  rail track: rail_track
+  building: building
+  wall: wall
+  fence: fence
+  guard rail: guard_rail
+  bridge: bridge
+  tunnel: tunnel
+  pole: pole
+  polegroup: pole
+  traffic light: traffic_light
+  traffic sign: traffic_sign
+  vegetation: vegetation
+  terrain: terrain
+  sky: unknown
+  person: person
+  rider: rider
+  car: car
+  truck: truck
+  bus: bus
+  caravan: caravan
+  trailer: trailer
+  train: other_static_object
+  motorcycle: motorcycle
+  bicycle: bicycle
+  garage: building
+  gate: fence
+  stop: other_static_object
+  smallpole: pole
+  lamp: pole
+  trash bin: other_static_object
+  vending machine: other_static_object
+  box: other_static_object
+  unknown construction: other_static_object
+  unknown vehicle: other_static_object
+  unknown object: other_static_object
+  license plate: car

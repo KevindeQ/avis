@@ -1,0 +1,9 @@
+# dt ingest resources/kitti360_ingest.yaml: packs one KITTI-360 sequence as a canonical recording (04b §2.2)
+avis_ingest: 1
+adapter: kitti360
+source: D:/Data/KITTI-360
+sequence: 2013_05_28_drive_0000_sync
+output: D:/Data/avis/packs
+products: provided            # provided | none (04b §2.3)
+# frames: { first: 0, last: 1000 }   # a window of the reference timeline; the whole sequence without it
+# cameras: [image_00, image_01, image_02, image_03]   # packed when data_2d_raw has them

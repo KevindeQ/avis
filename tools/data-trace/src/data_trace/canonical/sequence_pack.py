@@ -11,6 +11,9 @@ import os
 from pathlib import Path
 from typing import Any
 
+from data_trace.canonical.rig import RIG_FILE_NAME, Rig, dump_rig
+from data_trace.formats.format_point_tiles import (
+    POINT_TILE_INDEX_NAME, PointTile, PointTileEntry, write_point_tile, write_point_tile_index)
 from data_trace.canonical.manifest import (
     MANIFEST_FILE_NAME, MANIFEST_VERSION, SequenceMetadata, content_hash, dump_manifest, file_hash,
     manifest_file_hashes)
@@ -51,7 +54,9 @@ class SequencePackWriter:
         self._page_size = page_size
         self._streams: dict[str, dict[str, Any]] = {}
         self._boxes: dict[str, Any] | None = None
-        self._frames: dict[str, int] | None = None
+        self._frames: dict[str, Any] | None = None
+        self._rig: dict[str, Any] | None = None
+        self._pointcloud: dict[str, Any] | None = None
         self._first_timestamps: dict[str, int] = {}
         self.results: dict[str, str] = {}
 
@@ -59,9 +64,11 @@ class SequencePackWriter:
     def directory(self) -> Path:
         return self._directory
 
-    def write_frames(self, timestamps: Sequence[int], has_pose: Sequence[bool], first_frame: int = 0, rate_hz: float | None = None):
+    def write_frames(self, timestamps: Sequence[int], has_pose: Sequence[bool], first_frame: int = 0,
+                     rate_hz: float | None = None, source: str | None = None):
         """
-        The reference timeline (04 §4.2a): one record per frame index from first_frame on
+        The reference timeline (04 §4.2a): one record per frame index from first_frame on; `source` names the stream
+        whose timestamps it took when that isn't the reference camera
         """
         if len(timestamps) != len(has_pose):
             raise ConfigurationError("Every frame needs a timestamp and a has_pose flag")
@@ -70,6 +77,8 @@ class SequencePackWriter:
         records = [{TIMESTAMP_PROPERTY: timestamp, "has_pose": int(bool(pose))} for timestamp, pose in zip(timestamps, has_pose)]
         self.write_stream(name=FRAMES_STREAM, type_declaration=FrameTypeDeclaration(), records=records, rate_hz=rate_hz)
         self._frames = {"first": first_frame, "last": first_frame + len(timestamps) - 1}
+        if source is not None:
+            self._frames["source"] = source
 
     def write_stream(self, name: str, type_declaration: TypeDeclaration, records: Sequence[Mapping[str, Any]],
                      rate_hz: float | None = None):
@@ -141,6 +150,35 @@ class SequencePackWriter:
             type_declaration=LidarIndexTypeDeclaration,
             extra=lambda: {"channels": channel_names(channels or LidarChannel(0))})
 
+    def write_rig(self, rig: Rig):
+        if self._rig is not None:
+            raise ConfigurationError("The pack already has a rig")
+        partial = self._partial(RIG_FILE_NAME)
+        with open(partial, "w", encoding="utf-8", newline="\n") as file:
+            file.write(dump_rig(rig))
+        self._rig = {"file": RIG_FILE_NAME, "sensors": len(rig.sensors), "xxh3": self._commit(partial, RIG_FILE_NAME)}
+
+    def write_point_tiles(self, tiles: Iterable[PointTile], directory_name: str = "pointcloud"):
+        """
+        Provided fused points as tiles (04 §4.6) in <directory_name>/, with their index tiles.avt
+        """
+        if self._pointcloud is not None:
+            raise ConfigurationError("The pack already has a point cloud")
+        directory = self._directory / directory_name
+        directory.mkdir(parents=True, exist_ok=True)
+        entries = []
+        for tile in tiles:
+            file_name = f"{directory_name}/{tile.file_name}"
+            partial = self._partial(file_name)
+            write_point_tile(partial, tile)
+            entries.append(PointTileEntry.of(tile, file_hash=self._commit(partial, file_name)))
+        index_name = f"{directory_name}/{POINT_TILE_INDEX_NAME}"
+        partial = self._partial(index_name)
+        write_point_tile_index(partial, entries)
+        self._pointcloud = {
+            "file": index_name, "tiles": len(entries), "points": sum(entry.point_count for entry in entries),
+            "xxh3": self._commit(partial, index_name)}
+
     def write_boxes(self, boxes: BoxFile, file_name: str = "boxes.avb"):
         if self._boxes is not None:
             raise ConfigurationError("The pack already has boxes")
@@ -162,6 +200,8 @@ class SequencePackWriter:
             raise PackFormatError("The products list boxes, but the pack has none")
         if "poses" in metadata.products and "poses" not in self._streams:
             raise PackFormatError("The products list poses, but the pack has no poses stream")
+        if "fused_points" in metadata.products and self._pointcloud is None:
+            raise PackFormatError("The products list fused points, but the pack has no point cloud")
 
         if FRAMES_STREAM in self._first_timestamps:
             time_base_ns = self._first_timestamps[FRAMES_STREAM]
@@ -184,10 +224,14 @@ class SequencePackWriter:
         if self._frames is not None:
             manifest["frames"] = dict(self._frames)
         manifest["split"] = metadata.split
-        manifest["products"] = list(metadata.products)
+        manifest["products"] = {name: product.to_document() for name, product in metadata.products.items()}
+        if self._rig is not None:
+            manifest["rig"] = dict(self._rig)
         manifest["streams"] = {name: dict(entry) for name, entry in self._streams.items()}
         if self._boxes is not None:
             manifest["boxes"] = dict(self._boxes)
+        if self._pointcloud is not None:
+            manifest["pointcloud"] = dict(self._pointcloud)
         manifest["content_hash"] = content_hash(manifest_file_hashes(manifest).values())
 
         partial = self._partial(MANIFEST_FILE_NAME)

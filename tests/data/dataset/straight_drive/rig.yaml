@@ -1,0 +1,32 @@
+avis_rig: 1
+vehicle: {origin: rear-axle centre on the ground}
+sensors:
+  ins:
+    kind: ins
+    stream: ins
+    extrinsics:
+      translation: [0.0, 0.0, 0.9]
+      rotation: [1.0, 0.0, 0.0, 0.0]
+    time_source: sensor
+    latency_s: 0.0
+    properties: {rate_hz: 100.0}
+  velodyne:
+    kind: lidar
+    stream: velodyne
+    model: generic
+    extrinsics:
+      translation: [0.0, 0.0, 1.8]
+      rotation: [1.0, 0.0, 0.0, 0.0]
+    time_source: sensor
+    latency_s: 0.0
+    properties: {beams: 4, rate_hz: 10.0}
+  image_00:
+    kind: camera
+    stream: image_00
+    model: pinhole
+    intrinsics: {width: 8, height: 8, fx: 8.0, fy: 8.0, cx: 4.0, cy: 4.0, k1: 0.0, k2: 0.0, p1: 0.0, p2: 0.0, k3: 0.0}
+    extrinsics:
+      translation: [1.5, 0.0, 1.4]
+      rotation: [1.0, 0.0, 0.0, 0.0]
+    time_source: sensor
+    latency_s: 0.001

@@ -165,7 +165,7 @@ KITTI-360 is the first source of the conversion, through the `kitti360` adapter 
 **Licence**: KITTI-360 and every world built from it are CC BY-NC-SA 3.0 (D-09).
 
 ### 3.2 Class mapping
-The `kitti360` adapter maps KITTI-360's labels onto Avis's class table ([04a §5](04a-mesh-world.md#5-classes-ground-and-drivable)): `road`, `sidewalk`, `parking`, `rail track`, `building`, `wall`, `fence`, `guard rail`, `bridge`, `tunnel`, `pole`, `traffic sign`, `traffic light`, `vegetation`, `terrain` and the vehicle and person classes map one to one; `ground` maps to `terrain`, KITTI-360's other static classes to `other static object`, `unknown vehicle` and `train` to `other static object` unless boxed. KITTI-360 has no kerb class; kerbs come from geometry (the slope rule) and the `sidewalk` border. The mapping table lives in the adapter's configuration.
+The `kitti360` adapter maps KITTI-360's labels onto Avis's class table ([04a §5](04a-mesh-world.md#5-classes-ground-and-drivable)): `road`, `sidewalk`, `parking`, `rail track`, `building`, `wall`, `fence`, `guard rail`, `bridge`, `tunnel`, `pole`, `traffic sign`, `traffic light`, `vegetation`, `terrain` and the vehicle and person classes map one to one; `ground` maps to `terrain`, KITTI-360's other static classes to `other static object`, `unknown vehicle` and `train` to `other static object` unless boxed. KITTI-360 has no kerb class; kerbs come from geometry (the slope rule) and the `sidewalk` border. The mapping table lives in the adapter's configuration (`data_trace/adapters/kitti360/kitti360.yaml`), which lists every label of KITTI-360's `labels.py`; the void labels (`unlabeled`, `ego vehicle`, `sky`, …) map to `unknown`, `polegroup`, `smallpole` and `lamp` to `pole`, `garage` to `building`, `gate` to `fence`. Point clouds carry KITTI-360's label `id`, box files its `kittiId`; the adapter knows both.
 
 ## 4. Sequence pack format
 
@@ -217,7 +217,7 @@ The file stores neither stream names nor type names: a reader identifies a strea
 **Lookup by time.** A reader binary-searches a stream's pages by the timestamp of each page's first record, then the records within the page.
 
 ### 4.2a Reference timeline (`frames.avs`)
-For sources with a frame index shared across sensors (KITTI-360), the **reference timestamp of a frame is its `image_00` timestamp**; `frames.avs` holds one record per frame index. A world setup's `window.frames` refers to this timeline of the main drive (§2.3). Sources without frames have no `frames.avs`, and their windows are given in time.
+For sources with a frame index shared across sensors (KITTI-360), the **reference timestamp of a frame is its `image_00` timestamp**; `frames.avs` holds one record per frame index. A world setup's `window.frames` refers to this timeline of the main drive (§2.3). Sources without frames have no `frames.avs`, and their windows are given in time. Without `data_2d_raw` the `kitti360` adapter takes the frame-synchronised OXTS timestamps (`data_poses_oxts/<sequence>/oxts/timestamps.txt`, within a few milliseconds of `image_00`'s) and records `frames.source: oxts_sync` in the manifest.
 
 ### 4.3 Box file (`.avb`)
 Little-endian, not aligned; coordinates in the source frame like the poses (`data_trace/formats/format_boxes.py` documents the same layout).
@@ -239,7 +239,17 @@ Packs store source coordinates in `f64`, in the source's frame as the manifest d
 The recorded vehicle's poses become the world's `recorded_drive` route and default spawn, and, through the timed `route` reply ([02a §6.2](02a-world-host-protocol.md#62-world-services)), the `recorded_trajectory` model's input. `pose(t)` interpolates between the two pose records around `t`: position linearly in `f64`, rotation with slerp; gaps over 0.5 s produce a conversion warning.
 
 ### 4.6 Point cloud tiles (`.avt`, `.avp`)
-Provided fused points, merged and deduplicated on a 2 cm voxel grid, split into 25.6 m × 25.6 m XY tiles; 12 bytes per point (`u16x3` position quantised in the tile's AABB, `u8x3` RGB, `u8` label, `u8x2` octahedral normal), in progressive order. `tiles.avt` holds per tile the AABB, point count, file name and xxh3 hash. They're a **conversion input** (TSDF input for the first world, the reference cloud of test step T2); the World doesn't read them.
+Provided fused points, merged and deduplicated on a 2 cm voxel grid, split into 25.6 m × 25.6 m XY tiles; 12 bytes per point (`u16x3` position quantised in the tile's AABB, `u8x3` RGB, `u8` label, `u8x2` octahedral normal), in progressive order. `tiles.avt` holds per tile the AABB, point count, file name and xxh3 hash. They're a **conversion input** (TSDF input for the first world, the reference cloud of test step T2); the World doesn't read them. `data_trace/formats/format_point_tiles.py` documents the same layout:
+
+| File | Contents |
+|---|---|
+| `tiles.avt` | Header (24 B): `"AVTI"`, `version u32` (1), `payload_kind u32` (1 points; 2 reserved for ground tiles), `tile_count u32`, `tile_size f64` (25.6). Per tile, in `(tile_y, tile_x)` order (100 B): `tile_x i32`, `tile_y i32` (the tile covers `[tile_x · size, (tile_x + 1) · size)`, likewise in y, in the pack's geo frame), AABB `f64x3` min and max, `point_count u32`, file name (32 B ASCII, zero-padded, relative to the index), `xxh3 u64` of the tile file |
+| `tile_±xxxx_±yyyy.avp` | Header (60 B): `"AVPP"`, `version u32` (1), `point_count u32`, AABB `f64x3` min and max. Points (12 B): `u16x3` position `round((p − min) / (max − min) · 65535)` (0 on a flat axis), `u8x3` RGB, `u8` Avis class id, `u8x2` octahedral normal `round((o + 1) / 2 · 255)` |
+
+- **Deduplication**: one point per voxel of the global 2 cm grid, the one with the highest confidence, then the lowest x, y, z.
+- **Progressive order**: a point's level is the coarsest ℓ (cells of `25.6 · 2^−ℓ` m) at which it's the first point, in the order of its 2 cm voxel, of a cell no coarser point covers; points are stored by level. Any prefix covers the tile roughly evenly.
+- **Normals** (KITTI-360 gives none): PCA over 16 neighbours within the source file, oriented up (z ≥ 0).
+- The index carries the tiles' hashes, so the manifest names only the index (`pointcloud`) and its hash covers the tiles.
 
 ### 4.6a Ground tiles (`.avt`, `.avg`)
 Height grids at 0.2 m per 25.6 m tile from the ground-labelled points (median per cell, holes diffused up to 2 m). In iteration 2 they're an optional aid of the conversion (for example the fitted surface of hole filling, [04b §6.3](04b-world-conversion.md#63-what-solid-means-per-use)); the ground at run time is the mesh's ground faces ([02a §6.2](02a-world-host-protocol.md#62-world-services)).
@@ -254,26 +264,59 @@ packer_version: "0.2.0"
 adapter: { name: kitti360, version: "0.1.0" }
 time_base_ns: 1369730762783950352     # reference timestamp of frame 0 (§4.2a)
 epoch: 2013.41                        # the recording's epoch (04a §2.1)
-geo_frame: { kind: kitti360_mercator, scale_latitude_deg: 48.98 }   # the source frame and its conversion
-frames: { first: 0, last: 11517 }
+geo_frame:                            # the pack's frame (every coordinate is in it) and what the adapter converted from
+  kind: local_enu
+  origin: { latitude_deg: 48.9843445, longitude_deg: 8.4295857, height_m: 0.0 }
+  converted_from: { kind: kitti360_mercator, scale_latitude_deg: 48.9843445, origin: { … }, heights: above mean sea level, geoid_undulation_m: 47.7 }
+frames: { first: 0, last: 11517 }     # plus source: oxts_sync when the timeline isn't image_00's (§4.2a)
 split: train
-products: [poses, fused_points, labels, boxes]   # provided products (04b §2.2)
+products:                             # provided products (04b §2.2), each with its source and caveats
+  poses: { source: data_poses/2013_05_28_drive_0000_sync/poses.txt, caveats: [ … ] }
+  boxes: { source: data_3d_bboxes/train/2013_05_28_drive_0000_sync.xml, caveats: [ … ] }
+  fused_points: { … }
+  labels: { … }
+rig: { file: rig.yaml, sensors: 7, xxh3: "536e..." }
 streams:
   frames:   { file: frames.avs,   records: 11518, xxh3: "c41e..." }
   image_00: { file: image_00.avs, blob: image_00.avd, records: 11518, rate_hz: 10.0, xxh3: "9f1c...", blob_xxh3: "a210..." }
   velodyne: { file: velodyne.avs, blob: velodyne.avd, records: 11518, rate_hz: 10.0, channels: [intensity], xxh3: "07ab...", blob_xxh3: "e4f1..." }
   ...
 boxes: { file: boxes.avb, objects: 412, frames: 11518, xxh3: "5d02..." }   # when the pack has boxes (§4.3)
+pointcloud: { file: pointcloud/tiles.avt, tiles: 1630, points: 98000000, xxh3: "5a96..." }   # when it has fused points (§4.6)
 content_hash: "3b5e0a7c91d24f60"      # xxh3 over the sorted list of file hashes
 ```
-- Hashes are xxh3 (64 bit) as 16 lowercase hexadecimal digits. **`content_hash`** is the xxh3 of the hashes of every file the manifest names (streams' `xxh3` and `blob_xxh3`, `boxes`, later `rig`), sorted and concatenated as ASCII: it names the content whatever the files are called. The manifest itself isn't hashed.
-- **`time_base_ns`** is the first frame's reference timestamp, or, for sources without frames, the earliest first timestamp of any stream. `frames` is present only with `frames.avs`. `split` is `train`, `test` or `none`; `products` are drawn from `poses`, `fused_points`, `labels`, `boxes`, `label_taxonomy`.
-- `geo_frame.kind` names the source frame: `kitti360_mercator` (above) or `local_enu` with an `origin { latitude_deg, longitude_deg, height_m }` (the synthetic fixture).
+- Hashes are xxh3 (64 bit) as 16 lowercase hexadecimal digits. **`content_hash`** is the xxh3 of the hashes of every file the manifest names (streams' `xxh3` and `blob_xxh3`, `rig`, `boxes`, `pointcloud`), sorted and concatenated as ASCII: it names the content whatever the files are called. The manifest itself isn't hashed.
+- **`time_base_ns`** is the first frame's reference timestamp, or, for sources without frames, the earliest first timestamp of any stream. `frames` is present only with `frames.avs`. `split` is `train`, `test` or `none`; `products` is a mapping whose keys are drawn from `poses`, `fused_points`, `labels`, `boxes`, `label_taxonomy`, each with its `source` and `caveats` (empty with `products: none`).
+- `geo_frame.kind` is `local_enu` with an `origin { latitude_deg, longitude_deg, height_m }` (ellipsoidal): adapters convert source frames (§4.4), so packs hold no projection, and `converted_from` says what the adapter converted from. Every KITTI-360 sequence shares the frame at KITTI-360's Mercator origin.
 - **Idempotence**: the packer writes each file next to its destination and replaces it only when the hashes differ, so packing twice rewrites nothing.
 
 ### 4.8 Rig (`rig.yaml`)
 The **rig** replaces iteration 1's `calibration.yaml` ([04b §2.2](04b-world-conversion.md#22-the-canonical-recording)): per sensor its kind, model and intrinsics (`pinhole` with distortion, `mei`, `kannala_brandt`), extrinsics to the vehicle frame in Avis's convention (x forward, y left, z up; camera optical axes only inside the camera model), time source and kind-specific properties. The `kitti360` adapter derives KITTI-360's extrinsics by chaining `calib_cam_to_pose.txt`, `calib_cam_to_velo.txt` and `calib_sick_to_velo.txt` with the fixed IMU-to-vehicle offset, and its intrinsics from `perspective.txt` and `image_0{2,3}.yaml` (MEI).
 
+```yaml
+avis_rig: 1
+vehicle: { origin: rear-axle centre on the ground, imu_in_vehicle: [0.0, 0.0, 0.91], note: "…" }
+sensors:
+  velodyne:
+    kind: lidar                  # camera | lidar | imu | gnss | ins | wheel_odometry
+    stream: velodyne             # the pack's stream of this sensor, absent when it wasn't packed
+    model: hdl64e
+    extrinsics: { translation: [0.771, -0.299, 1.746], rotation: [w, x, y, z] }   # sensor → vehicle; optional uncertainty
+    time_source: host            # sensor | host | gnss | unknown
+    latency_s: 0.0
+    properties: { beams: 64, rate_hz: 10.0, intensity_model: …, range_compensation: … }
+  image_00:
+    kind: camera
+    model: pinhole
+    intrinsics: { width: 1408, height: 376, fx: …, fy: …, cx: …, cy: …, k1: 0, k2: 0, p1: 0, p2: 0, k3: 0 }
+    …
+```
+- Intrinsics by model, all required: `pinhole` (`width, height, fx, fy, cx, cy`, Brown–Conrady `k1, k2, p1, p2, k3`), `mei` (`width, height, xi, k1, k2, p1, p2, gamma1, gamma2, u0, v0`), `kannala_brandt` (`width, height, fx, fy, cx, cy, k1…k4`). KITTI-360's perspective images are the rectified ones, so `image_00` and `image_01` are pinholes from `P_rect_0N` without distortion, in the rectified frame (`R_rect_0N`); the fisheyes are `mei`.
+- KITTI-360's pose frame (the IMU, and `poses.txt`) is x forward, y right, z down; it never leaves the adapter. The `ins` records keep OXTS's output axes (x forward, y left, z up), which are the `oxts` sensor's frame.
+- **The IMU's position in the vehicle frame** isn't given by KITTI-360: its height (0.91 m) follows from the Velodyne's height above the ground in the sweeps (1.75 m) less its height above the IMU (0.84 m); along the car it's taken as above the rear axle. Both are in the adapter's configuration and the rig's `vehicle.note`.
+- **Heights**: OXTS altitudes are above mean sea level; the adapter adds one geoid undulation for the area (47.7 m, about a metre either way) until a geoid model is wired in.
+- **Mercator lengths**: KITTI-360's frame projects a sphere of radius 6 378 137 m, so its metre isn't the ground's (1.0019 m east-west, 0.999 m north-south at 49°N). Positions go through latitude and longitude exactly; box axes and pose rotations go through the projection's Jacobian, so a box's size is what KITTI-360's frame says on the ground.
+
 ## 5. Packer and ingest: `tools/data-trace`
 
-A Python package managed with `uv`. Its `pack` command maps source files through an `input_format` adapter and a `type_declaration` into pack streams (`resources/kitti_360.yaml`); iteration 2 adds the rig, the provided products, the blob files and the manifest fields above, and the adapters of [04b §2.3](04b-world-conversion.md#23-adapters). It's idempotent (it skips files whose hashes already match), and tests use a tiny synthetic sequence fixture. The C++ readers in `avis::dataset` are built on the IO layer ([07](07-io-layer.md)), with memory mapping for indices and async reads for records; the World uses them for recorded frames.
+A Python package managed with `uv`. `dt ingest <configuration>` runs an adapter (`resources/kitti360_ingest.yaml`: source, sequence, output, `products: provided | none`, an optional frame window, cameras); the `pack` command maps source files through an `input_format` adapter and a `type_declaration` into pack streams (`resources/kitti_360.yaml`); iteration 2 adds the rig, the provided products, the blob files and the manifest fields above, and the adapters of [04b §2.3](04b-world-conversion.md#23-adapters). It's idempotent (it skips files whose hashes already match), and tests use a tiny synthetic sequence fixture. The C++ readers in `avis::dataset` are built on the IO layer ([07](07-io-layer.md)), with memory mapping for indices and async reads for records; the World uses them for recorded frames.

@@ -1,7 +1,7 @@
 """
 The tiny synthetic sequence pack: a straight drive of 20 frames eastwards at 10 m/s near Karlsruhe, in a local ENU source
 frame. It has every kind of file a sequence pack holds today: the reference timeline, provided poses (with a gap at
-frame 7), INS at 100 Hz, one camera of 8 × 8 PNGs with exposure and gain, one lidar with all channels and two boxes (a
+frame 7), INS at 100 Hz, a rig, one camera of 8 × 8 PNGs with exposure and gain, one lidar with all channels and two boxes (a
 parked car and a car driving ahead). The C++ readers' tests (task 16.8) read the copy in tests/data/dataset/.
 
 Every value is exact in its stored type or computed without transcendental functions, so the bytes are the same on
@@ -12,7 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
-from data_trace.canonical.manifest import SequenceMetadata
+from data_trace.canonical.manifest import Product, SequenceMetadata
+from data_trace.canonical.rig import Extrinsics, Rig, Sensor
 from data_trace.canonical.sequence_pack import CameraImage, SequencePackWriter
 from data_trace.formats.format_boxes import BoxFile, BoxFrame, BoxInstance, BoxObject, BoxPose
 from data_trace.formats.format_pack import LidarSweep
@@ -138,7 +139,24 @@ def metadata() -> SequenceMetadata:
     return SequenceMetadata(
         dataset="synthetic", sequence=SEQUENCE, source_version="1", adapter_name="synthetic", adapter_version="0.1.0",
         epoch=EPOCH, geo_frame={"kind": "local_enu", "origin": dict(ORIGIN)}, split="train",
-        products=["poses", "boxes"])
+        products={
+            "poses": Product(source="synthetic", caveats=["a straight line at constant speed"]),
+            "boxes": Product(source="synthetic")})
+
+
+def rig() -> Rig:
+    # A camera 1.5 m forward at 1.4 m, a lidar above the rear axle at 1.8 m, the INS at 0.9 m
+    return Rig(vehicle={"origin": "rear-axle centre on the ground"}, sensors=[
+        Sensor(id="ins", kind="ins", stream="ins", extrinsics=Extrinsics((0.0, 0.0, 0.9), (1.0, 0.0, 0.0, 0.0)),
+               time_source="sensor", properties={"rate_hz": 100.0}),
+        Sensor(id="velodyne", kind="lidar", stream="velodyne", model="generic",
+               extrinsics=Extrinsics((0.0, 0.0, 1.8), (1.0, 0.0, 0.0, 0.0)), time_source="sensor",
+               properties={"beams": LIDAR_RINGS, "rate_hz": 10.0}),
+        Sensor(id="image_00", kind="camera", stream="image_00", model="pinhole",
+               intrinsics={"width": IMAGE_SIZE, "height": IMAGE_SIZE, "fx": 8.0, "fy": 8.0, "cx": 4.0, "cy": 4.0,
+                           "k1": 0.0, "k2": 0.0, "p1": 0.0, "p2": 0.0, "k3": 0.0},
+               extrinsics=Extrinsics((1.5, 0.0, 1.4), (1.0, 0.0, 0.0, 0.0)), time_source="sensor", latency_s=0.001),
+    ])
 
 
 def write_straight_drive(root: Path) -> SequencePackWriter:
@@ -154,5 +172,6 @@ def write_straight_drive(root: Path) -> SequencePackWriter:
     writer.write_camera_stream(name="image_00", images=camera_images(), rate_hz=10.0)
     writer.write_lidar_stream(name="velodyne", sweeps=lidar_sweeps(), rate_hz=10.0)
     writer.write_boxes(boxes())
+    writer.write_rig(rig())
     writer.finish(metadata())
     return writer

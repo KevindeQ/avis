@@ -40,6 +40,18 @@ def content_hash(file_hashes: Iterable[str]) -> str:
 
 
 @dataclass
+class Product:
+    """
+    A provided product (04b §2.2): where it came from and what to be careful about
+    """
+    source: str
+    caveats: list[str] = field(default_factory=list)
+
+    def to_document(self) -> dict[str, Any]:
+        return {"source": self.source, "caveats": list(self.caveats)}
+
+
+@dataclass
 class SequenceMetadata:
     """
     What the adapter knows about the recording; the writer adds the time base, frames, streams and hashes
@@ -52,7 +64,7 @@ class SequenceMetadata:
     epoch: float
     geo_frame: dict[str, Any]
     split: str
-    products: list[str] = field(default_factory=list)
+    products: dict[str, Product] = field(default_factory=dict)
 
     def validate(self):
         if self.split not in SPLITS:
@@ -60,8 +72,6 @@ class SequenceMetadata:
         unknown = [product for product in self.products if product not in PRODUCTS]
         if unknown:
             raise PackFormatError(f"Unknown products {unknown}; known products: {list(PRODUCTS)}")
-        if len(set(self.products)) != len(self.products):
-            raise PackFormatError("A product is listed twice")
         if "kind" not in self.geo_frame:
             raise PackFormatError("The geo frame needs a kind")
 
@@ -75,7 +85,7 @@ def manifest_file_hashes(manifest: dict[str, Any]) -> dict[str, str]:
         hashes[stream["file"]] = stream["xxh3"]
         if "blob" in stream:
             hashes[stream["blob"]] = stream["blob_xxh3"]
-    for key in ("boxes", "rig"):
+    for key in ("boxes", "rig", "pointcloud"):
         if key in manifest:
             hashes[manifest[key]["file"]] = manifest[key]["xxh3"]
     return hashes
@@ -109,6 +119,10 @@ def verify_sequence_pack(directory: Path) -> list[str]:
             problems.append(f"{file_name}: missing")
         elif (actual := file_hash(path)) != expected:
             problems.append(f"{file_name}: xxh3 {actual}, the manifest says {expected}")
+    if "pointcloud" in manifest and not problems:
+        # The tile index carries each tile's hash, so the index's own hash covers the tiles
+        from data_trace.formats.format_point_tiles import verify_point_tiles
+        problems += verify_point_tiles(directory / manifest["pointcloud"]["file"])
     if content_hash(hashes.values()) != manifest.get("content_hash"):
         problems.append(f"content_hash: {content_hash(hashes.values())}, the manifest says {manifest.get('content_hash')}")
     return problems

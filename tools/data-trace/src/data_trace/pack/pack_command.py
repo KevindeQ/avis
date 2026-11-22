@@ -8,6 +8,8 @@ from typing import Any, Type
 import yaml
 
 from data_trace.command import Command
+# Registers the input formats the YAML definitions name (Format.__subclasses__)
+import data_trace.adapters.kitti360.format_oxts  # noqa: F401
 from data_trace.exceptions import ConfigurationError, TimestampError, UnknownFormat
 from data_trace.formats.format import FileReader, FileWriter, Format
 from data_trace.formats.property_bag import PropertyBag

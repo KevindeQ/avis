@@ -9,8 +9,9 @@ import traceback
 import yaml
 
 from data_trace.command import Command
-from data_trace.exceptions import FontAtlasError, ShaderManifestError
+from data_trace.exceptions import ConfigurationError, FontAtlasError, PackFormatError, ShaderManifestError, TimestampError
 from data_trace.fonts.font_atlas_command import FontAtlasCommand
+from data_trace.ingest.ingest_command import IngestCommand
 from data_trace.pack.pack_command import PackCommand
 from data_trace.shaders.shader_manifest_command import ShaderManifestCommand
 
@@ -25,6 +26,7 @@ class Driver:
         sub_parser = self._arg_parser.add_subparsers(required=True)
 
         self._register_command(sub_parser=sub_parser, name=PackCommand.name(), command=PackCommand())
+        self._register_command(sub_parser=sub_parser, name=IngestCommand.name(), command=IngestCommand())
         self._register_command(
             sub_parser=sub_parser, name=ShaderManifestCommand.name(), command=ShaderManifestCommand()
         )
@@ -82,8 +84,11 @@ def clean_terminate(error):
         TimeoutError,
     ) + (
         # Put own exceptions here
+        ConfigurationError,
         FontAtlasError,
+        PackFormatError,
         ShaderManifestError,
+        TimestampError,
     )
 
     if isinstance(error, user_errors):
