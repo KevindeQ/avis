@@ -67,6 +67,9 @@ target_sources(AVIS_TESTS PRIVATE ${AVIS_WORKBENCH_READER_SOURCES})
 target_sources(AVIS_TESTS
 	PRIVATE
 		helpers/allocation_failure.cpp
+		helpers/fake_host.cpp
+		helpers/fake_support.cpp
+		helpers/fake_world.cpp
 		helpers/graphics_fixture.cpp
 		helpers/renderer_fixture.cpp
 		helpers/rhi_fixture.cpp
@@ -110,6 +113,7 @@ target_sources(AVIS_TESTS
 		network/test_network_session.cpp
 		network/test_network_shared_memory.cpp
 		network/test_protocol_host.cpp
+		network/test_protocol_loopback.cpp
 		network/test_protocol_scene_stream.cpp
 		network/test_protocol_world.cpp
 		network/test_protocol_world_host.cpp
