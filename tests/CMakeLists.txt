@@ -117,6 +117,7 @@ target_sources(AVIS_TESTS
 		network/test_protocol_scene_stream.cpp
 		network/test_protocol_world.cpp
 		network/test_protocol_world_host.cpp
+		simulation/test_run_files.cpp
 		simulation/test_simulation_literals.cpp
 		test_observables.cpp
 		test_operation_registry.cpp

@@ -6,7 +6,7 @@
 | Design | [04 — Run Files & Recordings](../design/04-scenario-and-dataset.md) §1–§2 (run files, validation, hashes, editing rules). Related: [05a §4](../design/05a-driver-host.md#4-parameter-schemas) for the parameter schema (shared by driving models and sensor models, [02a §4.2](../design/02a-world-host-protocol.md#42-sensor-models)), [02 §5.2–§5.8](../design/02-communication.md#52-world_describe) for the catalogues and the `load` messages, [03 §2, §3](../design/03-simulation-core.md) for the timestep and editing rules. Decisions D-07, D-09, D-209, D-232, D-240 ([99](../design/99-decisions-and-open-questions.md)). |
 | Namespace | `avis::simulation` |
 | New public headers | `include/avis/simulation/`: `literals.h`, `diagnostic.h`, `run_files.h` (the three file structs), `run_files_yaml.h`, `run_files_validation.h`, `run_file_hash.h`, `parameter_schema.h`, `catalogue.h`, `run_document.h`, `run_files_protocol.h` |
-| New sources | `lib/avis/simulation/`: `literals.cpp`, `diagnostic.cpp`, `run_files_yaml.cpp` (yaml-cpp, private), `run_files_validation.cpp`, `run_file_hash.cpp`, `parameter_schema.cpp`, `run_document.cpp`, `run_files_protocol.cpp`, `yaml_location.h` (private) |
+| New sources | `lib/avis/simulation/`: `literals.cpp`, `diagnostic.cpp`, `run_files.cpp`, `run_files_yaml.cpp` (yaml-cpp, private), `run_files_validation.cpp`, `run_file_hash.cpp`, `parameter_schema.cpp`, `run_document.cpp`, `run_files_protocol.cpp`, `yaml_location.h` (private) |
 | Data | `data/runs/` with `kitti360_0000_lane_follower.avis.yaml`, `worlds/kitti360_0000.yaml`, `hosts/lane_follower.yaml` (04 §2.2–§2.4, with placeholders for the hashes until task 18's first world exists); fixtures under `tests/data/runs/` |
 | Tests | `tests/simulation/`: `test_simulation_literals.cpp`, `test_run_files_yaml.cpp`, `test_run_files_validation.cpp`, `test_run_file_hash.cpp`, `test_parameter_schema.cpp`, `test_run_files_catalogue.cpp`, `test_run_document.cpp`, `test_run_files_protocol.cpp` |
 | Prerequisites | [Task 0](00-external-dependencies.md) (yaml-cpp), [Task 1](01-foundations.md), [Task 5](05-io-layer.md) (`read_file`, `write_file` with atomic replace), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash), [Task 14.1](14-simulation-core.md) (timestep limits), [Task 14.5](14-simulation-core.md) (`pause_set` for `visualization.pause_on`). Only 15.9 needs [Task 13](13-network.md), for the protocol types. |
@@ -82,17 +82,30 @@ flowchart LR
 ## 15.2 Run-file structs
 04 §2.2–§2.4.
 
-- [ ] `simulation/run_files.h`, plain aggregates for the three schema versions:
+- [x] `simulation/run_files.h`, plain aggregates for the three schema versions:
   - `scenario { name; description; simulation { timestep = 20ms; random_seed; duration (variant `recorded` | duration); time_scale = 1.0 }; file_reference world { path; hash }; std::vector<host_entry> hosts; visualization_settings visualization; unknown_keys }`
     - `host_entry { id; file_reference setup; spawn; std::optional<std::string> route; visibility_group = "shared" }`
     - `visualization_settings { lidar { color_mode (intensity, height, ring, label, uniform); point_size }; environment { sun (variant `world` | { azimuth, elevation, illuminance }); sky }; camera { mode; follow { target; offset; lag } }; layers (host id → layer names); plots (lists of `host/signal`); std::optional<std::vector<std::string>> pause_on }`
   - `world_setup { name; world { id; manifest_hash }; window (variant frames { start, end } | times { start, end }); actors { recorded = true; stationary (keep, remove); added[] }; routes[] (variant pack route by name | drawn { name; points (x, y); speed_hints }); spawns[] (variant on_route { route; at } | pose { position (x, y, optional z); yaw }); run_anchor (variant auto | cell id); active_radius (variant auto | distance); unknown_keys }`
   - `host_setup { name; vehicle { file_reference contact_mesh; std::optional<file_reference> display_model }; sensors[] (02a §4.5: name, kind, model, pose_binding, mount `[x, y, z, roll, pitch, yaw]`, rate_hz, phase_ns, kind parameters, parameters YAML); model { name; parameters YAML }; privileged { ideal_objects = true; world_geometry = true }; actuation_delay = 0; unknown_keys }`
-- [ ] Enums with `to_string` and `from_string`.
-- [ ] `unknown_key { path; yaml; }` keeps unknown keys, so saving doesn't drop them (see Open points).
-- [ ] Defaults equal 04 §2.2–§2.4's examples where the schema implies one.
+
+  *As implemented:* the structs compare with a defaulted `==`, for the run document's undo (15.10).
+  - **Variants:** the tag types are `recorded_duration`, `automatic` (for `run_anchor` and `active_radius`) and `world_sun`. The other alternatives are `sun_override { azimuth, elevation, illuminance }`, `frame_window` and `time_window`, `pack_route` and `drawn_route` (with `route_name`), and `route_spawn { route, at }` and `pose_spawn { pose }` in `spawn_point { name, placement }`.
+  - **Literal types:** angles are 15.1's `angle`, so the unit as written survives a save. `run_anchor` holds 15.1's `cell_xyz`, and distances are `double` metres.
+  - **Hashes** are `optional<uint64_t>` in `file_reference` and `pinned_world`, since the example files have placeholders until task 18's first world exists. Validation reports a missing one.
+  - **Poses:** a world-setup pose is `setup_pose { x, y, optional z, yaw }`. A sensor mount is `mount_pose { position[3], rotation[3] }`, with the rotation as `angle`s (roll, pitch, yaw).
+  - **Sensors:** no network types are allowed here, so the sensor entry has its own `sensor_kind` and `pose_binding` enums, and the kind parameters are `optional<camera_kind_settings>` and `optional<lidar_kind_settings>`. In those, the protocol's enumerations (format, encoding, channels) are kept as names, and a requested calibration as YAML text. The protocol mapping (15.9) converts them, and validation (15.5) refuses a kind's parameters on a sensor of another kind. The member for `pose_binding` is `binding`. `phase_ns` is `phase`, a `simulation_duration`.
+  - **Visualization:** `layers` is a `std::map`, so saving is in key order. `pause_on` stays a list of strings, which validation parses with `pause_set::from_strings`. `follow.target` empty means the first host.
+  - **Also in the header:** `run_file_kind` with `type_key` and `schema_version`, for 15.3's `detect_run_file_kind`.
+- [x] Enums with `to_string` and `from_string`.
+
+  *As implemented:* `from_string<T>(name)` returns `optional<T>`, and `to_string` of an out-of-range value is `"unknown"`. Names are the files' spelling and case-sensitive. They're in a new `lib/avis/simulation/run_files.cpp`.
+- [x] `unknown_key { path; yaml; }` keeps unknown keys, so saving doesn't drop them (see Open points).
+- [x] Defaults equal 04 §2.2–§2.4's examples where the schema implies one.
 
 **Tests:** covered with 15.3.
+
+  *As implemented:* `tests/simulation/test_run_files.cpp` also checks the defaults, the enumerations' names both ways, the type keys and versions, and `route_name`.
 
 ## 15.3 YAML loading
 04 §1, §2.5.
