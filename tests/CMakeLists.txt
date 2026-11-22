@@ -121,6 +121,7 @@ target_sources(AVIS_TESTS
 		simulation/test_run_file_hash.cpp
 		simulation/test_run_files.cpp
 		simulation/test_run_files_catalogue.cpp
+		simulation/test_run_files_protocol.cpp
 		simulation/test_run_files_validation.cpp
 		simulation/test_run_files_yaml.cpp
 		simulation/test_simulation_literals.cpp
@@ -397,6 +398,27 @@ foreach(protocol_file IN LISTS AVIS_WORLD_HOST_PROTOCOL_FILES)
 		REGEX "^[ \t]*#[ \t]*include[ \t]*[<\"](avis/network/)?protocol/(world|host)/")
 	if(forbidden_includes)
 		message(FATAL_ERROR "${protocol_file} includes another catalogue (02a §1): ${forbidden_includes}")
+	endif()
+endforeach()
+
+# Only run_files_protocol.h maps run files onto the protocol (docs/tasks/15-scenario.md §15.9): no other header or
+# source of the simulation component includes avis/network/protocol/. Checked at configure time.
+file(GLOB_RECURSE AVIS_SIMULATION_FILES CONFIGURE_DEPENDS
+	"${AVIS_INCLUDE_DIR}/avis/simulation/*.h"
+	"${CMAKE_SOURCE_DIR}/lib/avis/simulation/*.h"
+	"${CMAKE_SOURCE_DIR}/lib/avis/simulation/*.cpp")
+if(NOT AVIS_SIMULATION_FILES)
+	message(FATAL_ERROR "No simulation files found under ${AVIS_INCLUDE_DIR}/avis/simulation")
+endif()
+foreach(simulation_file IN LISTS AVIS_SIMULATION_FILES)
+	get_filename_component(simulation_name "${simulation_file}" NAME_WE)
+	if(simulation_name STREQUAL "run_files_protocol")
+		continue()
+	endif()
+	file(STRINGS "${simulation_file}" protocol_includes
+		REGEX "^[ \t]*#[ \t]*include[ \t]*[<\"]avis/network/protocol/")
+	if(protocol_includes)
+		message(FATAL_ERROR "${simulation_file} includes the protocol; only run_files_protocol.h may: ${protocol_includes}")
 	endif()
 endforeach()
 

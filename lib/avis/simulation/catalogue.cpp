@@ -38,11 +38,6 @@ namespace avis::simulation
             return text.empty() ? std::string{ "none" } : text;
         }
 
-        std::string hash_text(const std::uint64_t hash)
-        {
-            return std::format("{:016x}", hash);
-        }
-
         // Collects the diagnostics of one file, located through that file's key paths (as validate_local's)
         class checker
         {
@@ -158,7 +153,7 @@ namespace avis::simulation
                 check.warning(
                     "world.manifest_hash",
                     world->manifest_hash ?
-                        std::format("isn't pinned; the World's pack is {}", hash_text(*world->manifest_hash)) :
+                        std::format("isn't pinned; the World's pack is {}", format_hash(*world->manifest_hash)) :
                         std::string{ "isn't pinned" });
             }
             else if (!world->manifest_hash)
@@ -171,8 +166,8 @@ namespace avis::simulation
                     "world.manifest_hash",
                     std::format(
                         "{} isn't the World's pack {}: the pack changed, or this is another one",
-                        hash_text(*w.world.manifest_hash),
-                        hash_text(*world->manifest_hash)));
+                        format_hash(*w.world.manifest_hash),
+                        format_hash(*world->manifest_hash)));
             }
 
             check_window(check, w, *world);

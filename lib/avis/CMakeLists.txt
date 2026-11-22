@@ -186,6 +186,7 @@ target_sources(AVIS_LIB
 		simulation/run_file_hash.cpp
 		simulation/run_files.cpp
 		simulation/run_files_format.cpp
+		simulation/run_files_protocol.cpp
 		simulation/run_files_validation.cpp
 		simulation/run_files_yaml.cpp
 		simulation/run_load.cpp

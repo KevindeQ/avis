@@ -302,14 +302,28 @@ flowchart LR
 
 *Note from 15.8:* `to_world_catalogue` parses `world_entry.manifest_hash` as 16 hex digits and leaves it absent when it doesn't parse. It leaves `frame_count` absent, since `world_entry` has none. An empty `parameters_schema` becomes an empty schema, not a `schema_error`.
 
-- [ ] `simulation/run_files_protocol.h`:
+- [x] `simulation/run_files_protocol.h`:
   - `to_world_load_request(const run_files&, host_debug_modes) → protocol::world::world_load_request`: scenario name, the world setup's **text**, timestep, seed, duration (absent for `recorded`), the sun override when `visualization.environment.sun` isn't `world` (04 §2.2), `hosts[]` in scenario order with their index, spawn, route, visibility group and debug mode
   - `to_host_load_request(const run_files&, host_index, const world_load_reply&) → protocol::host::host_load_request`: the host setup's text, the mesh bytes, world id, host index, `host_seed` (14.7), timestep, step count, run frame, vehicle entity, initial state, route, enabled layers from `visualization.layers`
   - `to_world_catalogue(world_describe_reply)`, `to_host_catalogue(host_describe_reply)`, parsing each schema with 15.7; a schema that fails becomes `schema_error`
   - `from_protocol(protocol diagnostic)` and back, so World and host diagnostics join the problems list with their paths
-- [ ] Only this header includes `avis/network/protocol/`.
+
+  *As implemented:* the requests return `result<…>`. They fail with `invalid_configuration` when a file they need didn't parse, a mesh wasn't read, there are more than 256 hosts, or the World's reply has no entry for the host. Validation stays the caller's.
+  - **World load:** `to_world_load_request(run, debug_modes)`. `debug_modes[i]` is the describe's debug mode of the host bound to `hosts[i]`, and 0 past the end. The sun override is sent in radians and lux, as floats.
+  - **Host load:** `to_host_load_request(run, host_index, reply, world_id)`. It takes the bound World's own id, because 02 §5.8's `world_id` is the World process to work with, not the setup's world. Its entry in the reply is found by the scenario's host id. The meshes are copied as read.
+  - **Catalogues:** schemas parse with 15.7. A schema of only whitespace is an empty schema, one that fails gives `schema_error`, and a manifest hash that isn't 16 hex digits (`parse_hash`) is left absent.
+  - **Diagnostics:** the protocol's `info` becomes a warning, since the problems list has none. Errors and warnings round-trip. `from_world_diagnostics(…, run)` locates each one in the file its path's first part names: `world`, a host id, or else the scenario. `from_host_diagnostics(…, run, i)` first replaces a host's own `host` prefix with the scenario's id for it.
+- [x] Only this header includes `avis/network/protocol/`.
+
+  *As implemented:* checked at configure time by `tests/CMakeLists.txt`, over every simulation header and source except `run_files_protocol.*`. Adding the include to `catalogue.h` fails the configure.
 
 **Tests** (`test_run_files_protocol.cpp`): the example run maps field by field and nothing from `visualization` reaches a request except the sun override and the layers; `to_world_catalogue` of a fake World's reply (task 13.13) validates the example with no diagnostics; a broken schema becomes `schema_error`; diagnostics round-trip.
+
+*As implemented:* 5 test cases on 04's example run.
+- **Requests:** each request is checked field by field. Requests from runs that differ only in `visualization` encode to the same bytes, apart from the sun override and the host's layers. Refusals are covered.
+- **Catalogues:** built from replies that went through the encoder, including bad hashes and broken schemas.
+- **Diagnostics:** round trips, and locations in the right file and line.
+- **Loopback:** the `[simulation]` case describes a fake World and a fake host over loopback sessions (13.13). It validates the example against their catalogues with no diagnostics, locally and against the catalogues, then loads the fake World and the fake host with the mapped requests.
 
 ## 15.10 Run document
 04 §2.7, 03 §3.
