@@ -6,7 +6,7 @@
 | Design | [04 — Run Files & Recordings](../design/04-scenario-and-dataset.md) §1–§2 (run files, validation, hashes, editing rules). Related: [05a §4](../design/05a-driver-host.md#4-parameter-schemas) for the parameter schema (shared by driving models and sensor models, [02a §4.2](../design/02a-world-host-protocol.md#42-sensor-models)), [02 §5.2–§5.8](../design/02-communication.md#52-world_describe) for the catalogues and the `load` messages, [03 §2, §3](../design/03-simulation-core.md) for the timestep and editing rules. Decisions D-07, D-09, D-209, D-232, D-240 ([99](../design/99-decisions-and-open-questions.md)). |
 | Namespace | `avis::simulation` |
 | New public headers | `include/avis/simulation/`: `literals.h`, `diagnostic.h`, `run_files.h` (the three file structs), `load_result.h`, `run_files_yaml.h` (with `detail/run_load_sender.h`), `run_files_validation.h`, `run_file_hash.h`, `run_files_save.h` (with `run_write_plan.h` and `detail/run_write_sender.h`), `parameter_schema.h`, `catalogue.h`, `run_document.h`, `run_files_protocol.h` |
-| New sources | `lib/avis/simulation/`: `literals.cpp`, `diagnostic.cpp`, `run_files.cpp`, `run_files_yaml.cpp` (yaml-cpp, private), `run_files_format.cpp` (yaml-cpp, private), `run_load.cpp`, `run_save.cpp`, `run_files_validation.cpp`, `run_file_hash.cpp`, `parameter_schema.cpp`, `run_document.cpp`, `run_files_protocol.cpp`, `yaml_location.h` and `yaml_block.h` (private) |
+| New sources | `lib/avis/simulation/`: `literals.cpp`, `diagnostic.cpp`, `run_files.cpp`, `run_files_yaml.cpp` (yaml-cpp, private), `run_files_format.cpp` (yaml-cpp, private), `run_load.cpp`, `run_save.cpp`, `run_files_validation.cpp`, `run_file_hash.cpp`, `parameter_schema.cpp`, `catalogue.cpp`, `run_document.cpp`, `run_files_protocol.cpp`, `yaml_location.h` and `yaml_block.h` (private) |
 | Data | `data/runs/` with `kitti360_0000_lane_follower.avis.yaml`, `worlds/kitti360_0000.yaml`, `hosts/lane_follower.yaml` (04 §2.2–§2.4, with placeholders for the hashes until task 18's first world exists); fixtures under `tests/data/runs/` |
 | Tests | `tests/simulation/`: `test_simulation_literals.cpp`, `test_run_files_yaml.cpp`, `test_run_files_validation.cpp`, `test_run_file_hash.cpp`, `test_parameter_schema.cpp`, `test_run_files_catalogue.cpp`, `test_run_document.cpp`, `test_run_files_protocol.cpp` |
 | Prerequisites | [Task 0](00-external-dependencies.md) (yaml-cpp), [Task 1](01-foundations.md), [Task 5](05-io-layer.md) (`read_file`, `write_file` with atomic replace), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash), [Task 14.1](14-simulation-core.md) (timestep limits), [Task 14.5](14-simulation-core.md) (`pause_set` for `visualization.pause_on`). Only 15.9 needs [Task 13](13-network.md), for the protocol types. |
@@ -270,19 +270,37 @@ flowchart LR
 ## 15.8 Catalogue validation
 04 §2.5, 02 §5.2, §5.3, 02a §4.2.
 
-- [ ] `simulation/catalogue.h`, protocol-independent views of what the bound processes offer (the protocol maps onto them in 15.9):
+- [x] `simulation/catalogue.h`, protocol-independent views of what the bound processes offer (the protocol maps onto them in 15.9):
   - `world_catalogue { worlds[] { id; name; manifest_hash; capabilities; routes[]; spawns[]; recorded_time; main_drive }; sensor_models[] { name; version; kind; pose_bindings; world_content; schema; schema_error; default_rate_hz; privileged } }`
   - `host_catalogue { host_id; models[] { name; version; description; schema; schema_error } }`
-- [ ] `validate_against_catalogues(const run_files&, const world_catalogue&, std::span<const host_catalogue>)` checks:
+
+  *As implemented:* the entries are `catalogue_world`, `catalogue_sensor_model` and `catalogue_model`, with `find_world`, `find_sensor_model` and `find_model`.
+  - **Enumerations:** `world_capability` (02 §5.2) and `world_content` (02a §4.2) are this component's own. `catalogue_world::provides(content)` maps one onto the other: every world has a `mesh`, and `actors` means recorded or stationary actors.
+  - **Hashes and times:** `manifest_hash` is a number, compared with the setup's pin; it's absent when the World reports none this build can read. `recorded_time` is a `recorded_time_range` of durations on the recording's clock.
+  - **Frame count:** `catalogue_world::frame_count` is optional, because 02 §5.2's `world_entry` doesn't carry one. 15.9 leaves it absent until the protocol adds it, and a frame window isn't checked against the recorded time without it.
+  - **Schemas:** `schema` is a parsed `parameter_schema`. When `schema_error` isn't empty the schema didn't parse and `schema` is empty. A model without a schema has an empty one, so any parameter given to it is an unknown-key warning.
+- [x] `validate_against_catalogues(const run_files&, const world_catalogue&, std::span<const host_catalogue>)` checks:
   - the world id and manifest hash exist; the window lies within the recorded time; the pack routes and spawns the setup names exist
   - each sensor's model exists, serves its kind and pose binding, and the world has the content it needs (`textures` for cameras, `reflectivity` for lidar intensity; 02a §4.2); the sensor's parameters against the model's schema
   - each host's model exists in its host's registry; its parameters against the schema
-- [ ] Frame-time helpers for the editor (12 §6.1): `approximate_time_of_frame` and `nearest_frame_for_time` from the recorded time and the frame count, display only.
+
+  *As implemented:* `validate_against_catalogues` returns only its own diagnostics, with `validate_local`'s paths and locations. A file that didn't parse isn't checked.
+  - **Hosts:** `hosts[i]` is the catalogue of the host bound to the scenario's `hosts[i]`, matched by position since a host's own id can differ from the scenario's (02 §5.4). Hosts past the end of the span aren't bound, and their driving models aren't checked.
+  - **World:** an unknown id is an error at `world.world.id`, listing the World's worlds; the other world checks are then skipped. A different manifest hash is an error and an unpinned one a warning, both at `world.world.manifest_hash`. A time window must end within the recorded time's length (`world.window.end`), and a frame window before `frame_count` (`world.window.frames.end`). Only pack routes are checked against the world's routes. The setup names no pack spawns, since its spawns are route positions or poses.
+  - **Sensors:** an unknown model is an error at `<host>.sensors[i].model`, listing the World's models of that kind. So are a model of another kind and content the world doesn't provide; a binding the model doesn't serve is one at `.pose_binding`. Content isn't checked when the world is unknown. A lidar asking for `intensity` on a world without `reflectivity` is a warning at `.kind_parameters.channels`, since the model delivers what it can and says so (02a §4.3).
+  - **Parameters:** checked with `validate_parameters` at `<host>.sensors[i].parameters` and `<host>.model.parameters`. Each diagnostic is located at its own path or nearest parent, which is the parameter block, since the loader keeps it as text. A model whose schema didn't parse gives a warning at the block, and its parameters aren't checked.
+- [x] Frame-time helpers for the editor (12 §6.1): `approximate_time_of_frame` and `nearest_frame_for_time` from the recorded time and the frame count, display only.
+
+  *As implemented:* in `catalogue.h`, taking the frames as evenly spaced over the recorded time. Times are from its start, as a time window's are. `nearest_frame_for_time` rounds and clamps to the timeline; with fewer than two frames both give 0.
 
 **Tests** (`test_run_files_catalogue.cpp`): each check produces its diagnostic with the path (an unknown world, a different manifest hash, a window past the recorded time, an unknown route, a camera on a world without `textures`, an unknown sensor model, an unknown driving model, a parameter out of range); the helpers invert each other within one frame.
 
+*As implemented:* 6 test cases. A valid run gives no diagnostics, locally or against the catalogues. Each check is covered by breaking one value and expecting exactly its path and message, with file and line where it matters. Further cases cover a frame window without a frame count, lidar intensity without reflectivity, sensor parameters with errors and an unknown-key warning, unparsed schemas, a model without a schema, unbound hosts and unparsed files. The helpers round-trip every 37th frame of an 11,518-frame timeline, and times every 7.919 s to within half a frame.
+
 ## 15.9 Protocol mapping
 02 §5.2–§5.8. Needs task 13.
+
+*Note from 15.8:* `to_world_catalogue` parses `world_entry.manifest_hash` as 16 hex digits and leaves it absent when it doesn't parse. It leaves `frame_count` absent, since `world_entry` has none. An empty `parameters_schema` becomes an empty schema, not a `schema_error`.
 
 - [ ] `simulation/run_files_protocol.h`:
   - `to_world_load_request(const run_files&, host_debug_modes) → protocol::world::world_load_request`: scenario name, the world setup's **text**, timestep, seed, duration (absent for `recorded`), the sun override when `visualization.environment.sun` isn't `world` (04 §2.2), `hosts[]` in scenario order with their index, spawn, route, visibility group and debug mode

@@ -120,6 +120,7 @@ target_sources(AVIS_TESTS
 		simulation/test_parameter_schema.cpp
 		simulation/test_run_file_hash.cpp
 		simulation/test_run_files.cpp
+		simulation/test_run_files_catalogue.cpp
 		simulation/test_run_files_validation.cpp
 		simulation/test_run_files_yaml.cpp
 		simulation/test_simulation_literals.cpp

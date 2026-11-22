@@ -175,6 +175,7 @@ target_sources(AVIS_LIB
 		scene/trails.cpp
 		scene/types.cpp
 
+		simulation/catalogue.cpp
 		simulation/clock.cpp
 		simulation/diagnostic.cpp
 		simulation/effective_speed.cpp
