@@ -177,8 +177,10 @@ target_sources(AVIS_LIB
 		scene/types.cpp
 
 		simulation/clock.cpp
+		simulation/effective_speed.cpp
 		simulation/step_pacer.cpp
 		simulation/time.cpp
+		simulation/time_anchor.cpp
 
 		threading/parallel_backend.cpp
 		threading/parallel_helpers.cpp

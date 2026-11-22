@@ -161,9 +161,11 @@ target_sources(AVIS_TESTS
 		test_scene_types.cpp
 		test_scene_viewing_aids.cpp
 		test_sender_of.cpp
+		test_effective_speed.cpp
 		test_simulation_clock.cpp
 		test_simulation_time.cpp
 		test_step_pacer.cpp
+		test_time_anchor.cpp
 		test_thread_pool.cpp
 		test_transient_resource_pool.cpp
 		workbench/rendering/test_blue_noise.cpp

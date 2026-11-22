@@ -136,12 +136,18 @@ flowchart LR
 ## 14.4 Effective speed and time anchor
 03 §5, §5.1, §5.2, D-56.
 
-- [ ] `simulation/effective_speed.h`: `effective_speed` with `on_commit(k, wall_now)`, `on_pause()`, `on_resume()` and `value(scale)`:
+- [x] `simulation/effective_speed.h`: `effective_speed` with `on_commit(k, wall_now)`, `on_pause()`, `on_resume()` and `value(scale)`:
   - The sample is `r = Δt / (wall_k − wall_{k−1})`, and the average is `ema += (r − ema) / 8`.
   - The first commit after start or resume only records its wall time.
   - Until there's a sample, the value is `s` (finite), or `Δt / round_trip` for `max`, given by the caller through `on_first_commit_round_trip`.
   - `value(s) = min(s, ema)` for a finite scale, and `ema` for `max`.
-- [ ] `simulation/time_anchor.h` (the `time_anchor` struct is in `time.h`):
+
+  *As implemented:*
+  - **The scale at commit:** `on_commit(k, wall_now, scale)` also takes the scale, since the first sample starts the average at the scale's value: `s`, or `Δt / round_trip` for `max`. For `max` without a round trip, the first sample itself is the start. Before that, `value(max)` is 1.
+  - **Steps between commits:** the sample is `(k − k_last) × Δt / (wall_k − wall_last)`, so a commit that skips steps still measures the right rate. A commit that isn't after the last one, or has no positive wall interval, only records.
+  - **While paused:** commits (single steps) are neither sampled nor recorded. After `on_resume()`, the next commit only records its wall time.
+  - **A new start:** `reset()` clears the average, the round trip and the recorded commit. `average()` gives the average itself once there's a sample.
+- [x] `simulation/time_anchor.h` (the `time_anchor` struct is in `time.h`):
   - `anchor_on_commit(k, Δt, wall_now, s_effective) = { t_{k−1}, wall_now, s_effective }`
   - `anchor_hold(k, Δt, wall_now) = { t_k, wall_now, 0 }`, for pause, failure, single step, stop and end of data
   - resume keeps the current anchor (03 §5.2's table)
@@ -152,11 +158,16 @@ flowchart LR
 
   The renderer (task 11.5) calls `render_time`. It uses doubles freely, since it's presentation only.
 
+  *As implemented:*
+  - **Step 0:** `anchor_on_commit(0, …)` has no previous step, so `t_base` is `t_0`.
+  - **Resume:** there's no function for it. The caller keeps the current anchor.
+  - **`render_time`:** it returns `render_time_result { t_render, alpha }`. It clamps in double before converting to integer nanoseconds, so an infinite rate or a huge wall time can't overflow. A rate that is 0, negative or NaN shows `t_current` with `alpha = 1`, as does `t_current ≤ t_previous`. An infinite rate reaches `t_current` as soon as any wall time has passed. A wall time before `wall_base` stays at `t_previous`.
+
 **Tests** (`test_effective_speed.cpp`, `test_time_anchor.cpp`):
-- [ ] At 1× with commits every 20 ms, `s_effective` converges to 1 within 1% after 40 commits. With commits every 40 ms, it converges to 0.5. It never exceeds `s` for a finite scale.
-- [ ] The interval spanning a pause isn't sampled: a 10 s pause doesn't drop the EMA.
-- [ ] `max` with commits every 5 ms at Δt = 20 ms converges to 4.
-- [ ] `render_time`:
+- [x] At 1× with commits every 20 ms, `s_effective` converges to 1 within 1% after 40 commits. With commits every 40 ms, it converges to 0.5. It never exceeds `s` for a finite scale.
+- [x] The interval spanning a pause isn't sampled: a 10 s pause doesn't drop the EMA.
+- [x] `max` with commits every 5 ms at Δt = 20 ms converges to 4.
+- [x] `render_time`:
   - halfway between commits at rate 1 gives `alpha = 0.5`
   - rate 0 gives `alpha = 1`, and the image shows `t_k`
   - a late commit saturates at 1 instead of extrapolating
