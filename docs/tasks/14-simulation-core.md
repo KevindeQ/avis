@@ -286,7 +286,7 @@ flowchart LR
 ## 14.7 Seeded random streams
 03 §6.
 
-- [ ] `simulation/random.h`:
+- [x] `simulation/random.h`:
   - `constexpr std::uint64_t splitmix64(std::uint64_t&)`
   - `constexpr std::uint64_t mix_seed(std::uint64_t seed, std::uint64_t value)`: SplitMix64 over the seed XOR a fixed odd multiple of the value
   - the seed derivations of 03 §6 and 02a §4.5, §6.3, each a named function so the World, the Driver Host and the Workbench can't drift apart:
@@ -294,12 +294,20 @@ flowchart LR
     - `sensor_seed(host_seed, sensor_name) = mix_seed(host_seed, xxh3(sensor_name))`
     - `ideal_objects_seed(host_seed, step_index, request_index)`
   - `std::mt19937_64 make_engine(seed)` and a `pcg32` (the PCG-XSH-RR 64/32 reference algorithm, a small header implementation with a stream selector)
-- [ ] A static analysis note in the header: never `std::random_device` in simulation logic (03 §6).
+
+  *As implemented:*
+  - **The mixing constant** is `0xD6E8FEB86659FD93`, not SplitMix64's own increment, so `mix_seed(s, v)` doesn't line up with the output after `s`. `mix_seed(0, 0)` is SplitMix64's first output for seed 0.
+  - **`ideal_objects_seed`** is `mix_seed(mix_seed(host_seed, step), request_index)`, and is `constexpr`. The other two hash names, so they're in `random.cpp`, which keeps xxHash private to the library.
+  - **`name_hash(name)`** is the XXH3-64 (seed 0) the derivations use, public so a tool can print it.
+  - **`pcg32`** is a `std::uniform_random_bit_generator`, `constexpr` throughout, with `seed(state, stream)` and the reference unbiased `bounded(n)`. The default constructor uses the reference's default state and stream. The `<random>` distributions' results are implementation-defined, so the header says to use `bounded()` or the raw output where values must match across platforms.
+- [x] A static analysis note in the header: never `std::random_device` in simulation logic (03 §6).
 
 **Tests** (`test_simulation_random.cpp`):
-- [ ] `splitmix64` matches the reference outputs for seed 0 (the first five values from the published reference implementation).
-- [ ] `pcg32` matches its reference sequence for seed 42 and stream 54.
-- [ ] Different host ids, sensor names, steps and request indices with the same scenario seed produce different seeds. The same inputs produce identical seeds and sequences across runs and builds (golden values in the test).
+- [x] `splitmix64` matches the reference outputs for seed 0 (the first five values from the published reference implementation).
+- [x] `pcg32` matches its reference sequence for seed 42 and stream 54.
+- [x] Different host ids, sensor names, steps and request indices with the same scenario seed produce different seeds. The same inputs produce identical seeds and sequences across runs and builds (golden values in the test).
+
+  *As implemented:* the golden values cover `name_hash`, `host_seed`, `sensor_seed`, `mix_seed`, `ideal_objects_seed`, and the first output of `pcg32` and `make_engine` from a derived seed. `name_hash("")` is XXH3-64's published value for the empty input. There's also a test that `bounded` stays in range and hits every value.
 
 ## 14.8 Docs and cleanup
 - [ ] Update [03](../design/03-simulation-core.md) wherever the implementation differs:

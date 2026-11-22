@@ -164,6 +164,7 @@ target_sources(AVIS_TESTS
 		test_sender_of.cpp
 		test_effective_speed.cpp
 		test_simulation_clock.cpp
+		test_simulation_random.cpp
 		test_simulation_time.cpp
 		test_step_pacer.cpp
 		test_time_anchor.cpp
