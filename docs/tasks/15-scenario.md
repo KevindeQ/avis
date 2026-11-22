@@ -157,11 +157,23 @@ flowchart LR
 ## 15.4 Hashes and changed files
 04 §2.6.
 
-- [ ] `simulation/run_file_hash.h`: `content_hash(bytes) → std::uint64_t` (xxh3-64 over the file's bytes) and its 16-character form.
-- [ ] `check_pins(const run_files&) → std::vector<pin_status>`: for the world setup and every host setup the scenario references, and for every mesh a host setup names, whether the pinned hash matches the file read. A mismatch is `changed` with both hashes; an absent hash (a new file) is `unpinned`.
-- [ ] `accept_changes(run_files&)` updates the pins in memory so the next save writes them (04 §2.6: "the run proceeds only after the user accepts").
+- [x] `simulation/run_file_hash.h`: `content_hash(bytes) → std::uint64_t` (xxh3-64 over the file's bytes) and its 16-character form.
+
+  *As implemented:* `content_hash` takes bytes or text, and `content_hash_text` gives the 16 lowercase hex digits (15.1's `format_hash`). xxHash stays private to the library.
+- [x] `check_pins(const run_files&) → std::vector<pin_status>`: for the world setup and every host setup the scenario references, and for every mesh a host setup names, whether the pinned hash matches the file read. A mismatch is `changed` with both hashes; an absent hash (a new file) is `unpinned`.
+
+  *As implemented:* `pin_status { path, file, state, pinned, actual }`.
+  - **States:** `pin_state` also has `matches`, and `unread` for a file that couldn't be read, which load_run has already reported.
+  - **Paths and order:** the path is the pin's key path, as in diagnostics: `world.hash`, `hosts[i].hash`, `<host>.vehicle.contact_mesh.hash` and `display_model.hash`. The pins come in that order.
+  - **What's compared:** a setup is hashed as its text was read. A file whose referencing file didn't parse has no pin to check.
+  - **`has_changed_pins(pins)`** says whether the run waits for the user.
+- [x] `accept_changes(run_files&)` updates the pins in memory so the next save writes them (04 §2.6: "the run proceeds only after the user accepts").
+
+  *As implemented:* `accept_changes` sets every `changed` and `unpinned` pin to the hash of the file as read, and returns how many it set; `unread` files stay as they are. A host setup whose mesh pins change is rewritten by the next save, which changes its own hash again. So the save (15.6, 15.10) must pin the scenario to the host setup as written, after writing the setups.
 
 **Tests** (`test_run_file_hash.cpp`): the hash of a fixed byte string matches xxHash's reference; changing one byte of a host setup marks it `changed`; accepting and saving pins the new hash; an unchanged run has no `changed` entry.
+
+  *As implemented:* 6 test cases on runs built from texts. The empty input's hash is XXH3-64's published value, and other bytes match `XXH3_64bits`. Accepting is checked in memory: the pins hold the new hashes and `check_pins` finds no change. Saving them waits for canonical saving (15.6). Also covered: a changed mesh, an unpinned world setup, an unread mesh, and a scenario that didn't parse.
 
 ## 15.5 Local validation
 04 §2.5, 03 §2.
