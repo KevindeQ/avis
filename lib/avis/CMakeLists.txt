@@ -176,6 +176,8 @@ target_sources(AVIS_LIB
 		scene/trails.cpp
 		scene/types.cpp
 
+		simulation/time.cpp
+
 		threading/parallel_backend.cpp
 		threading/parallel_helpers.cpp
 		threading/pool_thread.cpp

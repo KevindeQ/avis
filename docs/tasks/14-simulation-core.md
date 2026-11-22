@@ -45,18 +45,22 @@ flowchart LR
 ## 14.1 Time helpers
 03 §2.
 
-- [ ] Extend `simulation/time.h` (task 10.1 added `simulation_clock`, `simulation_duration`, `simulation_time_point`, `step_index`, `time_of_step` and `time_anchor`) with:
+- [x] Extend `simulation/time.h` (task 10.1 added `simulation_clock`, `simulation_duration`, `simulation_time_point`, `step_index`, `time_of_step` and `time_anchor`) with:
   - `inline constexpr simulation_duration minimum_delta_time = 1ms;`, `maximum_delta_time = 100ms;` and `default_delta_time = 20ms;`
   - `result<simulation_duration> validate_delta_time(simulation_duration)`: between the minimum and maximum, and a whole number of nanoseconds (always true for `nanoseconds`; the check is for the scenario parser's input)
   - `constexpr step_index step_at_or_before(simulation_duration t, simulation_duration delta_time)`: the largest `k` with `t_k ≤ t`, for `t ≥ 0`
   - `constexpr step_index step_count_for(simulation_duration duration, simulation_duration delta_time) = ceil(duration / Δt) + 1` (02 §5.5), used by the World, the fake World and tests
   - `std::string format_simulation_time(simulation_duration)` as `12.340 s` for the simulation bar
-- [ ] `time_of_step` has an overflow debug check: `k × Δt` must fit in `int64` nanoseconds, which allows about 292 years. That's never reached, but the check documents the limit.
+
+  *As implemented:* the scenario parser's check is a separate function, `validate_parsed_delta_time(std::chrono::duration<double, std::nano>)`, since an overload would make a call with `500us` ambiguous. It also rejects NaN and infinity. Both functions fail with `generic_error_kind::invalid_configuration`, and the message names the value and the range. `step_at_or_before` of a negative `t` is 0, and `step_count_for` of a zero duration is 1 (step 0 only). `format_simulation_time` truncates to milliseconds toward zero.
+- [x] `time_of_step` has an overflow debug check: `k × Δt` must fit in `int64` nanoseconds, which allows about 292 years. That's never reached, but the check documents the limit.
+
+  *As implemented:* `time_of_step` stays `constexpr`. The check is `detail::time_of_step_fits`, and its failure path is `detail::time_of_step_overflowed`, defined in `time.cpp` (the `simulation` logger, through `check_failed`) and isn't `constexpr`, so an overflow in constant evaluation is a compile error. In release, an overflow returns `simulation_duration::max()`.
 
 **Tests** (`test_simulation_time.cpp`):
-- [ ] `time_of_step(617, 20ms) == 12.34s` exactly. `step_count_for(1200 × 100ms, 20ms) == 6001`. `step_count_for` of a `t_end` that isn't a multiple rounds up.
-- [ ] `validate_delta_time` rejects 0.5 ms, 101 ms and negative values.
-- [ ] `format_simulation_time(12'340ms) == "12.340 s"`.
+- [x] `time_of_step(617, 20ms) == 12.34s` exactly. `step_count_for(1200 × 100ms, 20ms) == 6001`. `step_count_for` of a `t_end` that isn't a multiple rounds up.
+- [x] `validate_delta_time` rejects 0.5 ms, 101 ms and negative values.
+- [x] `format_simulation_time(12'340ms) == "12.340 s"`.
 
 ## 14.2 Clock state machine
 03 §3.
