@@ -73,7 +73,6 @@ target_sources(AVIS_LIB
 		log.cpp
 		runtime.cpp
 		runtime_configuration.cpp
-		virtual_clock_state.cpp
 
 		graphics/binding_layout.cpp
 		graphics/error.cpp

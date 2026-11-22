@@ -263,14 +263,25 @@ flowchart LR
 ## 14.6 Virtual clock facade
 03 §2.
 
-- [ ] Reduce `virtual_clock_state` to what 03 §2 describes: `now()` returns the time of the current **committed** tick, set by `set_committed(simulation_duration)`. Remove the wall-clock advancing (`resume`, `pause`, `set_scale`, `update_from_real_time`), which conflicts with determinism (03 §6: no wall clock in simulation logic). `reset()` stays. The mutex becomes an atomic, since one writer (the simulation thread) and possible readers suffice.
-- [ ] `basic_virtual_clock<tls_state_policy>` stays the `std::chrono`-compatible facade. Add `using simulation_now_clock = basic_virtual_clock<tls_state_policy>` in `simulation/time.h`. The tick controller's owner binds the state on the simulation thread. The Workbench's `simulator_clock.h` and its `static_state_policy` alias go (task 12.1 removes them).
-- [ ] The iteration-1 Driver prototype that used the wall-clock mode is removed by task 13.14. Run `grep -rn "set_scale\|resume()\|pause()" apps` to check no other caller is left.
+- [x] Reduce `virtual_clock_state` to what 03 §2 describes: `now()` returns the time of the current **committed** tick, set by `set_committed(simulation_duration)`. Remove the wall-clock advancing (`resume`, `pause`, `set_scale`, `update_from_real_time`), which conflicts with determinism (03 §6: no wall clock in simulation logic). `reset()` stays. The mutex becomes an atomic, since one writer (the simulation thread) and possible readers suffice.
+
+  *As implemented:* `virtual_clock_state` is header-only now, so `lib/avis/virtual_clock_state.cpp` is gone.
+  - **What's left:** `now()`, `set_committed(t)`, `reset(t = 0)` and a constructor taking a start time.
+  - **What's removed:** `advance` and `set_time`, which `set_committed` replaces, as well as the wall-clock mode.
+  - **Threading:** the time is an `atomic<int64_t>`, stored with release and loaded with acquire. The state can't be copied.
+- [x] `basic_virtual_clock<tls_state_policy>` stays the `std::chrono`-compatible facade. Add `using simulation_now_clock = basic_virtual_clock<tls_state_policy>` in `simulation/time.h`. The tick controller's owner binds the state on the simulation thread. The Workbench's `simulator_clock.h` and its `static_state_policy` alias go (task 12.1 removes them).
+
+  *As implemented:* `time.h` already has this alias from task 10.1, named `simulation_clock`, which is the name 03 §2 uses. So there's no second `simulation_now_clock` alias. `simulator_clock.h` is already gone. `static_state_policy` stays in `virtual_clock.h`, since 14 §2 refers to it as the binding pattern of the library runtime.
+- [x] The iteration-1 Driver prototype that used the wall-clock mode is removed by task 13.14. Run `grep -rn "set_scale\|resume()\|pause()" apps` to check no other caller is left.
+
+  *As implemented:* the grep finds only `render_debug_model::set_scale`, which is unrelated. Nothing outside `time.h` uses `virtual_clock_state`.
 
 **Tests** (`test_virtual_clock.cpp`):
-- [ ] `now()` returns what `set_committed` set, and doesn't move with wall time (sleep 50 ms and check).
-- [ ] A state bound with `tls_state_policy` on one thread isn't visible on another.
-- [ ] `basic_virtual_clock::time_point` arithmetic works with `std::chrono` durations.
+- [x] `now()` returns what `set_committed` set, and doesn't move with wall time (sleep 50 ms and check).
+- [x] A state bound with `tls_state_policy` on one thread isn't visible on another.
+- [x] `basic_virtual_clock::time_point` arithmetic works with `std::chrono` durations.
+
+  *As implemented:* there's also a test where a reader thread sees the committed times in order while the simulation thread writes them. `simulation_clock` is checked with `std::chrono::is_clock_v`.
 
 ## 14.7 Seeded random streams
 03 §6.

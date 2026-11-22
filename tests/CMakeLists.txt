@@ -170,6 +170,7 @@ target_sources(AVIS_TESTS
 		test_thread_pool.cpp
 		test_tick_controller.cpp
 		test_transient_resource_pool.cpp
+		test_virtual_clock.cpp
 		workbench/rendering/test_blue_noise.cpp
 		workbench/rendering/test_cascades.cpp
 		workbench/rendering/test_draw_lists.cpp

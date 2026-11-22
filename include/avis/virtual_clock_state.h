@@ -1,10 +1,13 @@
 #ifndef AVIS_VIRTUAL_CLOCK_STATE_H
 #define AVIS_VIRTUAL_CLOCK_STATE_H
 
+// The state behind the std::chrono-compatible virtual clock (docs/design/03-simulation-core.md §2): the time of the
+// current committed tick. It never advances by itself: the simulation thread sets it when a step commits, so nothing
+// reads the wall clock for simulation time (03 §6). One writer (the simulation thread) and any readers.
+
+#include <atomic>
 #include <chrono>
 #include <cstdint>
-#include <mutex>
-#include <stdexcept>
 
 namespace avis
 {
@@ -16,29 +19,31 @@ namespace avis
         using duration = std::chrono::duration<rep, period>;
 
         virtual_clock_state() = default;
+        explicit virtual_clock_state(const duration committed) noexcept : committed_{ committed.count() } {}
 
-        duration now() noexcept;
+        virtual_clock_state(const virtual_clock_state&) = delete;
+        virtual_clock_state& operator=(const virtual_clock_state&) = delete;
 
-        void advance(duration delta);
-        
-        void reset(duration new_time = duration::zero());
+        // The time of the current committed tick
+        duration now() const noexcept
+        {
+            return duration{ committed_.load(std::memory_order_acquire) };
+        }
 
-        void resume();
-        void pause();
+        // Called by the simulation thread when step k commits, with t_k
+        void set_committed(const duration time) noexcept
+        {
+            committed_.store(time.count(), std::memory_order_release);
+        }
 
-        void set_time(duration new_time);
-        void set_scale(double scale);
+        // Back to a start time (zero by default), for a new run
+        void reset(const duration new_time = duration::zero()) noexcept
+        {
+            set_committed(new_time);
+        }
 
     private:
-        void update_from_real_time() noexcept;
-
-        std::mutex mutex_;
-
-        duration current_time_ = duration::zero();
-        std::chrono::steady_clock::time_point last_real_ = std::chrono::steady_clock::now();
-
-        double scale_ = 1.0;
-        bool paused_ = true;
+        std::atomic<rep> committed_{ 0 };
     };
 } // namespace avis
 
