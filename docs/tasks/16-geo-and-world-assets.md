@@ -115,9 +115,24 @@ D-203, 00 §6.
 04a §5, D-253.
 
 - [x] `data/world/class_table.yaml`: the single source of Avis's class table: version, then per class `id`, `name`, `group`, `ground`, `drivable`, `default_friction`, `default_rolling_resistance`, `default_reflectivity` (for actors and vehicles, 05 §8.1), `movable`, and the slope limit (30°). Ids are stable within the pack's major version. *As implemented: written by task 18.1, which reads it in `avis_world.class_table` (see 18.1 for the ids and defaults).*
-- [ ] `world_asset/class_table.h`: `class_id` (`u8`), `class_info`, `class_table` with `find(id)`, `find(name)`, `is_ground`, `is_drivable`, `is_obstacle(id, face_slope)` (ground classes steeper than the slope limit are obstacles). The C++ table is generated from the YAML at build time (a CMake step through `dt` or a tiny CMake script), so it can't drift from what Python writes (see Open points).
+- [x] `world_asset/class_table.h`: `class_id` (`u8`), `class_info`, `class_table` with `find(id)`, `find(name)`, `is_ground`, `is_drivable`, `is_obstacle(id, face_slope)` (ground classes steeper than the slope limit are obstacles). The C++ table is generated from the YAML at build time (a CMake step through `dt` or a tiny CMake script), so it can't drift from what Python writes (see Open points).
+
+  *As implemented:*
+  - **The generator:** neither `dt` nor a CMake script. `dt` would need Python at build time, and a CMake script could only match the YAML line by line. `AVIS_CLASS_TABLE_GENERATOR` (`lib/avis/world_asset/class_table_generator.cpp`, linking only yaml-cpp) is a small build-time program.
+    - **What it does:** reads the YAML, checks it as `avis_world.class_table` does (keys, duplicate ids and names, u8 ids, snake_case names, groups, `drivable` ⇒ `ground`, `movable` only in the movable group, friction and rolling resistance for ground classes, reflectivity in [0, 1]) and writes `class_table_data.inc`, sorted by id, into the build tree.
+    - **In the build:** a custom command that depends on the YAML, so an edit regenerates the table and a wrong file fails the build with the file and entry named. Only `class_table.cpp` includes the generated file.
+  - **The API:** `class_group` (the YAML's seven groups) with `to_string`, and `class_info` (id, name, group, the three flags, optional default friction and rolling resistance, default reflectivity). `class_table` has `version()`, `slope_limit_deg()` and `classes()` by id; `find` returns `nullptr` when the class isn't there.
+    - **`avis_class_table()`:** returns the generated table. A `class_table` can also be made over any sorted span, which tests use.
+    - **Ids the table doesn't have:** neither ground nor drivable, and an obstacle at any slope. A face exactly at the slope limit is still ground, as in the world builder. `unknown` (id 0) is an obstacle by class; its faces take ground or obstacle from geometry before the question is asked (04b §8.2).
 
 **Tests** (`[world_asset][unit]`): every class of 04a §5's table is there with its flags; a kerb face of 45° is an obstacle, of 5° ground; the generated header's version equals the YAML's.
+
+*As implemented:* `tests/world_asset/test_world_asset_class_table.cpp`, 3 test cases.
+- **04a §5's classes:** each row's classes with their group, flags and friction, and nothing else in the table.
+- **The slope limit:** for kerbs (45°, 5°, exactly 30°), roads, classes that aren't ground, and a hand-made table with its own limit.
+- **Against the YAML:** the generated table equals `data/world/class_table.yaml` read with yaml-cpp (version, slope limit and every field of every class).
+
+The generator was also run by hand on broken copies of the YAML, and refused each of them. The Python side checks the version in `tools/world-builder/tests/test_class_table.py`.
 
 ## 16.4 glTF extension hook and `AVIS_face_attributes`
 08 §5, 04a §6.2, D-305.
@@ -191,7 +206,7 @@ D-203, 00 §6.
 - All tests pass in Debug, Release and ASan.
 
 ## Open points
-- **One class table for C++ and Python.** Proposed: `data/world/class_table.yaml` as the only source, compiled into a C++ header at build time and read by the world builder; a test on each side checks the version. Alternative: a C++ table and a Python table checked against each other by a test.
+- *(Resolved in 16.3: as proposed, through a build-time generator.)* **One class table for C++ and Python.** Proposed: `data/world/class_table.yaml` as the only source, compiled into a C++ header at build time and read by the world builder; a test on each side checks the version. Alternative: a C++ table and a Python table checked against each other by a test.
 - **The binary layouts** of `index.bin`, `actors.bin` and `AVIS_face_attributes` aren't fixed by 04a; this task fixes them (16.4, 16.5, 16.7) and writes them back into 04a, so task 18 writes them. A YAML or JSON index would be simpler to write from Python but slower to search; the index is memory-mapped, so binary is proposed.
 - **Where tile conversion lives.** 05 §5.1 puts the load-time conversion in the World's world store. Proposed: the pure parts (load, run-frame conversion, welding, payload derivation) in `avis::world_asset`, so the Workbench and tests share them; residency and BVHs stay in the World.
 - **Plate motion.** Implemented and tested now, used from milestone 5 (fusion of drives years apart). It can be left as a stub that returns the point unchanged if the pole table needs a source decision.

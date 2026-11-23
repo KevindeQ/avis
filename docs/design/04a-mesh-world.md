@@ -9,6 +9,7 @@
 | Frames, datum, quadtree ids, anchors, conversions (`avis::geo`) | `avis::geo` | `AVIS_LIB` | `include/avis/geo/`, `lib/avis/geo/` |
 | Golden test vectors shared by C++ and Python | — | — | `tests/data/geo/golden_vectors.json` |
 | World asset pack reader (index, manifest, tiles, actors, routes) | `avis::world_asset` | `AVIS_LIB` | `include/avis/world_asset/`, `lib/avis/world_asset/` |
+| Class table (§5), generated at build time from `data/world/class_table.yaml`, which the world builder reads too | `avis::world_asset` | `AVIS_LIB` (generator `AVIS_CLASS_TABLE_GENERATOR`) | `include/avis/world_asset/class_table.h`, `lib/avis/world_asset/class_table*.cpp`, `data/world/class_table.yaml` |
 | `AVIS_face_attributes` glTF extension (reading) | `avis::world_asset` | `AVIS_LIB` | `lib/avis/world_asset/face_attributes.*` |
 | `AVIS_texture_ktx2` glTF extension and the KTX2 reader (tile textures by hash) | `avis::scene` | `AVIS_LIB` | `lib/avis/scene/assets/` ([08 §5](08-scene-management.md#5-assets-gltf)) |
 | Python twin of `avis::geo` and the pack writer | `avis_world` (Python) | — | `tools/world-builder/src/avis_world/geo.py`, `…/pack.py` ([04b](04b-world-conversion.md)) |

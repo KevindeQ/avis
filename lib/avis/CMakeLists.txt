@@ -206,4 +206,30 @@ target_sources(AVIS_LIB
 		threading/thread_handle.cpp
 		threading/thread_pool.cpp
 		threading/thread_priority.cpp
-		threading/thread_state.cpp)
+		threading/thread_state.cpp
+		world_asset/class_table.cpp)
+
+# The class table (docs/tasks/16-geo-and-world-assets.md §16.3) is generated from data/world/class_table.yaml, the
+# file the world builder reads too, so C++ and Python can't drift. AVIS_CLASS_TABLE_GENERATOR checks the file as
+# avis_world.class_table does and writes class_table_data.inc, which only class_table.cpp includes.
+add_executable(AVIS_CLASS_TABLE_GENERATOR world_asset/class_table_generator.cpp)
+target_compile_features(AVIS_CLASS_TABLE_GENERATOR PRIVATE cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
+target_link_libraries(AVIS_CLASS_TABLE_GENERATOR PRIVATE yaml-cpp::yaml-cpp)
+set_target_properties(AVIS_CLASS_TABLE_GENERATOR
+	PROPERTIES
+		RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools"
+		CXX_STANDARD_REQUIRED ON
+		CXX_EXTENSIONS OFF)
+
+set(AVIS_CLASS_TABLE_SOURCE "${AVIS_SRC_DIR}/data/world/class_table.yaml")
+set(AVIS_LIB_GENERATED_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(AVIS_CLASS_TABLE_OUTPUT "${AVIS_LIB_GENERATED_DIRECTORY}/avis/world_asset/class_table_data.inc")
+add_custom_command(
+	OUTPUT "${AVIS_CLASS_TABLE_OUTPUT}"
+	COMMAND "${CMAKE_COMMAND}" -E make_directory "${AVIS_LIB_GENERATED_DIRECTORY}/avis/world_asset"
+	COMMAND AVIS_CLASS_TABLE_GENERATOR "${AVIS_CLASS_TABLE_SOURCE}" "${AVIS_CLASS_TABLE_OUTPUT}"
+	DEPENDS "${AVIS_CLASS_TABLE_SOURCE}" AVIS_CLASS_TABLE_GENERATOR
+	COMMENT "Generating the class table from data/world/class_table.yaml"
+	VERBATIM)
+target_sources(AVIS_LIB PRIVATE "${AVIS_CLASS_TABLE_OUTPUT}")
+target_include_directories(AVIS_LIB PRIVATE "${AVIS_LIB_GENERATED_DIRECTORY}")
