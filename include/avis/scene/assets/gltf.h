@@ -7,6 +7,7 @@
 
 #include "avis/detail/receiver_stop_callback.h"
 #include "avis/error.h"
+#include "avis/scene/assets/gltf_extensions.h"
 #include "avis/scene/assets/mesh_data.h"
 #include "avis/scene/types.h"
 #include "avis/sender_of.h"
@@ -17,6 +18,8 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <typeindex>
 #include <utility>
 #include <vector>
 
@@ -39,6 +42,26 @@ namespace avis::scene
         std::vector<material_handle> materials;
         std::vector<texture_handle> textures;
         std::vector<gltf_node> nodes; // parents before children
+
+        // What the registered extension handlers returned (gltf_extensions.h), by mesh, primitive and extension name
+        std::vector<gltf_extension_data> extensions;
+
+        // The value the handler for `name` returned for a primitive, or null when it wasn't called there or returned
+        // another type than T
+        template<typename T>
+        std::shared_ptr<const T>
+            extension(const std::string_view name, const std::size_t mesh, const std::size_t primitive) const
+        {
+            for (const gltf_extension_data& data : extensions)
+            {
+                if (data.extension == name && data.mesh == mesh && data.primitive == primitive &&
+                    data.type == std::type_index{ typeid(T) })
+                {
+                    return std::static_pointer_cast<const T>(data.value);
+                }
+            }
+            return nullptr;
+        }
     };
 
     class asset_cache;
@@ -57,7 +80,7 @@ namespace avis::scene
             virtual void complete_stopped() noexcept = 0;
 
         protected:
-            gltf_load_operation(asset_cache& cache, std::filesystem::path path);
+            gltf_load_operation(asset_cache& cache, std::filesystem::path path, gltf_extension_handlers handlers);
             ~gltf_load_operation();
             gltf_load_operation(const gltf_load_operation&) = delete;
             gltf_load_operation& operator=(const gltf_load_operation&) = delete;
@@ -79,8 +102,9 @@ namespace avis::scene
         public:
             using operation_state_concept = stdexec::operation_state_tag;
 
-            gltf_load_operation_state(Receiver receiver, asset_cache& cache, std::filesystem::path path) :
-                gltf_load_operation{ cache, std::move(path) },
+            gltf_load_operation_state(
+                Receiver receiver, asset_cache& cache, std::filesystem::path path, gltf_extension_handlers handlers) :
+                gltf_load_operation{ cache, std::move(path), std::move(handlers) },
                 receiver_{ std::move(receiver) }
             {}
 
@@ -143,16 +167,21 @@ namespace avis::scene
         template<stdexec::receiver Receiver>
         auto connect(Receiver receiver) && -> detail::gltf_load_operation_state<Receiver>
         {
-            return { std::move(receiver), *cache_, std::move(path_) };
+            return { std::move(receiver), *cache_, std::move(path_), std::move(handlers_) };
         }
 
     private:
         friend class asset_cache;
 
-        gltf_load_sender(asset_cache& cache, std::filesystem::path path) : cache_{ &cache }, path_{ std::move(path) } {}
+        gltf_load_sender(asset_cache& cache, std::filesystem::path path, gltf_extension_handlers handlers) :
+            cache_{ &cache },
+            path_{ std::move(path) },
+            handlers_{ std::move(handlers) }
+        {}
 
         asset_cache* cache_;
         std::filesystem::path path_;
+        gltf_extension_handlers handlers_;
     };
 
     static_assert(avis::sender_of<gltf_load_sender, gltf_asset_set>);

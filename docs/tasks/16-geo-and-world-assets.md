@@ -137,12 +137,39 @@ The generator was also run by hand on broken copies of the YAML, and refused eac
 ## 16.4 glTF extension hook and `AVIS_face_attributes`
 08 §5, 04a §6.2, D-305.
 
-- [ ] **Spike first** (08 §5): check how fastgltf 0.9.1 treats an extension listed in `extensionsUsed` and not in `extensionsRequired` — that it loads the file and leaves the extension's JSON reachable (or not). Record the result in 08 §5.
-- [ ] `scene/assets/gltf_extensions.h`: an extension hook in the importer: the caller registers handlers by extension name; the importer reads each extension object from the document's JSON with simdjson (next to fastgltf) and hands it to the handler with the mesh and primitive it belongs to. Unknown extensions that are required still fail with `gltf_unsupported`.
-- [ ] `world_asset/face_attributes.h` and `lib/avis/world_asset/face_attributes.cpp`: the handler for `AVIS_face_attributes`. Its layout (to be fixed here and written into 04a §6.2): per primitive, accessor indices for `class` (`u8`), `material` (`u8`), `reflectivity` (`u8`, 0–255 for 0–1), `flags` (`u8` bits: `filled`, `changed`), one element per triangle. Validation: each array's count equals the primitive's triangle count, class ids are in the class table.
-- [ ] The extension's JSON schema is documented in a short `docs/design/04a` appendix (or in the extension's own markdown file next to the pack format), so the world builder (task 18.7) writes exactly that.
+- [x] **Spike first** (08 §5): check how fastgltf 0.9.1 treats an extension listed in `extensionsUsed` and not in `extensionsRequired` — that it loads the file and leaves the extension's JSON reachable (or not). Record the result in 08 §5.
+
+  *As implemented:* fastgltf loads the file and keeps the extension's name in `extensionsUsed`, but none of its JSON (`src/fastgltf.cpp`: unknown extension objects are skipped). So the importer reads the extension objects itself. A required unknown extension stops fastgltf's parse (`UnknownRequiredExtension`), whether a handler is registered or not. Both results are recorded in 08 §5.1.
+- [x] `scene/assets/gltf_extensions.h`: an extension hook in the importer: the caller registers handlers by extension name; the importer reads each extension object from the document's JSON with simdjson (next to fastgltf) and hands it to the handler with the mesh and primitive it belongs to. Unknown extensions that are required still fail with `gltf_unsupported`.
+
+  *As implemented:*
+  - **Registering:** `gltf_extension_handlers::add<T>(name, handler)` takes a handler, `result<T>(const gltf_primitive_extension&)`, and `asset_cache::load_gltf(path, handlers = {})` uses it.
+  - **What the handler gets:** the extension's name, its object as minified JSON, the file, the mesh and primitive indices (the same as in `gltf_asset_set::meshes` and `mesh_data::primitives`), the topology, the converted primitive's triangle count, and a `gltf_accessor_reader` (`read_u8`, which checks `SCALAR` `UNSIGNED_BYTE`).
+  - **When:** in the prepare stage, after the primitive's geometry is converted, on the parallel worker.
+  - **Results:** kept in `gltf_asset_set::extensions` (`gltf_extension_data`, with the value's type) and read with `extension<T>(name, mesh, primitive)`. A handler's error fails the load and releases what was created.
+  - **Deduplication:** the sorted handler names seed the file's xxh3. A registered extension no longer gets the "isn't supported" warning.
+  - **Not done:** only primitive-level objects are handed over; the hook can grow when `AVIS_texture_ktx2` needs texture-level ones (task 22).
+  - **Files:** the registry is in `lib/avis/scene/assets/gltf_extensions.cpp` (the table's `avis_extensions.cpp`), and the reading is in `gltf_import.cpp`. `AVIS_LIB` now links `simdjson::simdjson` itself.
+- [x] `world_asset/face_attributes.h` and `lib/avis/world_asset/face_attributes.cpp`: the handler for `AVIS_face_attributes`. Its layout (to be fixed here and written into 04a §6.2): per primitive, accessor indices for `class` (`u8`), `material` (`u8`), `reflectivity` (`u8`, 0–255 for 0–1), `flags` (`u8` bits: `filled`, `changed`), one element per triangle. Validation: each array's count equals the primitive's triangle count, class ids are in the class table.
+
+  *As implemented:* `face_attributes` holds the four arrays, with `size()`, `reflectivity_of(i)`, `filled(i)` and `changed(i)` (`face_filled`, `face_changed`).
+  - **Reading:** `read_face_attributes(extension, table)` is the pure reader, and `add_face_attributes_handler(handlers, table = avis_class_table())` registers it.
+  - **Members:** all four are required; other members are ignored. `material` 0 is the class's default material, and other values are reserved. Bits 2–7 of `flags` are reserved and ignored.
+  - **`face_attributes_invalid`:** a primitive without triangles, a missing or non-integer member, an accessor that isn't `SCALAR` `UNSIGNED_BYTE`, a count that isn't the triangle count, or a class outside the table. The message names the file, mesh, primitive and member.
+  - **Errors header:** `world_asset/error.h` has every `world_asset_error_kind` of this task's conventions.
+  - **Layout:** written into 04a §6.2.
+- [x] The extension's JSON schema is documented in a short `docs/design/04a` appendix (or in the extension's own markdown file next to the pack format), so the world builder (task 18.7) writes exactly that.
+
+  *As implemented:* 04a appendix A.
 
 **Tests** (`test_gltf_avis_extensions.cpp`, `[scene][unit]`): a glTF with `AVIS_face_attributes` in `extensionsUsed` loads, and the handler receives every array; a count mismatch or an unknown class is `face_attributes_invalid`; the same file loads without a registered handler (the extension is ignored); an unknown *required* extension still fails.
+
+*As implemented:* `tests/scene/test_gltf_avis_extensions.cpp`, tagged `[scene][gltf]` like the other import tests, since they load through the runtime's IO. The test writes a two-triangle tile as `.gltf` + `.bin` and as `.glb`. 5 test cases:
+- **Every array:** the face handler returns all four arrays for both forms.
+- **What a handler is given:** a strip's four triangles, the minified JSON, the accessor reader and its refusals. Deduplication returns the earlier result without calling the handler; a load without handlers isn't deduplicated with one that had them; a handler's error fails the load.
+- **Refused as `face_attributes_invalid`:** eight bad tiles (counts, an unknown class, a missing member, a float accessor, a member that isn't an index, an array instead of an object, lines), plus a custom table without kerbs.
+- **No handler:** the file loads with bad arrays. An unknown required extension (`AVIS_unknown`, or `AVIS_face_attributes` made required) is `gltf_unsupported`.
+- **Errors:** the names and domain of `world_asset_error_kind`.
 
 ## 16.5 World asset pack: manifest, index, scan
 04a §6.1, §6.2, §6.4.

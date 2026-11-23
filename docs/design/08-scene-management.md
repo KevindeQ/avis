@@ -197,6 +197,16 @@ public:
 - **Extensions.** `KHR_materials_emissive_strength`, `KHR_materials_unlit` (→ `shading_model::unlit`), `KHR_mesh_quantization` and `KHR_texture_transform`. A texture transform works on the base colour texture only, for offset and scale (rotation is ignored with a warning), and is baked into the primitive's uvs; when a primitive's textures use different transforms, it's ignored with a warning. Other extensions in use are ignored with a warning; a *required* extension outside this set fails with `gltf_unsupported`.
 - **Images.** PNG and JPEG are decoded by WIC into `rgba8_srgb` (colour) or `rgba8_unorm` (data), with `generate_mips`. COM is initialised once per worker thread by a `thread_local` guard. KTX2 images referenced through `AVIS_texture_ktx2` are read by the KTX2 reader (§5.3).
 - **Avis glTF extensions** (D-305). World tiles use `AVIS_face_attributes` and `AVIS_texture_ktx2` ([04a §6.2](04a-mesh-world.md#62-index-and-manifest)). They're listed in `extensionsUsed` only, never in `extensionsRequired`, so fastgltf loads the file without knowing them; the importer reads their contents from the document's JSON itself (with simdjson, already vendored for fastgltf) and hands `AVIS_face_attributes` to `avis::world_asset`. An early spike confirms how fastgltf treats unknown extensions.
+  - **Spike result** (task 16.4, fastgltf 0.9.1):
+    - **Used only:** fastgltf loads the file and keeps the name in `Asset::extensionsUsed`, but keeps none of the extension's JSON: no `Primitive` or other object stores unknown extensions.
+    - **Required:** fastgltf stops the parse with `UnknownRequiredExtension`, or `MissingExtensions` for a known one that isn't enabled. The importer reports both as `gltf_unsupported`.
+  - **The extension hook** (`scene/assets/gltf_extensions.h`): `load_gltf(path, handlers)` takes a `gltf_extension_handlers`, which holds a handler per extension name.
+    - **Reading:** after fastgltf's parse, the importer reads the document's JSON with simdjson (the whole file for `.gltf`, the JSON chunk for `.glb`) and collects each registered extension's object on a mesh primitive, minified.
+    - **The call:** once the primitive's geometry is converted, the handler gets that object with the mesh and primitive indices, the topology, the triangle count (strips and fans as lists) and an accessor reader (`read_u8`).
+    - **Results:** what a handler returns is kept in `gltf_asset_set::extensions`, read with `extension<T>(name, mesh, primitive)`. A handler's error fails the load with that error.
+    - **Deduplication:** the handlers' names seed the deduplication hash, so a load with handlers never returns a set loaded without them. A load with the same names returns the earlier results, so handlers must be pure.
+    - **Scope:** only primitive-level extension objects are handed over. A registered extension listed as required still fails, since fastgltf refuses the file first, so Avis extensions stay used-only.
+    - **The world's handler:** `world_asset::add_face_attributes_handler` registers `AVIS_face_attributes` ([04a §6.2](04a-mesh-world.md#62-index-and-manifest)).
 - **Textures by hash.** A tile references each texture by its xxh3 hash, not by a path. The caller supplies a **texture resolver** (`hash → bytes`): the World's reads from the pack's `textures/` folder, the Workbench's from its tile cache ([12 §12](12-workbench.md#12-world-mesh-and-tile-cache)), so the same tile file loads in both places. DDS (`MSFT_texture_dds`) and Basis Universal (`KHR_texture_basisu`) images are ignored with a warning, or fail with `gltf_unsupported` when the extension is required.
 - **Geometry.** Strips, fans and line loops become lists. Flat normals are generated for a primitive without normals, and tangents for a normal-mapped primitive without tangents. Indices are relative to the primitive's `vertex_first`.
 - **Deduplication** is by canonical path plus the XXH3-64 hash of the file's bytes: a second load of an unchanged file retains every handle and completes with a copy of the set, without parsing.
@@ -772,6 +782,8 @@ namespace avis::scene
         std::vector<material_handle> materials;
         std::vector<texture_handle> textures;
         std::vector<gltf_node> nodes;                    // parents before children
+        std::vector<gltf_extension_data> extensions;     // what the extension handlers returned (§5.1, task 16.4)
+        template<typename T> std::shared_ptr<const T> extension(std::string_view name, std::size_t mesh, std::size_t primitive) const;
     };
 
     class asset_cache
@@ -785,7 +797,7 @@ namespace avis::scene
         // Reads with io::read_file, parses with fastgltf and decodes images with WIC on parallel workers.
         // Deduplicated by canonical path plus content hash: a second load of the same file returns new references
         // to the same handles.
-        gltf_load_sender load_gltf(std::filesystem::path path);
+        gltf_load_sender load_gltf(std::filesystem::path path, gltf_extension_handlers handlers = {});   // §5.1
 
         result<mesh_handle> create_mesh(mesh_data data);                         // version 1, one reference
         result<void> update_mesh(mesh_handle mesh, mesh_data data);              // version + 1

@@ -123,6 +123,7 @@ target_sources(AVIS_TESTS
 		network/test_protocol_scene_stream.cpp
 		network/test_protocol_world.cpp
 		network/test_protocol_world_host.cpp
+		scene/test_gltf_avis_extensions.cpp
 		simulation/test_example_run.cpp
 		simulation/test_parameter_schema.cpp
 		simulation/test_run_document.cpp

@@ -181,6 +181,9 @@ Every face carries one class from **Avis's own table** (D-253); each source's la
 Decided in D-256:
 
 - **Tiles**: glTF 2.0 per tile and LOD: full detail at level 20, coarser LODs at 17 to 19. Per-face attributes (class, material, reflectivity, `filled`, `changed`) are stored in the Avis glTF extension **`AVIS_face_attributes`**, one array per attribute indexed by triangle, since glTF has only per-vertex attributes. Textures are KTX2 files referenced through a second Avis extension, **`AVIS_texture_ktx2`**: glTF's own `KHR_texture_basisu` is for Basis Universal data, which Avis doesn't use (D-304). Both Avis extensions are listed as used, never as required, and a tile references each texture by its hash, resolved by the loader ([08 §5](08-scene-management.md#5-assets-gltf), D-305).
+  - **`AVIS_face_attributes`** (fixed by task 16.4, schema in [appendix A](#appendix-a-avis_face_attributes)): on each mesh primitive with triangles, four accessor indices: `class`, `material`, `reflectivity` and `flags`. Each accessor is `SCALAR` `UNSIGNED_BYTE` with one element per triangle, in glTF's triangle order.
+    - **Values:** `class` is an id of the class table (§5). `material` is 0 for the class's default material; other values are reserved. `reflectivity` is 0–255 for 0–1. `flags` has bit 0 `filled` and bit 1 `changed`; the other bits are reserved (written 0, ignored when read).
+    - **Refused:** a count that differs from the triangle count, or a class id outside the table, fails the tile with `face_attributes_invalid`.
 - **Index**, keyed by tile id, LOD and cell version: each entry has the anchor cell, the tile origin (`f64x3`, anchor frame), the AABB, the xxh3 hash of the glTF, the texture hashes, the source drive, and an optional, empty-by-default **appearance slot** (asset reference, kind, hash) reserved for a later camera appearance layer; readers ignore kinds they don't know (D-257).
 - **Manifest**: `format_version {major, minor}`, `world_id`, name, licence, the datum and the recordings' epochs, the drives (id, recording id (the directory of its sequence pack under the World's dataset roots, [04 §4.1](04-scenario-and-dataset.md#41-layout)), time window, sun position, and which is the **main drive**), the pinned **cell version** per anchor cell, capabilities (`recorded_actors`, `stationary_actors`, `semantics`, `textures`, `reflectivity`), the class table version, the reconstruction settings, per-tile quality, the tool version, configuration and `uv` lock-file hash.
 - A scenario pins its world by **id and manifest hash** ([04 §2.3](04-scenario-and-dataset.md#23-world-setup)).
@@ -208,3 +211,28 @@ Decided in D-256:
 - **Holes in camera images** (D-271): rays that leave the mesh upward see a sky drawn from the sun; small holes (up to the configured size, about 1 m²) are filled at conversion with Poisson patches and flagged `filled`; large gaps, the world's edge and anything beyond the cameras' far ring show a neutral backdrop colour, and label images mark those pixels `void`.
 - **Camera realism target: the textured mesh** (D-257). Photoreal appearance layers aren't planned; the appearance slot (§6.2) keeps a place for them.
 - **Licence**: a mesh built from KITTI-360 is a derived work under CC BY-NC-SA 3.0 (D-09). Images of own recordings are blurred for privacy before texturing ([04b §8](04b-world-conversion.md#8-appearance-labels-and-reflectivity)).
+
+## Appendix A. `AVIS_face_attributes`
+
+The extension's JSON, as the world builder writes it (task 18.7) and `avis::world_asset::read_face_attributes` reads it (task 16.4). It's on a mesh primitive whose `mode` is triangles, strip or fan. The file lists the extension in `extensionsUsed`, never in `extensionsRequired`.
+
+```json
+"meshes": [{ "primitives": [{
+    "attributes": { "POSITION": 0, "NORMAL": 1 },
+    "indices": 2,
+    "extensions": {
+        "AVIS_face_attributes": { "class": 3, "material": 4, "reflectivity": 5, "flags": 6 }
+    }
+}]}]
+```
+
+| Member | Accessor | Meaning |
+|---|---|---|
+| `class` | `SCALAR`, `UNSIGNED_BYTE` (5121), `count` = triangles | Class id of the class table (§5), checked against it |
+| `material` | the same | 0 = the class's default material; 1–255 reserved for a pack's material table |
+| `reflectivity` | the same | Lidar reflectivity ρ, `round(ρ · 255)` |
+| `flags` | the same | Bit 0 `filled` (hole-filled, not observed), bit 1 `changed` (differs from the earlier cell version); bits 2–7 reserved, written 0 and ignored when read |
+
+- **All four members are required**, and each is a non-negative integer accessor index. Other members are ignored, so they can be added later without a new major version.
+- **Accessors:** `normalized` isn't checked. Sparse accessors are read like any other, but the writer doesn't use them.
+- **Triangle order:** element *i* belongs to triangle *i* in glTF's order. For strips and fans, that's the order in which the triangles are formed, after the last incomplete triangle is dropped.

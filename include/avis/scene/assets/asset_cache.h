@@ -74,7 +74,11 @@ namespace avis::scene
         //
         // Errors: an IO error passes through unchanged; gltf_invalid, gltf_unsupported, image_decode_failed. A failure
         // or a stop releases every asset created so far. A cache without IO fails with generic logic_error.
-        gltf_load_sender load_gltf(std::filesystem::path path);
+        //
+        // `handlers` are called for the registered extensions on the file's mesh primitives (gltf_extensions.h); a
+        // handler's error fails the load with that error. Their names are part of the deduplication key, so a load
+        // with handlers never returns the results of a load without them.
+        gltf_load_sender load_gltf(std::filesystem::path path, gltf_extension_handlers handlers = {});
 
         // Validates the data and computes its bounds (invalid_mesh otherwise), then stores an immutable copy as
         // version 1, with one reference. Never deduplicates.

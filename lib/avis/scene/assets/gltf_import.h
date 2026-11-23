@@ -15,6 +15,7 @@
 #include "avis/error.h"
 #include "avis/io/file_operations.h"
 #include "avis/scene/assets/gltf.h"
+#include "avis/scene/assets/gltf_extensions.h"
 #include "avis/scene/assets/material.h"
 #include "avis/scene/assets/mesh_data.h"
 #include "avis/scene/assets/texture_data.h"
@@ -159,6 +160,15 @@ namespace avis::scene::detail
         std::vector<std::size_t> materials; // per primitive, into the pending materials
     };
 
+    // A registered extension's object on a mesh primitive, read from the document's JSON before the conversion
+    struct gltf_pending_extension
+    {
+        std::size_t mesh = 0;
+        std::size_t primitive = 0;
+        std::string name;
+        std::string json; // minified
+    };
+
     struct gltf_pending_node
     {
         std::string name;
@@ -169,7 +179,11 @@ namespace avis::scene::detail
 
     struct gltf_load_core
     {
-        gltf_load_core(gltf_load_operation& owner, asset_cache& cache, std::filesystem::path path);
+        gltf_load_core(
+            gltf_load_operation& owner,
+            asset_cache& cache,
+            std::filesystem::path path,
+            gltf_extension_handlers handlers);
 
         void begin() noexcept;
         void request_stop() noexcept;
@@ -189,6 +203,7 @@ namespace avis::scene::detail
         // The stages' work; may throw (caught by the plumbing)
         result<std::optional<gltf_asset_set>> parse();
         result<void> prepare();
+        result<void> read_extension_objects(); // from `file`, before it's released
         result<void> attach_external_bytes();
         result<void> check_ranges() const;
         result<void> convert_materials();
@@ -212,7 +227,10 @@ namespace avis::scene::detail
         asset_cache* cache;
         std::filesystem::path path;
         std::filesystem::path canonical_path;
-        std::uint64_t hash = 0;
+        std::uint64_t hash = 0; // of the file, seeded with the handlers' names
+        gltf_extension_handlers handlers;
+        std::vector<gltf_pending_extension> extension_objects; // by mesh, primitive and name
+        std::vector<gltf_extension_data> extension_results; // what the handlers returned, in the same order
 
         std::vector<std::byte> file;
         std::optional<fastgltf::Asset> asset;

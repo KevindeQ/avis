@@ -52,6 +52,10 @@ target_link_libraries(AVIS_LIB
 		# as link-only ones, so d3d12.lib, dxgi.lib and dxguid.lib (D3D12MemoryAllocator's public links) do too.
 		D3D12MemoryAllocator
 		fastgltf::fastgltf
+
+		# The glTF importer reads the registered extensions' JSON itself, and world_asset parses AVIS_face_attributes
+		# (docs/tasks/16-geo-and-world-assets.md §16.4)
+		simdjson::simdjson
 		xxHash::xxhash
 		yaml-cpp::yaml-cpp
 
@@ -162,6 +166,7 @@ target_sources(AVIS_LIB
 		rhi/d3d12/view_descriptions.cpp
 
 		scene/assets/asset_cache.cpp
+		scene/assets/gltf_extensions.cpp
 		scene/assets/gltf_import.cpp
 		scene/assets/image.cpp
 		scene/assets/mesh_builder.cpp
@@ -207,7 +212,9 @@ target_sources(AVIS_LIB
 		threading/thread_pool.cpp
 		threading/thread_priority.cpp
 		threading/thread_state.cpp
-		world_asset/class_table.cpp)
+		world_asset/class_table.cpp
+		world_asset/error.cpp
+		world_asset/face_attributes.cpp)
 
 # The class table (docs/tasks/16-geo-and-world-assets.md §16.3) is generated from data/world/class_table.yaml, the
 # file the world builder reads too, so C++ and Python can't drift. AVIS_CLASS_TABLE_GENERATOR checks the file as

@@ -10,9 +10,11 @@
 
 #include <Eigen/Dense>
 #include <fastgltf/tools.hpp>
+#include <simdjson.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <format>
 #include <limits>
@@ -191,6 +193,32 @@ namespace avis::scene::detail
                 asset, accessor, [&](const Element& element, const std::size_t at) { elements[at] = element; });
             return elements;
         }
+
+        // The accessor reader handed to the extension handlers
+        class gltf_accessors final : public gltf_accessor_reader
+        {
+        public:
+            gltf_accessors(const fastgltf::Asset& asset, const std::filesystem::path& path) :
+                asset_{ &asset },
+                path_{ &path }
+            {}
+
+            result<std::vector<std::uint8_t>> read_u8(const std::size_t index) const override
+            {
+                const std::string_view what = "an extension";
+                if (index < asset_->accessors.size() &&
+                    asset_->accessors[index].componentType != fastgltf::ComponentType::UnsignedByte)
+                {
+                    return std::unexpected(
+                        invalid(*path_, std::format("accessor {} doesn't have UNSIGNED_BYTE components", index)));
+                }
+                return read_accessor<std::uint8_t>(*asset_, *path_, index, fastgltf::AccessorType::Scalar, what);
+            }
+
+        private:
+            const fastgltf::Asset* asset_;
+            const std::filesystem::path* path_;
+        };
 
         // ---- per-primitive geometry, in floats ----
 
@@ -530,10 +558,15 @@ namespace avis::scene::detail
 
     // ---- stage plumbing ----
 
-    gltf_load_core::gltf_load_core(gltf_load_operation& owner, asset_cache& cache, std::filesystem::path path) :
+    gltf_load_core::gltf_load_core(
+        gltf_load_operation& owner,
+        asset_cache& cache,
+        std::filesystem::path path,
+        gltf_extension_handlers handlers) :
         owner{ &owner },
         cache{ &cache },
-        path{ std::move(path) }
+        path{ std::move(path) },
+        handlers{ std::move(handlers) }
     {}
 
     void gltf_load_core::begin() noexcept
@@ -801,7 +834,15 @@ namespace avis::scene::detail
 
     result<std::optional<gltf_asset_set>> gltf_load_core::parse()
     {
-        hash = XXH3_64bits(file.data(), file.size());
+        // The handlers' names are part of the key, so a load with handlers never returns one without them
+        std::string names;
+        for (const std::string& name : handlers.names())
+        {
+            names += name;
+            names += '\n';
+        }
+        const std::uint64_t seed = names.empty() ? 0 : XXH3_64bits(names.data(), names.size());
+        hash = XXH3_64bits_withSeed(file.data(), file.size(), seed);
         std::error_code ignored;
         canonical_path = std::filesystem::weakly_canonical(path, ignored);
         if (canonical_path.empty())
@@ -826,6 +867,10 @@ namespace avis::scene::detail
             return std::unexpected(parse_error(path, loaded.error()));
         }
         asset.emplace(std::move(loaded.get()));
+        if (result<void> read = read_extension_objects(); !read)
+        {
+            return std::unexpected(std::move(read.error()));
+        }
         file = {}; // the GLB chunk was copied into the asset
 
         // Not supported in iteration 1 (08 §5.1)
@@ -848,7 +893,8 @@ namespace avis::scene::detail
         for (const auto& used : asset->extensionsUsed)
         {
             if (std::ranges::find(supported_extension_names, std::string_view{ used }) ==
-                supported_extension_names.end())
+                    supported_extension_names.end() &&
+                !handlers.contains(std::string_view{ used }))
             {
                 warn(std::format("the extension {} isn't supported and is ignored", std::string_view{ used }));
             }
@@ -924,6 +970,72 @@ namespace avis::scene::detail
             }
         }
         return std::optional<gltf_asset_set>{};
+    }
+
+    // fastgltf keeps no JSON of the extensions it doesn't know (08 §5.1), so the registered ones are read from the
+    // document's JSON: the whole file for .gltf, the first chunk for .glb (fastgltf has checked the container)
+    result<void> gltf_load_core::read_extension_objects()
+    {
+        if (handlers.empty())
+        {
+            return {};
+        }
+        std::string_view json{ reinterpret_cast<const char*>(file.data()), file.size() };
+        if (json.size() >= 20 && json.substr(0, 4) == "glTF")
+        {
+            std::uint32_t length = 0;
+            std::memcpy(&length, file.data() + 12, sizeof(length));
+            json = json.substr(20, std::min<std::size_t>(length, json.size() - 20));
+        }
+
+        simdjson::dom::parser parser;
+        const simdjson::padded_string padded{ json };
+        simdjson::dom::element root;
+        if (parser.parse(padded).get(root) != simdjson::SUCCESS)
+        {
+            return std::unexpected(invalid(path, "its JSON can't be read for the extensions"));
+        }
+        simdjson::dom::array meshes;
+        if (root["meshes"].get_array().get(meshes) != simdjson::SUCCESS)
+        {
+            return {};
+        }
+        std::size_t mesh_index = 0;
+        for (const simdjson::dom::element mesh : meshes)
+        {
+            simdjson::dom::array primitives;
+            if (mesh["primitives"].get_array().get(primitives) == simdjson::SUCCESS)
+            {
+                std::size_t primitive_index = 0;
+                for (const simdjson::dom::element primitive : primitives)
+                {
+                    simdjson::dom::object extensions;
+                    if (primitive["extensions"].get_object().get(extensions) == simdjson::SUCCESS)
+                    {
+                        const std::size_t first = extension_objects.size();
+                        for (const auto [key, value] : extensions)
+                        {
+                            if (handlers.contains(key))
+                            {
+                                extension_objects.push_back(
+                                    { .mesh = mesh_index,
+                                      .primitive = primitive_index,
+                                      .name = std::string{ key },
+                                      .json = simdjson::minify(value) });
+                            }
+                        }
+                        std::sort(
+                            extension_objects.begin() + static_cast<std::ptrdiff_t>(first),
+                            extension_objects.end(),
+                            [](const gltf_pending_extension& left, const gltf_pending_extension& right)
+                            { return left.name < right.name; });
+                    }
+                    ++primitive_index;
+                }
+            }
+            ++mesh_index;
+        }
+        return {};
     }
 
     // ---- stage 3: attach, check, convert ----
@@ -1512,6 +1624,34 @@ namespace avis::scene::detail
                     generate_flat_normals(streams);
                 }
 
+                // The registered extensions of this primitive, with its final triangles
+                for (const gltf_pending_extension& object : extension_objects)
+                {
+                    if (object.mesh != mesh_index || object.primitive != primitive_index)
+                    {
+                        continue;
+                    }
+                    const gltf_accessors accessors{ *asset, path };
+                    const std::string file_name = utf8(path);
+                    const gltf_primitive_extension extension{
+                        .name = object.name,
+                        .json = object.json,
+                        .file = file_name,
+                        .mesh = mesh_index,
+                        .primitive = primitive_index,
+                        .topology = streams.topology,
+                        .triangle_count =
+                            streams.topology == mesh_topology::triangles ? corner_count(streams) / 3 : 0,
+                        .accessors = &accessors,
+                    };
+                    result<gltf_extension_data> handled = handlers.handle(extension);
+                    if (!handled)
+                    {
+                        return std::unexpected(std::move(handled.error()));
+                    }
+                    extension_results.push_back(std::move(*handled));
+                }
+
                 const std::size_t material_index =
                     primitive.materialIndex.has_value() ? *primitive.materialIndex : default_material_index();
                 if (primitive.materialIndex.has_value() && material_index >= asset->materials.size())
@@ -1816,6 +1956,7 @@ namespace avis::scene::detail
             cache->release_all(created);
             return std::unexpected(std::move(outcome.error()));
         }
+        created.extensions = std::move(extension_results);
 
         try
         {
@@ -1830,8 +1971,9 @@ namespace avis::scene::detail
 
     // ---- gltf_load_operation ----
 
-    gltf_load_operation::gltf_load_operation(asset_cache& cache, std::filesystem::path path) :
-        core_{ std::make_unique<gltf_load_core>(*this, cache, std::move(path)) }
+    gltf_load_operation::gltf_load_operation(
+        asset_cache& cache, std::filesystem::path path, gltf_extension_handlers handlers) :
+        core_{ std::make_unique<gltf_load_core>(*this, cache, std::move(path), std::move(handlers)) }
     {}
 
     gltf_load_operation::~gltf_load_operation() = default;
