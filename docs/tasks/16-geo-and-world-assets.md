@@ -107,7 +107,9 @@ flowchart LR
 ## 16.2 Remove H3
 D-203, 00 §6.
 
-- [ ] Remove `external/h3-4.4.1`, its options and `add_subdirectory` in `external/CMakeLists.txt`, and its entry in `external/README.md`. Grep for `h3` in the build and sources; nothing should use it.
+- [x] Remove `external/h3-4.4.1`, its options and `add_subdirectory` in `external/CMakeLists.txt`, and its entry in `external/README.md`. Grep for `h3` in the build and sources; nothing should use it.
+
+  *As implemented:* no source included H3. The only uses were `AVIS_LIB`'s public link to `h3` in `lib/avis/CMakeLists.txt` and `h3` in `.clang-format`'s include-group regex; both are gone. 00 §6 marks H3 as removed, and 13 §4 says so. The other `h3` hits are xxh3 and HTML headings.
 
 ## 16.3 Class table
 04a §5, D-253.

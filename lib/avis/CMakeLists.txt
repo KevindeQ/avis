@@ -42,7 +42,6 @@ target_link_libraries(AVIS_LIB
 		ASIO
 		Eigen3::Eigen
 		EnTT::EnTT
-		h3
 		STDEXEC::stdexec
 
 		# Public because include/avis/log.h exposes spdlog::logger

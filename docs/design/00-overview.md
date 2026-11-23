@@ -192,7 +192,7 @@ All Avis **library** features are built into **one CMake target, `AVIS_LIB`**. F
 | spdlog 1.17.0 | Logging | `external/spdlog-1.17.0` | Existing |
 | **xxHash (0.8.x)** | xxh3 hashes: tiles, run files, shader manifest, pack verification, `--record-hashes` | `external/` (header-only, `XXH_INLINE_ALL`) | **New** |
 | Windows Imaging Component | PNG/JPEG decoding (recorded images, glTF textures), JPEG encoding on request | OS | Built in |
-| H3 4.4.1 | Not used: the custom quadtree covers indexing and tiling (D-203) | `external/` | **To be removed** |
+| H3 4.4.1 | Not used: the custom quadtree covers indexing and tiling (D-203) | — | **Removed** (task 16.2) |
 
 - **KTX2** textures of world tiles (BC7 blocks with stored mips) are read by a small reader of Avis's own in `avis::scene`; BC7 encoding happens offline in the world builder (D-304, [08 §5.3](08-scene-management.md#53-texture-formats)). No new run-time dependency.
 - **QOI** image coding is implemented in `avis::network` (the format fits on one page); no dependency ([02a §5.4](02a-world-host-protocol.md#54-image-encoding)).

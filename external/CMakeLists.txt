@@ -24,16 +24,6 @@ set(ENTT_BUILD_TESTBED OFF)
 set(ENTT_STANDARD_CPP ON)
 add_subdirectory(entt-4.0.0 EXCLUDE_FROM_ALL)
 
-# Set H3 build options
-set(ENABLE_COVERAGE OFF)
-set(BUILD_BENCHMARKS OFF)
-set(ENABLE_COUNTRY_BENCHMARKS OFF)
-set(BUILD_FUZZERS OFF)
-set(BUILD_FILTERS OFF)
-set(BUILD_GENERATORS OFF)
-set(ENABLE_LIBFUZZER OFF)
-add_subdirectory(h3-4.4.1 EXCLUDE_FROM_ALL)
-
 # Set stdexec build options. AVIS_LIB defines the parallel scheduler backend itself, so stdexec's default
 # backend library must stay off
 set(STDEXEC_BUILD_PARALLEL_SCHEDULER OFF CACHE BOOL "" FORCE)
