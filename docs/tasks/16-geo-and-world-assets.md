@@ -47,16 +47,62 @@ flowchart LR
 ## 16.1 `avis::geo`
 04a §2, §3, §4.
 
-- [ ] `geo/geodetic.h`: `geodetic`, `datum { realisation; epoch; }` (ITRF2020 at 2020.0 by default), WGS84 constants, `to_ecef(geodetic)`, `to_geodetic(ecef)` (an iterative or closed-form inverse accurate to 0.1 mm), `enu_basis(geodetic)`.
-- [ ] `geo/cell_id.h`: `cell_id` over the Web Mercator quadtree (EPSG:3857 tiling, `z/x/y`): the level in the top 5 bits, then `x` and `y` interleaved in Morton order (04a §3.3); `from_xyz`, `containing(geodetic, level)`, `level`, `parent`, `children`, `to_string` (`"z/x/y"`), `from_string`, `value`, ordering. Levels: 14 catalogue, 16 anchor, 17–19 LODs, 20 leaf (04a §3.2), as named constants.
-- [ ] `geo/frames.h`: `rigid_transform` (`f64` translation, `Eigen::Quaterniond`), `anchor_frame(cell)` (ENU at the level-16 cell's centre on the ellipsoid, height 0 → ECEF), `anchor_to_run(anchor, run_anchor)`, `tile_corners_ecef(tile)` (computed once, in `f64` ECEF), `owning_tile(point_in_anchor, anchor)` with the border rule of 04a §3.5 (the vertical plane through an edge's corners containing the up direction at its midpoint), `yaw_to_heading_deg`, `run_frame { anchor; origin_wgs84; datum; }` and `make_run_frame(cell)`, `distance_from_run_anchor` (for 04a §2.3's 10 km warning).
-- [ ] `geo/plate_motion.h`: `shift_epoch(point, from_epoch, to_epoch)` with the ITRF2020 plate-motion model's Euler poles for the plates Avis's data can lie on (start with Eurasia; a table makes adding plates a data change). It may stay unused until milestone 5 (04a §2.1), but it's tested now.
-- [ ] No dependency beyond Eigen.
+- [x] `geo/geodetic.h`: `geodetic`, `datum { realisation; epoch; }` (ITRF2020 at 2020.0 by default), WGS84 constants, `to_ecef(geodetic)`, `to_geodetic(ecef)` (an iterative or closed-form inverse accurate to 0.1 mm), `enu_basis(geodetic)`.
+
+  *As implemented:* the maths follows 18.1's Python twin step by step, so both give the same results within the golden vectors' tolerances.
+  - **The inverse:** a fixed-point iteration on the latitude, with the height taken along the normal.
+  - **The datum:** `datum { realisation; epoch; }` with `enum class realisation { itrf2020 = 1 }` and `default_datum`.
+  - **Helpers:** `up_direction`, and `degrees` and `radians`, which use the same constants as Python's `math`.
+- [x] `geo/cell_id.h`: `cell_id` over the Web Mercator quadtree (EPSG:3857 tiling, `z/x/y`): the level in the top 5 bits, then `x` and `y` interleaved in Morton order (04a §3.3); `from_xyz`, `containing(geodetic, level)`, `level`, `parent`, `children`, `to_string` (`"z/x/y"`), `from_string`, `value`, ordering. Levels: 14 catalogue, 16 anchor, 17–19 LODs, 20 leaf (04a §3.2), as named constants.
+
+  *As implemented:* the level is in bits 59–63, with bit `i` of `x` at bit `2i + 1` and bit `i` of `y` at bit `2i`, so levels 0–29 (`maximum_level`).
+  - **Construction:** the default is the level-0 cell. `from_xyz`, `from_value` and `from_string` return `result<cell_id>`, since their input comes from files and people. 04a §4 has `from_xyz` returning a plain `cell_id`; 16.9 updates it.
+  - **Errors:** a level or coordinate out of range is `generic_error_kind::invalid_configuration`. `from_string` fails with `error_domain::parse` and takes only `z/x/y` with decimal digits, ignoring whitespace around it.
+  - **`containing`:** half-open like `floor`. Latitudes beyond the Mercator square are clamped to the edge rows, and longitude 180° maps to −180°, with Python's floored remainder so the two agree.
+  - **Programming errors:** `parent` of the level-0 cell, `children` at level 29 and `ancestor` with a finer level are `AVIS_CHECK`s on the `geo` logger; in release they return the cell itself.
+  - **Added:** `x`, `y`, `ancestor`, `contains`, `mercator_fractions`, `grid_corner_geodetic` and `cell_centre_geodetic`. Ids order by their value (`<=>`).
+- [x] `geo/frames.h`: `rigid_transform` (`f64` translation, `Eigen::Quaterniond`), `anchor_frame(cell)` (ENU at the level-16 cell's centre on the ellipsoid, height 0 → ECEF), `anchor_to_run(anchor, run_anchor)`, `tile_corners_ecef(tile)` (computed once, in `f64` ECEF), `owning_tile(point_in_anchor, anchor)` with the border rule of 04a §3.5 (the vertical plane through an edge's corners containing the up direction at its midpoint), `yaw_to_heading_deg`, `run_frame { anchor; origin_wgs84; datum; }` and `make_run_frame(cell)`, `distance_from_run_anchor` (for 04a §2.3's 10 km warning).
+
+  *As implemented:*
+  - **Transforms:** `rigid_transform` has `from_matrix` (Shepperd's method, `w ≥ 0`, as the twin), `rotation_matrix`, `apply`, `apply_direction`, `inverse` and `*` for composition. There's also `rotation_angle_between`.
+  - **Anchors:** `anchor_frame` and `anchor_to_run` work on rotation matrices and convert to a quaternion once, as the twin does. A cell that isn't at level 16 is an `AVIS_CHECK`. Added: `geodetic_to_anchor` and `anchor_to_geodetic`.
+  - **Corners and borders:** corners come from integer grid positions only (south-west, south-east, north-east, north-west), so neighbours share bit-identical corners and planes. `border_plane`, `meridian_border`, `parallel_border` and `tile_border_planes` are public for the world store and the tests.
+  - **Ownership:** a tile owns its west and north borders. `owning_tile_ecef(point, level)` decides the column with the meridian planes first, then the row with that column's parallel planes, wrapping columns at the antimeridian. `owning_tile(point_in_anchor, anchor, level)` goes through ECEF, and both default to `leaf_level`.
+  - **Run frame:** `make_run_frame(cell, datum)` returns `result<run_frame>` and fails for a cell coarser than level 16. `run_frame_warning_distance_m` is 10 km, and `distance_from_run_anchor` is horizontal.
+  - **Headings:** headings are in [0, 360), and `heading_deg_to_yaw` gives yaws in (−π, π].
+- [x] `geo/plate_motion.h`: `shift_epoch(point, from_epoch, to_epoch)` with the ITRF2020 plate-motion model's Euler poles for the plates Avis's data can lie on (start with Eurasia; a table makes adding plates a data change). It may stay unused until milestone 5 (04a §2.1), but it's tested now.
+
+  *As implemented:* `enum class plate { eurasia }` and `plate_rotation_rates()`, a table of `{ plate, name, omega_mas_per_year }` rows in enumeration order. `plate_velocity_ecef` gives ω × X in metres per year, and `shift_epoch(point, from, to, plate = eurasia)` moves the point linearly. The model's origin rate bias is left out, as in the twin.
+- [x] No dependency beyond Eigen.
+
+  *As implemented:* the headers include only Eigen, the standard library and `avis/error.h`. The sources are `lib/avis/geo/geodetic.cpp`, `cell_id.cpp`, `frames.cpp` and `plate_motion.cpp`.
 
 **Tests** (`[geo][unit]`):
-- [ ] `test_geo_golden_vectors.cpp` reads `tests/data/geo/golden_vectors.json` (task 18.1) and checks every vector: geodetic ↔ ECEF (within 0.1 mm), cell ids and strings, parents and children, tile corners (within 0.01 mm), anchor frames and `anchor_to_run` (within 1e-9 rad, 0.1 mm), owning tiles, headings, epoch shifts (within 0.1 mm).
-- [ ] `test_geo_cell_id.cpp`: the Morton layout (a parent is a shift away), `from_string(to_string(c)) == c`, level bounds.
-- [ ] `test_geo_frames.cpp`: neighbouring anchors' frames differ by ≈ 0.005° at Karlsruhe (04a §3.4); a point on a shared edge is owned by exactly one tile; the transform from one anchor to another and back is the identity within 1e-12.
+- [x] `test_geo_golden_vectors.cpp` reads `tests/data/geo/golden_vectors.json` (task 18.1) and checks every vector: geodetic ↔ ECEF (within 0.1 mm), cell ids and strings, parents and children, tile corners (within 0.01 mm), anchor frames and `anchor_to_run` (within 1e-9 rad, 0.1 mm), owning tiles, headings, epoch shifts (within 0.1 mm).
+
+  *As implemented:* the tolerances are read from the file. The JSON is read with simdjson, which is already vendored for fastgltf and is now linked to `AVIS_TESTS` too, through a new `AVIS_TEST_GEO_DIRECTORY` define.
+  - **Counts:** there's one test case per section, and each checks its vector count (12, 51, 14, 7 + 6, 36, 14, 3).
+  - **Checks:** cells are checked through `containing`, `from_xyz`, `from_value` and `from_string`, and also the hex form. Anchor rotations are checked as quaternions and as matrices. The file's plate table must equal the library's.
+  - **Longitudes:** compared across the antimeridian, and not at the poles, where the round trip to ECEF is checked instead.
+- [x] `test_geo_cell_id.cpp`: the Morton layout (a parent is a shift away), `from_string(to_string(c)) == c`, level bounds.
+
+  *As implemented:* 6 test cases.
+  - **Layout:** exact values for small cells and for the largest level-29 cell.
+  - **Random cells (1,000):** parents, ancestors, `contains`, and children in id order.
+  - **Strings:** 1,000 random round trips, and 16 malformed strings refused as `parse` errors.
+  - **Bounds:** levels, coordinates and Morton bits above a cell's level.
+  - **`containing`:** at the equator, the poles' rows and ±180°.
+  - **Ordering:** by level, then along the Z curve.
+- [x] `test_geo_frames.cpp`: neighbouring anchors' frames differ by ≈ 0.005° at Karlsruhe (04a §3.4); a point on a shared edge is owned by exactly one tile; the transform from one anchor to another and back is the identity within 1e-12.
+
+  *As implemented:* 6 test cases.
+  - **Round trips:** 2,000 random geodetic ↔ ECEF round trips. The ENU basis is orthonormal and right-handed.
+  - **Neighbouring anchors:** 0.003°–0.007° apart and about 401 m apart.
+  - **Anchor to anchor and back:** the identity, with the rotation within 1e-12 rad and the translation within 1e-8 m (1e-12 relative to the 10 km between them), and in agreement with going through ECEF.
+  - **Shared corners and planes:** bit-identical between neighbours.
+  - **Ownership:** 400 points exactly on the edges, at the corners and 30 m above them each get one owner, one of the tiles around the point. Along an edge, the owner's own borders accept the point. A corner can lie exactly on the owner's east plane, because the column is decided with the first row's meridian edge; the twin does the same.
+  - **Anchor frame vs ECEF:** compared 1 mm inside the tile, since rounding can move a point that lies exactly on a border across it.
+  - **Run frames, headings and plate motion:** the run frame from a leaf cell, refused for a level-14 cell; yaw ↔ heading round trips; Eurasia's velocity at Karlsruhe (19.0 mm/yr east, 15.5 mm/yr north).
 
 ## 16.2 Remove H3
 D-203, 00 §6.

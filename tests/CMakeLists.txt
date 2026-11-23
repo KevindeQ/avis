@@ -44,6 +44,9 @@ target_link_libraries(AVIS_TESTS
 		D3D12MemoryAllocator
 		fastgltf::fastgltf
 		xxHash::xxhash
+
+		# test_geo_golden_vectors.cpp reads the golden vectors' JSON (fastgltf's simdjson, already vendored)
+		simdjson::simdjson
 		yaml-cpp::yaml-cpp
 		zenohcxx::zenohc
 
@@ -101,6 +104,9 @@ target_sources(AVIS_TESTS
 		test_io_public_headers.cpp
 		test_log.cpp
 		test_mapped_file.cpp
+		geo/test_geo_cell_id.cpp
+		geo/test_geo_frames.cpp
+		geo/test_geo_golden_vectors.cpp
 		network/test_network_error.cpp
 		network/test_network_framing.cpp
 		network/test_network_key_expressions.cpp
@@ -289,6 +295,11 @@ target_compile_definitions(AVIS_TESTS
 target_compile_definitions(AVIS_TESTS
 	PRIVATE
 		AVIS_TEST_RUNS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/data/runs")
+
+# test_geo_golden_vectors.cpp reads the vectors shared with the world builder's avis_world.geo (docs/tasks/16-geo-and-world-assets.md §16.1)
+target_compile_definitions(AVIS_TESTS
+	PRIVATE
+		AVIS_TEST_GEO_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/data/geo")
 
 # test_scene_gltf.cpp loads its fixtures (Khronos sample models, hand-written invalid files) from the source tree
 target_compile_definitions(AVIS_TESTS

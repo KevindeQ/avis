@@ -74,6 +74,10 @@ target_sources(AVIS_LIB
 		runtime.cpp
 		runtime_configuration.cpp
 
+		geo/cell_id.cpp
+		geo/frames.cpp
+		geo/geodetic.cpp
+		geo/plate_motion.cpp
 		graphics/binding_layout.cpp
 		graphics/error.cpp
 		graphics/frame_scheduler.cpp
