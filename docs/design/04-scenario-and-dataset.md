@@ -6,10 +6,13 @@
 
 | Feature | Namespace | CMake target | Location |
 |---|---|---|---|
-| Run-file model (scenario, world setup, host setup), YAML load/save, validation, hashing | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/run_files*.h`, `lib/avis/simulation/` |
-| Parameter-schema validation (shared by the Workbench, the World and the Driver Host) | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/parameter_schema.h` |
+| Run-file model (scenario, world setup, host setup), YAML load/save, local validation, hashing, export | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/run_files*.h`, `run_file_hash.h`, `load_result.h`, `diagnostic.h`, `literals.h`, `lib/avis/simulation/` |
+| Parameter schemas and their validation (05a §4; shared by the Workbench, the World for sensor models and the Driver Host for driving models) | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/parameter_schema.h` |
+| Catalogue views (what a bound World and host offer, independent of the protocol) and catalogue validation | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/catalogue.h` |
+| The mapping onto the World's and hosts' `describe` replies and `load` requests; the only run-file header that includes the network layer | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/run_files_protocol.h` |
+| Run document: the files as editor tabs with dirty flags and revisions, a typed setter per editable value, the editing gate (§2.7) | `avis::simulation` | `AVIS_LIB` | `include/avis/simulation/run_document.h` |
 | Sequence-pack readers (`stream_reader`, `blob_reader`, `box_reader`, `tile_reader`, manifest), used by the World and the tools' C++ tests | `avis::dataset` | `AVIS_LIB` | `include/avis/dataset/`, `lib/avis/dataset/` |
-| Run-file editing (undo commands, editor tabs, export) | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/ui/commands/`, `apps/workbench/simulation/run_file_model.*` |
+| Run-file editing UI (undo commands over the run document's setters, editor tabs, problems list) | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/ui/commands/`, `apps/workbench/simulation/run_file_model.*` |
 | Packer and ingest | Python package `data_trace` | — (uv project) | `tools/data-trace/` |
 
 ## 1. Overview
@@ -32,6 +35,7 @@ The scene isn't authored: it starts empty and is built by the World and the host
 - Scenarios use the extension `*.avis.yaml`; world and host setups `*.yaml`, conventionally in `worlds/` and `hosts/` next to the scenarios. The Workbench remembers recent scenarios.
 - Run files contain **no absolute dataset or pack paths**. A world setup names a world by id; the World resolves it through its own configuration ([01 §7](01-system-architecture.md#7-configuration)).
 - **Paths inside run files** (the setups a scenario references, the meshes a host setup names) are **relative to the file that contains them**.
+- **An example run** is in `data/runs/` (§2.2–§2.4's files, in canonical form), with its vehicle in `data/vehicles/`.
 - **Content travels, not paths.** The Workbench reads every file and sends the world setup's content to the World and each host setup's content, with its meshes, to its host. World and hosts never need access to the Workbench's disk.
 
 ### 2.2 Scenario
@@ -99,6 +103,7 @@ active_radius: auto                      # auto (05 §5.2) or a distance, e.g. 2
 
 - `window` sets `t = 0` to the window's start: recorded actors, recorded frames and the default duration are measured from there. Frame indices refer to the main drive's reference timeline (§4.2a).
 - Poses in a world setup are in the run frame; positions without a height take it from the `ground` rule ([02a §6.2](02a-world-host-protocol.md#62-world-services)).
+- Angles (`yaw`, and a sun override's `azimuth` and `elevation`) take a unit literal (`90deg`, `1.5708rad`). A bare number other than 0 is radians with a warning suggesting a suffix. Lengths take a bare number of metres or a literal (`-0.5m`).
 
 ### 2.4 Host setup
 
@@ -125,10 +130,11 @@ actuation_delay: 0                       # whole steps (05a §5.3)
 
 ### 2.5 Validation
 - Parsing uses yaml-cpp into strongly typed structs. Every error reports `file:line:column` and a path such as `host-a.sensors[0].mount` or `world.spawns[1].on_route`.
-- Unknown keys produce **warnings**, not errors. A schema version the Workbench doesn't know is an error; an `avis_scenario: 1` file is refused with a message that iteration-1 scenarios aren't converted.
+- Loading a file gives a `load_result<T>`: the value (set only when there are no errors), every diagnostic, and the position of every key path, so checks that run later (validation, the World's and the host's diagnostics) are located in the file too. A YAML syntax error is one diagnostic and stops that file; loading a run fails as a whole only when the scenario can't be read, and a missing referenced file is a diagnostic at its reference.
+- Unknown keys produce **warnings**, not errors, and are **kept**: saving writes them back where they were, so a file from a newer version isn't stripped by an older Workbench. A schema version the Workbench doesn't know is an error; an `avis_scenario: 1` file is refused with a message that iteration-1 scenarios aren't converted.
 - **Local checks** (always): the type key matches the file's role; `timestep` is a whole number of ns within range; host ids are unique; the referenced files exist; the scenario's spawn, route and visibility-group names exist in the world setup; sensor names are unique per host; the window is ordered; a host setup's contact mesh and display model together fit the bulk-request limit of 32 MiB ([02 §4](02-communication.md#4-message-framing)).
-- **Catalogue checks** (when a World and the hosts are bound): the world id and manifest hash exist in the World's catalogue, the window lies within the recorded time, the routes and spawns resolve, the sensor models exist and the world has the content they need (`textures` for cameras), the model exists in the host's registry ([02 §5.2](02-communication.md#52-world_describe), [§5.3](02-communication.md#53-host_describe)).
-- **Parameter checks** against the model's and each sensor model's schema, with the rules of [05a §4](05a-driver-host.md#4-parameter-schemas): type and range errors are errors, unknown keys are warnings.
+- **Catalogue checks** (when a World and the hosts are bound): the world id and manifest hash exist in the World's catalogue, the window lies within the recorded time, the routes and spawns resolve, the sensor models exist and the world has the content they need (`textures` for cameras), the model exists in the host's registry ([02 §5.2](02-communication.md#52-world_describe), [§5.3](02-communication.md#53-host_describe)). They check against **catalogue views**, protocol-independent copies of the `describe` replies (`catalogue.h`) that `run_files_protocol.h` builds; a bound host's catalogue is matched to the scenario's host by position.
+- **Parameter checks** against the model's and each sensor model's schema, with the rules of [05a §4](05a-driver-host.md#4-parameter-schemas): type and range errors are errors, unknown keys are warnings. The schema format and its validation are one library component (`parameter_schema.h`), so the Workbench, the World (sensor models) and the Driver Host (driving models) apply the same rules.
 - The World and the host re-validate on `load` and are the final authority; their diagnostics join the same problems list. Validation collects and reports all problems, not just the first.
 
 ### 2.6 Hashes and changed files
@@ -138,9 +144,10 @@ actuation_delay: 0                       # whole steps (05a §5.3)
 - **Later, saved runs** (deferred) store the hashes and embed copies of every file the scenario references, so they stay self-contained.
 
 ### 2.7 Editing rules
-- Editing is allowed **only in the `stopped` state** ([03 §3](03-simulation-core.md#3-clock-state-machine)). The UI disables editors in every other state, and the run-file model rejects mutations as a second line of defence.
+- Editing is allowed **only in the `stopped` state** ([03 §3](03-simulation-core.md#3-clock-state-machine)). The UI disables editors in every other state, and the run document (`run_document.h`) rejects mutations as a second line of defence: each setter checks the clock's `editing_allowed()`.
+- **`visualization` is the exception:** its edits are presentation commands ([12 §4.1](12-workbench.md#41-presentation-commands)) and change nothing in the World or a host, so they're allowed in every state. A sun override reaches the World at `load`, so changing it takes effect at the next start.
 - The editor shows the **scenario, the world setup and each host setup as tabs** ([12 §6.1](12-workbench.md#61-editing-workflow)). Edits go through one `QUndoStack` of commands across the tabs and apply to the in-memory model.
-- **Save** writes every changed file in canonical key order. yaml-cpp doesn't keep comments or formatting, so files are rewritten in canonical form; losing comments is accepted (D-07). *Save As* applies to the active tab. *Revert*, a dirty indicator per tab and an autosave every 2 minutes (`<file>.autosave`) are provided.
+- **Save** writes every changed file in canonical key order, unknown keys included. yaml-cpp doesn't keep comments or formatting, so files are rewritten in canonical form; losing comments is accepted (D-07). *Save As* applies to the active tab. *Revert*, a dirty indicator per tab and an autosave every 2 minutes (`<file>.autosave`) are provided.
 - **Export run** writes the scenario and every file it references into one folder, with paths rewritten, so a run can be handed to a colleague as one unit.
 
 ## 3. KITTI-360

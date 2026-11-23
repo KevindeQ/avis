@@ -1,0 +1,4 @@
+# Run files and their meshes are pinned by the hash of their bytes (docs/design/04-scenario-and-dataset.md §2.6),
+# so the example run keeps its line endings on every checkout
+data/runs/**/*.yaml text eol=lf
+*.glb binary

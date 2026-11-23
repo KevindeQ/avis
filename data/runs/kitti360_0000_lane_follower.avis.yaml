@@ -1,0 +1,26 @@
+avis_scenario: 2
+name: Drive 0000 – lane follower
+description: "Lane follower on the recorded route, objects from ideal_objects.\n"
+simulation:
+  timestep: 20ms
+  random_seed: 42
+  duration: recorded
+  time_scale: 1
+world:
+  setup: worlds/kitti360_0000.yaml
+  hash: 68e681339749d40f
+hosts:
+  - id: host-a
+    setup: hosts/lane_follower.yaml
+    hash: 02fbe50da9d40ffb
+    spawn: start
+    route: recorded_drive
+visualization:
+  camera:
+    follow:
+      target: host-a
+  layers:
+    host-a: [planner/candidates, perception/clusters]
+  plots:
+    - signals: [host-a/control.steering, host-a/planner.cost]
+  pause_on: [contact_start, left_drivable, host_fault]

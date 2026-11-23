@@ -7,8 +7,8 @@
 | Namespace | `avis::simulation` |
 | New public headers | `include/avis/simulation/`: `literals.h`, `diagnostic.h`, `run_files.h` (the three file structs), `load_result.h`, `run_files_yaml.h` (with `detail/run_load_sender.h`), `run_files_validation.h`, `run_file_hash.h`, `run_files_save.h` (with `run_write_plan.h` and `detail/run_write_sender.h`), `parameter_schema.h`, `catalogue.h`, `run_document.h`, `run_files_protocol.h` |
 | New sources | `lib/avis/simulation/`: `literals.cpp`, `diagnostic.cpp`, `run_files.cpp`, `run_files_yaml.cpp` (yaml-cpp, private), `run_files_format.cpp` (yaml-cpp, private), `run_load.cpp`, `run_save.cpp`, `run_files_validation.cpp`, `run_file_hash.cpp`, `parameter_schema.cpp`, `catalogue.cpp`, `run_document.cpp`, `run_files_protocol.cpp`, `yaml_location.h` and `yaml_block.h` (private) |
-| Data | `data/runs/` with `kitti360_0000_lane_follower.avis.yaml`, `worlds/kitti360_0000.yaml`, `hosts/lane_follower.yaml` (04 §2.2–§2.4, with placeholders for the hashes until task 18's first world exists); fixtures under `tests/data/runs/` |
-| Tests | `tests/simulation/`: `test_simulation_literals.cpp`, `test_run_files_yaml.cpp`, `test_run_files_validation.cpp`, `test_run_file_hash.cpp`, `test_parameter_schema.cpp`, `test_run_files_catalogue.cpp`, `test_run_document.cpp`, `test_run_files_protocol.cpp` |
+| Data | `data/runs/` with `kitti360_0000_lane_follower.avis.yaml`, `worlds/kitti360_0000.yaml`, `hosts/lane_follower.yaml` (04 §2.2–§2.4, with placeholders for the hashes until task 18's first world exists); `data/vehicles/compact_car_contact.glb`; fixtures under `tests/data/runs/` |
+| Tests | `tests/simulation/`: `test_simulation_literals.cpp`, `test_run_files_yaml.cpp`, `test_run_files_validation.cpp`, `test_run_file_hash.cpp`, `test_parameter_schema.cpp`, `test_run_files_catalogue.cpp`, `test_run_document.cpp`, `test_run_files_protocol.cpp`, `test_example_run.cpp` |
 | Prerequisites | [Task 0](00-external-dependencies.md) (yaml-cpp), [Task 1](01-foundations.md), [Task 5](05-io-layer.md) (`read_file`, `write_file` with atomic replace), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash), [Task 14.1](14-simulation-core.md) (timestep limits), [Task 14.5](14-simulation-core.md) (`pause_set` for `visualization.pause_on`). Only 15.9 needs [Task 13](13-network.md), for the protocol types. |
 
 A run is three kinds of file (04 §1): a **scenario** (`avis_scenario: 2`) that references one **world setup** (`avis_world_setup: 1`) and one **host setup** (`avis_host_setup: 1`) per host, each pinned by its xxh3 content hash. This task delivers the library side that the Workbench, the World and the Driver Host share:
@@ -357,10 +357,59 @@ flowchart LR
 *As implemented:* 15 test cases on 04's example run, with three hosts, two of which share a host setup. One checker runs every setter: field changed, old value returned, revision bumped, only its own tab dirtied, the old value restored, and with editing disallowed a `logic_error` and nothing changed (the `visualization` setters succeed). Further cases cover list entries, adding and removing hosts, shared host setups, vehicles, swapping the world setup, picked spawns, renames, `apply_save`, and files that didn't parse.
 
 ## 15.11 Example run and docs
-- [ ] `data/runs/` holds 04 §2.2–§2.4's example run in canonical form (the hashes are filled in by task 18.6 once the first world exists, and by task 20.8 for the vehicle meshes); a test loads it and validates it locally.
-- [ ] A tiny vehicle for tests and the example: `data/vehicles/compact_car_contact.glb` (a closed box-like mesh under 2,000 triangles, made with `mesh_builder` by a small tool or test, in the vehicle frame) and no display model yet.
-- [ ] Update [04](../design/04-scenario-and-dataset.md) wherever the implementation differs: the result type, unknown keys kept on save, the bare-number angle rule, the catalogue views, the parameter schema's place, `visualization` setters in every state.
-- [ ] Add rows to the [README](README.md), and an **As implemented** section here.
+- [x] `data/runs/` holds 04 §2.2–§2.4's example run in canonical form (the hashes are filled in by task 18.6 once the first world exists, and by task 20.8 for the vehicle meshes); a test loads it and validates it locally.
+
+  *As implemented:* the three files of 04's example, with paths for one folder (`worlds/kitti360_0000.yaml`, `hosts/lane_follower.yaml`, and the mesh at `../../vehicles/`) and no display model. They're in canonical form, so the defaults 04 spells out (`visibility_group: shared`, the `visualization` defaults, `run_anchor: auto`) are left out.
+  - **Hashes:** the setups and the contact mesh are pinned to the files as checked in, since they exist now. Only the world's `manifest_hash` is left out, for task 18.6. Leaving it out, rather than writing a made-up value, means a catalogue check warns that it's unpinned instead of reporting a different pack.
+  - **Regenerating:** the hidden test `avis_tests "[.generate_example_run]"` writes the mesh, then rewrites each file in canonical form with its pins updated: the setups first, then the scenario. Run it after editing a file or the mesh, as 18.6 will after filling in the manifest hash.
+  - **Line endings:** a new `.gitattributes` keeps `data/runs/**/*.yaml` at LF on every checkout and marks `*.glb` binary. With `core.autocrlf`, a CRLF checkout would change the files' hashes and break their pins.
+  - **Test:** `tests/simulation/test_example_run.cpp` (`[simulation]`) loads the run with `load_run`. It checks that there are no diagnostics, from loading or locally, that every pin matches, and that each file equals its canonical text.
+- [x] A tiny vehicle for tests and the example: `data/vehicles/compact_car_contact.glb` (a closed box-like mesh under 2,000 triangles, made with `mesh_builder` by a small tool or test, in the vehicle frame) and no display model yet.
+
+  *As implemented:* a car's side profile in the vehicle frame (rear-axle origin, x forward, z up), extruded across its width: 4.2 m long from −0.70 m to 3.50 m, 1.76 m wide, from 0.15 m to 1.48 m high. It has 18 vertices and 32 triangles.
+  - **Writing:** the test builds it with `mesh_builder` and writes it as a glTF binary with positions and u16 indices only, converted to glTF axes. The library has no glTF writer.
+  - **Tests:** a unit test checks it's closed and wound outward: every directed edge once with its reverse, and a positive volume equal to the profile's area times the width. A `[simulation]` test checks the checked-in file is byte for byte the one built, and that the glTF import reads it back in Avis axes with the same bounds and triangle count.
+- [x] Update [04](../design/04-scenario-and-dataset.md) wherever the implementation differs: the result type, unknown keys kept on save, the bare-number angle rule, the catalogue views, the parameter schema's place, `visualization` setters in every state.
+
+  *As implemented:*
+  - **Code placement:** lists the run-file headers, with new rows for the catalogue views, the protocol mapping (the only header that includes the network layer) and the run document. The parameter-schema row says the World and the Driver Host share it, and the Workbench's row is now the editing UI over the run document.
+  - **§2.1** points to the example run, and **§2.3** gives the angle and length rule.
+  - **§2.5** describes `load_result`, unknown keys kept on save, the catalogue views and the shared parameter schema.
+  - **§2.7** has the run document's editing gate and the `visualization` exception.
+- [x] Add rows to the [README](README.md), and an **As implemented** section here.
+
+  *As implemented:* the README's five open points for 15 are marked resolved, and four rows record what 15 found and settled.
+
+## As implemented
+Each step's differences from the plan are recorded in its own section, and 04 was updated to match in 15.11, so those notes are the history and 04 the reference. Across the steps:
+- **Done:** 15.1–15.11.
+- **The components** (`AVIS_LIB`, `avis::simulation`):
+  - literals and diagnostics
+  - the structs of the three files
+  - `load_run`, with a `load_result` per file
+  - hashes, pins and `accept_changes`
+  - local validation
+  - canonical saving, `save_run` and `export_run`, as plans written by one sender
+  - parameter schemas
+  - the catalogue views and their validation
+  - the protocol mapping
+  - `run_document`
+- **The data:** the example run in `data/runs/` and the compact car's contact mesh in `data/vehicles/`, pinned to each other.
+- **Found on the way:**
+  - A host setup whose mesh pins change is rewritten, so the scenario is pinned to the host setup as written, and a save writes the setups first (15.4, 15.6).
+  - Saving leaves out what's at its default, so 04's examples are shorter in canonical form (15.6, 15.11).
+  - A host's catalogue is matched to the scenario's host by position, since a host's own id can differ (15.8).
+  - 02 §5.2's `world_entry` has no frame count, so a frame window isn't checked against the recorded time yet (15.8).
+  - The host `load`'s `world_id` is the bound World's own id, not the setup's world (15.9).
+  - The run document refuses a save result when it was edited during the save (15.10).
+  - With `core.autocrlf`, run files need fixed line endings to keep their pins (15.11).
+- **Tests:** the `[simulation]` tests (168 test cases) passed 20 random-order runs in Debug in 15.11. The ASan and Release runs of 15.11 are left to you; 15.10's ASan runs passed.
+- **Open for later tasks:**
+  - the first world's manifest hash (18.6)
+  - a display model for the example vehicle
+  - the Workbench's editor, undo commands and problems list (12 Part B)
+  - World- and host-side re-validation (19, 20)
+  - a frame count in `world_entry`
 
 ## Acceptance criteria
 - Scenarios (v2), world setups (v1) and host setups (v1) load into typed structs; every problem is reported with `file:line:column` and a key path; unknown keys are warnings; iteration-1 scenarios are refused with a message.
@@ -372,8 +421,8 @@ flowchart LR
 - All tests pass in Debug, Release and ASan.
 
 ## Open points
-- **Result type.** `avis::result<T>` carries one error, and 04 §2.5 wants all diagnostics. Proposed: `load_result<T>` with an optional value, the diagnostics and the path locations.
-- **Unknown keys on save.** Proposed: keep them, so a file from a newer version isn't stripped by an older Workbench.
-- **Bare-number angles.** Proposed: radians with a warning suggesting a suffix. Alternative: require a suffix.
-- **`visualization` edits outside `stopped`.** 04 §2.7 restricts editing to `stopped`; 12 §4.1 lists `visualization` edits as presentation commands. Proposed: allow the `visualization` setters in every state, since they change nothing in the World or a host — except the sun override, which reaches the World at `load` and so only takes effect at the next start.
-- **More than one host.** Iteration 2 runs one host (01 §3). Proposed: a warning for a second host, not an error, so the data model and validation are ready for it.
+- **Result type.** `avis::result<T>` carries one error, and 04 §2.5 wants all diagnostics. Proposed: `load_result<T>` with an optional value, the diagnostics and the path locations. *Settled in 15.3:* as proposed, with `had_comments`; recorded in 04 §2.5 (15.11).
+- **Unknown keys on save.** Proposed: keep them, so a file from a newer version isn't stripped by an older Workbench. *Settled in 15.6:* kept where they were; recorded in 04 §2.5 and §2.7 (15.11).
+- **Bare-number angles.** Proposed: radians with a warning suggesting a suffix. Alternative: require a suffix. *Settled in 15.3:* radians with a warning, except mount angles, which 04 §2.4 gives in radians; recorded in 04 §2.3 (15.11).
+- **`visualization` edits outside `stopped`.** 04 §2.7 restricts editing to `stopped`; 12 §4.1 lists `visualization` edits as presentation commands. Proposed: allow the `visualization` setters in every state, since they change nothing in the World or a host — except the sun override, which reaches the World at `load` and so only takes effect at the next start. *Settled in 15.10:* as proposed; recorded in 04 §2.7 (15.11).
+- **More than one host.** Iteration 2 runs one host (01 §3). Proposed: a warning for a second host, not an error, so the data model and validation are ready for it. *Settled in 15.5:* a warning at `hosts[1]` past `supported_host_count` (1).

@@ -1,0 +1,28 @@
+avis_world_setup: 1
+name: KITTI-360 drive 0000, frames 250–1450
+world:
+  id: kitti360_2013_05_28_drive_0000
+window:
+  frames:
+    start: 250
+    end: 1450
+actors:
+  added:
+    - class: car
+      pose:
+        position: [12, -3.5, 0]
+        yaw: 90deg
+      extent: [4.4, 1.8, 1.5]
+routes:
+  - name: recorded_drive
+  - name: detour
+    points: [[0, 0], [40, 0], [40, 30]]
+    speed_hints: [8, 5, 5]
+spawns:
+  - name: start
+    on_route: recorded_drive
+    at: 0m
+  - name: junction
+    pose:
+      position: [85.2, 14]
+      yaw: 180deg

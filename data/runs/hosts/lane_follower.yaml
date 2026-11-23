@@ -1,0 +1,22 @@
+avis_host_setup: 1
+name: Lane follower, roof lidar
+vehicle:
+  contact_mesh:
+    file: ../../vehicles/compact_car_contact.glb
+    hash: 9f27fafe4caa3566
+sensors:
+  - name: roof_lidar
+    kind: lidar
+    model: raycast_mesh
+    mount: [0.8, 0, 1.73, 0, 0, 0]
+    parameters:
+      preset: hdl64e
+  - name: gnss
+    kind: gnss_imu
+    model: ideal_gnss_imu
+    rate_hz: 50
+model:
+  name: example_lane_follower
+  parameters:
+    target_speed: 8.0
+    objects: ideal_objects

@@ -39,7 +39,7 @@ plus integrating the vendored external libraries (spdlog, yaml-cpp, fastgltf, si
 | 12 | [12-workbench.md](12-workbench.md) | Part A: configuration, device setup and completions, the shared frame ring and Qt blit, the frame loop, the simulation thread's presentation path with a demo scene, the scene representation, camera, picking, panels, screenshots, errors. **Part B (milestone 1):** scene stream per source, discovery and binding of a World and hosts, lockstep coordinator, lidar and `ideal_objects` observer, tick loop with pause on marker, run history (timeline, plots, logs), debug layers, world tiles and tile cache, run editor, World and host panels, local processes, lidar capture and sensor check | A: 6, 7, 9, 10, 11. B: 13, 14, 15, 16 |
 | 13 | [13-network.md](13-network.md) | zenoh-c / zenoh-cpp vendored, `avis::network` (sessions, pub/sub with shared-memory buffers, liveliness, queryables, query and scout senders), the shared-memory spike, serializer and framing with message classes, key expressions, QOI, the three catalogues (Workbench ↔ World, Workbench ↔ host, World ↔ host with sensor payloads), a fake World and a fake host; removes `apps/driver/` | 1, 3, 4, 5, 8.1, 10.1 |
 | 14 | [14-simulation-core.md](14-simulation-core.md) | The clock state machine, step pacer with silent slowdown and rational time scales, effective speed, time anchors and `render_time`, pause on marker (`pause_set`), `tick_controller`, the committed-tick clock facade, the seed derivations of 03 §6 and `pcg32` | 1, 8.1, 10.1 |
-| 15 | [15-scenario.md](15-scenario.md) | Run files: scenario v2, world setup, host setup; YAML load and canonical save with diagnostics, hashes and changed files, local, catalogue and parameter-schema validation, `run_document`, the mapping onto the World's and hosts' `load` | 0, 1, 5, 8.1, 14.1, 14.5 (13 for 15.9) |
+| 15 | [15-scenario.md](15-scenario.md) | Run files: scenario v2, world setup, host setup; YAML load and canonical save with diagnostics, hashes and changed files, local, catalogue and parameter-schema validation, `run_document`, the mapping onto the World's and hosts' `load`, the example run and vehicle | 0, 1, 5, 8.1, 14.1, 14.5 (13 for 15.9) |
 | 16 | [16-geo-and-world-assets.md](16-geo-and-world-assets.md) | `avis::geo` (frames, datum, quadtree, anchors), the class table, the glTF extension hook and `AVIS_face_attributes`, the world asset pack reader (manifest, index, tiles in the run frame, payloads, actors, routes), the sequence-pack readers (`avis::dataset`); removes H3 | 1, 5, 8.1, 10 (18.1, 18.2, 18.9 for test data) |
 | 17 | [17-rhi-ray-tracing.md](17-rhi-ray-tracing.md) | DXR 1.1 as an optional capability, the `ray_tracing` view, BLAS/TLAS builds, compaction and barriers, inline ray queries, acceleration structures in the render graph, repeatability | 6, 8, 9 (16.6, 18.9 for 17.6) |
 | 18 | [18-world-builder.md](18-world-builder.md) | R0–R1: `tools/world-builder` with `avis_world.geo` and the golden vectors, sequence pack v3 blobs and lidar channels, the `kitti360` adapter and rig, stage modes and the plan step, provided trajectory, removal and actors, TSDF tiles with welded borders and filled road holes, classes, reflectivity, LODs, the pack writer, deterministic builds, the synthetic test world, the first KITTI-360 world | Python only (16 fixes the binary layouts) |
@@ -245,11 +245,15 @@ Each task document has an **Open points** section. They are collected here so th
 | 14 | *(Recorded in 03 §4.2, found in 14.3)* The silent-slowdown clamp is the next step not yet sent, `t_{k_c+2}` while a step is in flight |
 | 14 | *(Recorded in 03 §5.3 and 04 §2.2)* `pause_on` names a model event as `model_event:<name>` |
 | 14 | *(Recorded in 03 §3)* After a fault only stop or a new start; *Retry* after a failure re-sends the failed step |
-| 15 | `load_result<T>` with an optional value, the diagnostics and the path locations (proposed) |
-| 15 | Keeping unknown keys on save (proposed) |
-| 15 | Bare-number angles: radians with a warning (proposed) or a required suffix |
-| 15 | `visualization` edits allowed in every clock state, the sun override taking effect at the next start (proposed) |
-| 15 | A second host is a warning, not an error, so validation is ready for it (proposed) |
+| 15 | *(Resolved: as proposed, with `had_comments`; 04 §2.5)* `load_result<T>` with an optional value, the diagnostics and the path locations (proposed) |
+| 15 | *(Resolved: kept where they were; 04 §2.5, §2.7)* Keeping unknown keys on save (proposed) |
+| 15 | *(Resolved: radians with a warning, mounts excepted; 04 §2.3)* Bare-number angles: radians with a warning (proposed) or a required suffix |
+| 15 | *(Resolved: as proposed, in `run_document`; 04 §2.7)* `visualization` edits allowed in every clock state, the sun override taking effect at the next start (proposed) |
+| 15 | *(Resolved: a warning past `supported_host_count`)* A second host is a warning, not an error, so validation is ready for it (proposed) |
+| 15 | *(Recorded in 15.4 and 15.6)* The scenario is pinned to each host setup as written, so a save writes the setups first |
+| 15 | *(Recorded in 15.8)* 02 §5.2's `world_entry` has no frame count, so a frame window isn't checked against the recorded time; add one to the protocol |
+| 15 | *(Recorded in 15.9)* The host `load`'s `world_id` is the bound World's own id, not the world setup's world |
+| 15 | *(Recorded in `.gitattributes` and 15.11)* Run files under `data/runs/` keep LF line endings, since `core.autocrlf` would change their hashes |
 | 16 | One class table (`data/world/class_table.yaml`) compiled into C++ and read by Python (proposed) |
 | 16 | The binary layouts of `index.bin`, `actors.bin` and `AVIS_face_attributes`, fixed by 16.4–16.7 and written back into 04a |
 | 16 | The pure tile conversions in `avis::world_asset`, residency and BVHs in the World (proposed) |

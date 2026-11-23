@@ -152,7 +152,7 @@ flowchart LR
 ## 18.10 The first world, inspect tool, docs
 04b §11, §12 (R1), 13 §5.
 
-- [ ] Build the first world from `kitti360_provided` on `2013_05_28_drive_0000_sync`, frames 250–1450 (04 §2.3's example window), into the World's world root. Record the command, the time it took, the pack's size and `manifest_hash` in **As implemented**, and fill the hash into `data/runs/worlds/kitti360_0000.yaml` (task 15.11).
+- [ ] Build the first world from `kitti360_provided` on `2013_05_28_drive_0000_sync`, frames 250–1450 (04 §2.3's example window), into the World's world root. Record the command, the time it took, the pack's size and `manifest_hash` in **As implemented**, and fill the hash into `data/runs/worlds/kitti360_0000.yaml` (task 15.11), then re-pin the example run with `avis_tests "[.generate_example_run]"`.
 - [ ] `avis-pack-inspect` (13 §5, data-trace's second entry point) learns world asset packs: print the manifest and per-tile quality, verify every hash, export a tile and LOD to PLY or glTF, and count classes and `filled` faces.
 - [ ] A visual check of the first world in the Workbench is part of task 21 (it needs the World to serve tiles); until then, the exported glTF tiles are checked in any glTF viewer.
 - [ ] Update [04b](../design/04b-world-conversion.md) and [04](../design/04-scenario-and-dataset.md) wherever the implementation differs (the stationary-vs-recorded rule, the carving inputs, the adapter's move), [13 §5](../design/13-build-and-quality.md#5-python-tools) with the world builder's commands, and add rows to the [README](README.md) and an **As implemented** section here.
