@@ -185,8 +185,13 @@ Decided in D-256:
     - **Values:** `class` is an id of the class table (§5). `material` is 0 for the class's default material; other values are reserved. `reflectivity` is 0–255 for 0–1. `flags` has bit 0 `filled` and bit 1 `changed`; the other bits are reserved (written 0, ignored when read).
     - **Refused:** a count that differs from the triangle count, or a class id outside the table, fails the tile with `face_attributes_invalid`.
 - **Index**, keyed by tile id, LOD and cell version: each entry has the anchor cell, the tile origin (`f64x3`, anchor frame), the AABB, the xxh3 hash of the glTF, the texture hashes, the source drive, and an optional, empty-by-default **appearance slot** (asset reference, kind, hash) reserved for a later camera appearance layer; readers ignore kinds they don't know (D-257).
-- **Manifest**: `format_version {major, minor}`, `world_id`, name, licence, the datum and the recordings' epochs, the drives (id, recording id (the directory of its sequence pack under the World's dataset roots, [04 §4.1](04-scenario-and-dataset.md#41-layout)), time window, sun position, and which is the **main drive**), the pinned **cell version** per anchor cell, capabilities (`recorded_actors`, `stationary_actors`, `semantics`, `textures`, `reflectivity`), the class table version, the reconstruction settings, per-tile quality, the tool version, configuration and `uv` lock-file hash.
-- A scenario pins its world by **id and manifest hash** ([04 §2.3](04-scenario-and-dataset.md#23-world-setup)).
+  - **`index.bin`** (fixed by task 16.5, byte layout in [appendix C](#appendix-c-indexbin)): a 32-byte header (`"AVWI"`, format version, sizes, counts), then 104-byte entries sorted by `(tile, lod, cell version)`, then a table of `u64` texture hashes that entries refer to by range. Little-endian, memory-mapped by the reader.
+    - **Tiles and LODs:** an entry's tile is the cell its mesh covers, and its LOD is that cell's level (17–20). Every tile lies in one anchor cell, whose frame it's stored in.
+    - **Versions:** the file may hold several cell versions of a tile; the reader answers only for the version the manifest pins for the tile's anchor. An anchor the manifest doesn't pin is refused.
+    - **Growing:** a newer minor version may make the header or the entries longer (their sizes are in the header); readers skip what they don't know.
+- **Manifest**: `format_version {major, minor}`, `world_id`, name, licence, the datum and the recordings' epochs, the drives (id, recording id (the directory of its sequence pack under the World's dataset roots, [04 §4.1](04-scenario-and-dataset.md#41-layout)), time window, sun position, and which is the **main drive**), the pinned **cell version** per anchor cell, capabilities (`recorded_actors`, `stationary_actors`, `semantics`, `textures`, `reflectivity`), the class table version, the reconstruction settings, per-tile quality, the tool version, configuration and `uv` lock-file hash. The schema is in [appendix B](#appendix-b-manifestyaml) (fixed by task 16.5).
+- A scenario pins its world by **id and manifest hash** ([04 §2.3](04-scenario-and-dataset.md#23-world-setup)): xxh3 over the bytes of `manifest.yaml`.
+- **The catalogue:** the World scans each of its `worlds.roots` ([01 §7](01-system-architecture.md#7-configuration)) for directories with a `manifest.yaml` and opens each as a pack. A pack it can't use (an unknown major version, a broken index, a world id another root already serves) is listed with the reason, not skipped silently.
 
 ### 6.3 Tile payloads
 **Tile payloads** for hosts ([02a §7.2](02a-world-host-protocol.md#72-tile-fetch-by-key)) are **derived** from a stored tile, never stored: converted to z up in the anchor frame, laid out as positions, indices and the per-face arrays, filtered by class and LOD. The derivation is pure and deterministic, so a payload is content-addressed by the stored tile's hash plus filter and LOD, and every run gets the same bytes.
@@ -236,3 +241,73 @@ The extension's JSON, as the world builder writes it (task 18.7) and `avis::worl
 - **All four members are required**, and each is a non-negative integer accessor index. Other members are ignored, so they can be added later without a new major version.
 - **Accessors:** `normalized` isn't checked. Sparse accessors are read like any other, but the writer doesn't use them.
 - **Triangle order:** element *i* belongs to triangle *i* in glTF's order. For strips and fans, that's the order in which the triangles are formed, after the last incomplete triangle is dropped.
+
+## Appendix B. `manifest.yaml`
+
+As the world builder writes it (task 18.7) and `avis::world_asset::parse_manifest` reads it (task 16.5). Keys this version doesn't list are ignored, so a minor version can add them.
+
+```yaml
+format_version: { major: 1, minor: 0 }     # another major is refused (unsupported_format_version)
+world_id: kitti360_2013_05_28_drive_0000   # letters, digits, '_', '-', '.'; also the pack's directory name
+name: KITTI-360 drive 0000
+licence: CC BY-NC-SA 3.0
+datum: { realisation: itrf2020, epoch: 2020.0 }
+drives:                                     # at least one; index.bin's source_drive counts in this list
+  - id: drive_0000                          # unique
+    recording_id: 2013_05_28_drive_0000_sync   # <dataset root>/<recording id>/ (04 §4.1)
+    time_window: { start_ns: 0, end_ns: 120000000000 }   # on the recording's clock, end ≥ start
+    epoch: 2013.41                          # the recording's epoch (decimal year)
+    sun: { azimuth_deg: 151.5, elevation_deg: 58.2 }      # azimuth 0 … 360 from north, elevation −90 … 90
+    main: true                              # exactly one drive; false when left out
+cell_versions:                              # at least one; level-16 cells
+  "16/34297/22504": 2
+capabilities: [semantics, reflectivity, textures]   # names this build doesn't know are kept apart, not refused
+class_table_version: 1                      # newer than the reader's table: unsupported_format_version
+reconstruction:                             # optional, any nesting; read as dotted keys with text values
+  tsdf: { truncation_voxels: 3 }
+tile_quality:                               # optional; level-20 tiles in a pinned anchor, each once
+  - { tile: "20/548759/360071", coverage: 0.95, pose_quality: 0.97, absolute_accuracy_m: 0.04 }
+tool: { version: 0.1.0, configuration_hash: 00112233445566ff, lock_hash: 8899aabbccddeeff }   # 16 lowercase hex digits
+```
+
+- **Errors:** YAML that doesn't parse, a missing or mistyped key, or a value out of range is `manifest_invalid`, with the line, column and key path.
+- **Checked when a pack opens:** `world_id` is the directory's name, and the class table version isn't newer than the reader's.
+
+## Appendix C. `index.bin`
+
+As the world builder writes it (task 18.7) and `avis::world_asset::tile_index` reads it (task 16.5). Little-endian, no padding beyond what's listed.
+
+**Header** (32 bytes in version 1.0):
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | `char[4]` | `"AVWI"` |
+| 4 | `u16`, `u16` | format version major, minor (1, 0); another major is refused |
+| 8 | `u32` | header size: 32, or more in a newer minor version (a multiple of 8) |
+| 12 | `u32` | entry size: 104, or more (a multiple of 8) |
+| 16 | `u32` | entry count |
+| 20 | `u32` | texture-hash count |
+| 24 | `u64` | texture-hash table offset: 8-aligned, at or after the end of the entries |
+
+**Entry** (104 bytes in version 1.0), sorted by `(tile, lod, cell_version)`, each key once:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | `u64` | `tile`: the cell id of the mesh's cell (§3.3), at level `lod` |
+| 8 | `u64` | `anchor_cell`: the tile's level-16 ancestor |
+| 16 | `f64x3` | `origin`: the tile origin in the anchor frame |
+| 40 | `u64` | `gltf_hash`: xxh3 of the `.glb`, also in its file name (§6.1) |
+| 48 | `u64` | appearance `asset_hash` (0 when empty) |
+| 56 | `f32x3` | AABB minimum, in the anchor frame relative to `origin` |
+| 68 | `f32x3` | AABB maximum |
+| 80 | `u32` | `cell_version` |
+| 84 | `u32` | first texture hash in the table |
+| 88 | `u32` | texture hash count |
+| 92 | `u16` | `source_drive`: an index into the manifest's `drives` |
+| 94 | `u8` | `lod`: 17 … 20 |
+| 95 | `u8` | appearance `kind`: 0 none; readers ignore kinds they don't know (D-257) |
+| 96 | `u8[8]` | reserved, written 0 |
+
+**Texture-hash table:** `u64` xxh3 hashes, `textures/<hash>.ktx2`; an entry's textures are a range of it.
+
+- **Errors:** another major version is `unsupported_format_version`. Anything else that doesn't fit (sizes, the magic, the order, a cell that doesn't parse, an anchor that isn't the tile's or isn't pinned, a texture range past the table, a source drive the manifest doesn't list, bounds that aren't finite or are inside out) is `index_invalid`, naming the entry.

@@ -2,3 +2,6 @@
 # so the example run keeps its line endings on every checkout
 data/runs/**/*.yaml text eol=lf
 *.glb binary
+
+# The world asset fixtures are pinned by the hash of their bytes (docs/tasks/16-geo-and-world-assets.md §16.5)
+tests/data/world_asset/** -text

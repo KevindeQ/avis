@@ -174,12 +174,59 @@ The generator was also run by hand on broken copies of the YAML, and refused eac
 ## 16.5 World asset pack: manifest, index, scan
 04a §6.1, §6.2, §6.4.
 
-- [ ] Fix the binary layout of `index.bin` (04a §6.2 lists the fields, not the bytes) and write it into 04a §6.2: a header (`"AVWI"`, format major/minor, entry count, texture-hash table offset), then entries sorted by `(tile_id, lod, cell_version)`: `tile_id u64`, `lod u8`, `cell_version u32`, `anchor_cell u64`, `origin f64x3`, `aabb f32x6` (anchor frame, relative to the origin), `gltf_hash u64`, texture-hash range into the table, `source_drive u16`, appearance slot (`kind u8`, `asset_hash u64`, reserved), then the texture-hash table. Readers ignore appearance kinds they don't know (D-257).
-- [ ] `world_asset/manifest.h`: parse `manifest.yaml`: `format_version`, `world_id`, name, licence, datum and epochs, `drives[]` (id, recording id, time window, sun position, `main`), the pinned `cell_versions` per anchor cell, `capabilities`, class table version, reconstruction settings, per-tile quality, tool version, configuration and lock-file hash. `manifest_hash` is xxh3 over the file's bytes (the value a world setup pins, 04 §2.3).
-- [ ] `world_asset/tile_index.h`: memory-maps `index.bin` (`io::mapped_file`), checks the header, and answers `find(tile_id, lod)` for the manifest's pinned cell version of the tile's anchor, `tiles_in(anchor_cell)`, `tiles_near(run-frame point, radius, run_frame)`, and iteration in id order.
-- [ ] `world_asset/world_asset_pack.h`: `open(pack_root / world_id)` reads the manifest and the index; `scan_roots(roots)` lists every pack under the World's `worlds.roots` (01 §7) with its manifest summary, for `world_describe`'s catalogue (02 §5.2); a pack with an unknown major version is listed as unusable with the reason, not skipped silently.
+- [x] Fix the binary layout of `index.bin` (04a §6.2 lists the fields, not the bytes) and write it into 04a §6.2: a header (`"AVWI"`, format major/minor, entry count, texture-hash table offset), then entries sorted by `(tile_id, lod, cell_version)`: `tile_id u64`, `lod u8`, `cell_version u32`, `anchor_cell u64`, `origin f64x3`, `aabb f32x6` (anchor frame, relative to the origin), `gltf_hash u64`, texture-hash range into the table, `source_drive u16`, appearance slot (`kind u8`, `asset_hash u64`, reserved), then the texture-hash table. Readers ignore appearance kinds they don't know (D-257).
+
+  *As implemented:* 04a appendix C, summarised in §6.2.
+  - **Header:** 32 bytes, with the header and entry sizes added to the listed fields, so a minor version can make either longer.
+  - **Entries:** 104 bytes, the fields ordered by size so every one is naturally aligned, with 8 reserved bytes.
+  - **Tiles and LODs:** `tile_id` is the cell the mesh covers and `lod` its level (17–20), checked to agree.
+  - **`source_drive`:** an index into the manifest's `drives`.
+- [x] `world_asset/manifest.h`: parse `manifest.yaml`: `format_version`, `world_id`, name, licence, datum and epochs, `drives[]` (id, recording id, time window, sun position, `main`), the pinned `cell_versions` per anchor cell, `capabilities`, class table version, reconstruction settings, per-tile quality, tool version, configuration and lock-file hash. `manifest_hash` is xxh3 over the file's bytes (the value a world setup pins, 04 §2.3).
+
+  *As implemented:* `parse_manifest(bytes or text, source)` → `manifest`; the schema is in 04a appendix B.
+  - **Version first:** `format_version` is read before anything else, so a newer major is `unsupported_format_version` even when the rest is in a shape this build doesn't know. A newer minor is read, and unknown keys are ignored.
+  - **Shapes:** each drive has its own `epoch`, and the sun is an azimuth (from north) and an elevation.
+    - `cell_versions` is a mapping from `"z/x/y"` to the version, sorted by anchor.
+    - Unknown capability names go to `unknown_capabilities` rather than failing.
+    - `reconstruction` is free-form, read as dotted keys with their values' text.
+    - `tile_quality` is a list of level-20 tiles with `coverage`, `pose_quality` and `absolute_accuracy_m`.
+    - `tool` has `version`, `configuration_hash` and `lock_hash`, the hashes as 16 hexadecimal digits.
+  - **Helpers:** `main_drive()`, `pinned_version(anchor)`, `quality_of(tile)`, `has(capability)`.
+  - **Errors:** `manifest_invalid` with `file:line:column: key path: message`.
+- [x] `world_asset/tile_index.h`: memory-maps `index.bin` (`io::mapped_file`), checks the header, and answers `find(tile_id, lod)` for the manifest's pinned cell version of the tile's anchor, `tiles_in(anchor_cell)`, `tiles_near(run-frame point, radius, run_frame)`, and iteration in id order.
+
+  *As implemented:* `tile_index::open(path, manifest)`, and `from_bytes` for indices in memory.
+  - **Checks at open:** every entry is checked once, against 04a appendix C's errors. The indices of the pinned entries are kept; the entries themselves are read from the mapping when asked for.
+  - **Iteration:** `size()`, `at(i)` and `tiles()` iterate the pinned entries in `(tile, lod)` order, and `entry_count()` and `entry(i)` give every version.
+  - **`find(tile, lod)`:** also takes a finer tile and returns the LOD mesh covering it (its ancestor at `lod`).
+  - **`tiles_near(point, radius, run_frame, lod = 20)`:** carries each tile's box into the run frame (`anchor_to_run`, once per anchor) and tests the circle against those bounds in x and y; height is ignored.
+- [x] `world_asset/world_asset_pack.h`: `open(pack_root / world_id)` reads the manifest and the index; `scan_roots(roots)` lists every pack under the World's `worlds.roots` (01 §7) with its manifest summary, for `world_describe`'s catalogue (02 §5.2); a pack with an unknown major version is listed as unusable with the reason, not skipped silently.
+
+  *As implemented:* `world_asset_pack::open(directory)`, synchronous.
+  - **Refused:** `world_id` must be the directory's name (`manifest_invalid`), and a class table version newer than the built-in one is `unsupported_format_version`. A missing directory or manifest is `pack_not_found`; a missing `index.bin` is `index_invalid`.
+  - **Paths:** `tile_path(entry)` and `texture_path(hash)` give 04a §6.1's file names.
+  - **`scan_roots(roots)`:** returns `pack_scan {packs, root_errors}`. It lists each root's directories that have a `manifest.yaml`, by name.
+    - **Summary:** each listing carries its `pack_summary` when the manifest parsed: id, name, manifest hash, version, capabilities, the main drive and its window, the anchors and their WGS84 box. Routes and spawns come with 16.7.
+    - **Problems:** an unusable pack also carries the reason. A world id an earlier pack already serves is `already_exists`. A root that doesn't exist is a `root_errors` entry.
 
 **Tests** (`test_world_asset_manifest.cpp`, `test_world_asset_index.cpp`): the hand-made fixture's manifest parses field by field; an unknown major version is refused; the manifest hash is stable; the index finds every tile, honours the pinned cell version when two versions of a tile exist, and `tiles_near` returns exactly the tiles whose AABB intersects the circle.
+
+*As implemented:*
+- **The fixture:** `tests/data/world_asset/two_tiles/` has a manifest and an index, no tiles yet (16.6 adds them, and replaces the placeholder glTF and texture hashes). It's written by `tools/world-builder/scripts/make_world_asset_fixture.py` with `avis_world.geo`, and `--check` tells whether it's current. `.gitattributes` keeps its bytes, since the test pins the manifest hash.
+  - **Anchor P**, pinned at version 2: leaf tiles A and B at versions 1 and 2, and A's level-19 LOD.
+  - **Anchor Q**, pinned at version 1: tile C at version 1 and an unpinned version 2.
+- **Manifest tests:** 6 cases, shared helpers in `world_asset_test_support.h`.
+  - The fixture's manifest field by field.
+  - The pinned hash.
+  - Major versions 0 and 2 refused, a newer minor read.
+  - 19 invalid manifests naming their key.
+  - `open` and its refusals.
+  - A scan over two roots: usable packs, a newer major, a broken index, a shadowed world id and a missing root.
+- **Index tests:** 3 cases.
+  - The fixture: every pinned tile found, the pinned version over older and newer ones, LOD lookups, `tiles_in`.
+  - `tiles_near`: edge and corner distances to ±1 mm, so the test is against a circle and not a box; height ignored; a tile in another anchor through `anchor_to_run`.
+  - An in-memory index writer for a newer minor with longer entries, an unknown appearance kind, no pinned version, another major, and 18 malformed indices.
+- **Tags:** the tests that read the fixture are `[world_asset]`; they don't need the runtime, since the reader is synchronous.
 
 ## 16.6 Tiles: run-frame meshes and payloads
 04a §2.3, §2.4, §3.5, §6.3, 05 §5.1, 02a §7.2.
@@ -234,6 +281,6 @@ The generator was also run by hand on broken copies of the YAML, and refused eac
 
 ## Open points
 - *(Resolved in 16.3: as proposed, through a build-time generator.)* **One class table for C++ and Python.** Proposed: `data/world/class_table.yaml` as the only source, compiled into a C++ header at build time and read by the world builder; a test on each side checks the version. Alternative: a C++ table and a Python table checked against each other by a test.
-- **The binary layouts** of `index.bin`, `actors.bin` and `AVIS_face_attributes` aren't fixed by 04a; this task fixes them (16.4, 16.5, 16.7) and writes them back into 04a, so task 18 writes them. A YAML or JSON index would be simpler to write from Python but slower to search; the index is memory-mapped, so binary is proposed.
+- *(`AVIS_face_attributes` in 16.4 and `index.bin` in 16.5, both binary as proposed, in 04a §6.2 and appendices A and C; `actors.bin` follows in 16.7.)* **The binary layouts** of `index.bin`, `actors.bin` and `AVIS_face_attributes` aren't fixed by 04a; this task fixes them (16.4, 16.5, 16.7) and writes them back into 04a, so task 18 writes them. A YAML or JSON index would be simpler to write from Python but slower to search; the index is memory-mapped, so binary is proposed.
 - **Where tile conversion lives.** 05 §5.1 puts the load-time conversion in the World's world store. Proposed: the pure parts (load, run-frame conversion, welding, payload derivation) in `avis::world_asset`, so the Workbench and tests share them; residency and BVHs stay in the World.
 - **Plate motion.** Implemented and tested now, used from milestone 5 (fusion of drives years apart). It can be left as a stub that returns the point unchanged if the pole table needs a source decision.

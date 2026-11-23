@@ -1,0 +1,37 @@
+# The hand-made two-tile pack of the C++ reader tests (task 16.5), written by
+# tools/world-builder/scripts/make_world_asset_fixture.py; the tile and texture hashes are placeholders.
+format_version: { major: 1, minor: 0 }
+world_id: two_tiles
+name: Two-tile test pack
+licence: CC0-1.0
+datum: { realisation: itrf2020, epoch: 2020.0 }
+drives:
+  - id: drive_2023
+    recording_id: test_2023_06_01_drive_0001
+    time_window: { start_ns: 1000000000, end_ns: 61000000000 }
+    epoch: 2023.42
+    sun: { azimuth_deg: 151.5, elevation_deg: 58.25 }
+  - id: drive_2024
+    recording_id: test_2024_09_12_drive_0003
+    time_window: { start_ns: 0, end_ns: 45500000000 }
+    epoch: 2024.70
+    sun: { azimuth_deg: 201.0, elevation_deg: 37.5 }
+    main: true
+cell_versions:
+  "16/34298/22504": 1
+  "16/34297/22504": 2
+capabilities: [semantics, reflectivity, recorded_actors, some_future_capability]
+class_table_version: 1
+reconstruction:
+  voxel_size_m: 0.05
+  tsdf: { truncation_voxels: 3, min_sweeps: 2 }
+  carving: { min_rays: 3, min_sweeps: 2 }
+  small_hole_area_m2: 1.0
+  lods: [20, 19]
+tile_quality:
+  - { tile: "20/548760/360071", coverage: 0.81, pose_quality: 0.9, absolute_accuracy_m: 0.08 }
+  - { tile: "20/548759/360071", coverage: 0.95, pose_quality: 0.97, absolute_accuracy_m: 0.04 }
+tool:
+  version: 0.1.0
+  configuration_hash: 00112233445566ff
+  lock_hash: 8899aabbccddeeff

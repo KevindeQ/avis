@@ -228,7 +228,9 @@ target_sources(AVIS_TESTS
 		workbench/test_representation_shapes.cpp
 		workbench/test_simulation_thread.cpp
 		workbench/test_workbench_configuration.cpp
-		world_asset/test_world_asset_class_table.cpp)
+		world_asset/test_world_asset_class_table.cpp
+		world_asset/test_world_asset_index.cpp
+		world_asset/test_world_asset_manifest.cpp)
 
 # RHI test shaders (docs/tasks/06-rhi.md §6.8): compiled at build time into headers with the bytecode as byte arrays,
 # so the tests need no shader library. Generated, never checked in, rebuilt when the HLSL changes.
@@ -302,6 +304,11 @@ target_compile_definitions(AVIS_TESTS
 target_compile_definitions(AVIS_TESTS
 	PRIVATE
 		AVIS_TEST_GEO_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/data/geo")
+
+# The world asset pack tests read the hand-made two-tile pack (docs/tasks/16-geo-and-world-assets.md §16.5)
+target_compile_definitions(AVIS_TESTS
+	PRIVATE
+		AVIS_TEST_WORLD_ASSET_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/data/world_asset")
 
 # test_scene_gltf.cpp loads its fixtures (Khronos sample models, hand-written invalid files) from the source tree
 target_compile_definitions(AVIS_TESTS

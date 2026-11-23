@@ -1,0 +1,222 @@
+#include "avis/world_asset/world_asset_pack.h"
+
+#include "avis/world_asset/class_table.h"
+#include "avis/world_asset/error.h"
+
+#include <algorithm>
+#include <format>
+#include <system_error>
+#include <utility>
+
+namespace avis::world_asset
+{
+    namespace
+    {
+        bool is_file(const std::filesystem::path& path) noexcept
+        {
+            std::error_code error;
+            return std::filesystem::is_regular_file(path, error);
+        }
+
+        // Reads and checks the manifest of the pack in directory
+        result<manifest> read_manifest(const std::filesystem::path& directory)
+        {
+            const std::filesystem::path path = directory / "manifest.yaml";
+            if (!is_file(path))
+            {
+                return std::unexpected(make_error(
+                    world_asset_error_kind::pack_not_found,
+                    std::format("no world asset pack at '{}': it has no manifest.yaml", directory.string())));
+            }
+            result<io::mapped_file> file = io::mapped_file::open(path);
+            if (!file)
+            {
+                return std::unexpected(std::move(file.error()));
+            }
+            result<manifest> manifest = parse_manifest(file->bytes(), path.string());
+            if (!manifest)
+            {
+                return manifest;
+            }
+            if (manifest->world_id != directory.filename().string())
+            {
+                return std::unexpected(make_error(
+                    world_asset_error_kind::manifest_invalid,
+                    std::format(
+                        "{}: world_id '{}' isn't the pack's directory name '{}'",
+                        path.string(),
+                        manifest->world_id,
+                        directory.filename().string())));
+            }
+            const std::uint32_t built_in = avis_class_table().version();
+            if (manifest->class_table_version > built_in)
+            {
+                return std::unexpected(make_error(
+                    world_asset_error_kind::unsupported_format_version,
+                    std::format(
+                        "{}: the pack uses class table version {}; this build has version {}",
+                        path.string(),
+                        manifest->class_table_version,
+                        built_in)));
+            }
+            return manifest;
+        }
+
+        result<tile_index> read_index(const std::filesystem::path& directory, const manifest& manifest)
+        {
+            const std::filesystem::path path = directory / "index.bin";
+            if (!is_file(path))
+            {
+                return std::unexpected(make_error(
+                    world_asset_error_kind::index_invalid,
+                    std::format("the pack at '{}' has no index.bin", directory.string())));
+            }
+            return tile_index::open(path, manifest);
+        }
+
+        std::string file_name_of(const geo::cell_id cell)
+        {
+            return std::format("{}_{}_{}", cell.level(), cell.x(), cell.y());
+        }
+    } // namespace
+
+    result<world_asset_pack> world_asset_pack::open(const std::filesystem::path& path)
+    {
+        // "packs/world/" names the same pack as "packs/world"
+        std::filesystem::path directory = path.lexically_normal();
+        if (!directory.has_filename())
+        {
+            directory = directory.parent_path();
+        }
+        std::error_code error;
+        if (!std::filesystem::is_directory(directory, error))
+        {
+            return std::unexpected(make_error(
+                world_asset_error_kind::pack_not_found,
+                std::format("no world asset pack at '{}': it isn't a directory", directory.string())));
+        }
+        result<world_asset::manifest> manifest = read_manifest(directory);
+        if (!manifest)
+        {
+            return std::unexpected(std::move(manifest.error()));
+        }
+        result<tile_index> index = read_index(directory, *manifest);
+        if (!index)
+        {
+            return std::unexpected(std::move(index.error()));
+        }
+        world_asset_pack pack;
+        pack.directory_ = directory;
+        pack.manifest_ = std::move(*manifest);
+        pack.index_ = std::move(*index);
+        return pack;
+    }
+
+    std::filesystem::path world_asset_pack::tile_path(const tile_entry& entry) const
+    {
+        return directory_ / "tiles" / file_name_of(entry.anchor) /
+               std::format("{}.{}.{:016x}.glb", file_name_of(entry.tile), entry.lod, entry.gltf_hash);
+    }
+
+    std::filesystem::path world_asset_pack::texture_path(const std::uint64_t hash) const
+    {
+        return directory_ / "textures" / std::format("{:016x}.ktx2", hash);
+    }
+
+    pack_summary summarize(const manifest& manifest)
+    {
+        pack_summary summary{
+            .world_id = manifest.world_id,
+            .name = manifest.name,
+            .manifest_hash = manifest.manifest_hash,
+            .format_version = manifest.format_version,
+            .capabilities = manifest.capabilities,
+            .main_drive = manifest.main_drive().id,
+            .recorded_time = manifest.main_drive().window,
+        };
+        bool first = true;
+        for (const cell_version_pin& pin : manifest.cell_versions)
+        {
+            summary.anchors.push_back(pin.anchor);
+            // Mercator y grows southwards: the cell's north-west corner and its south-east one
+            const geo::geodetic north_west =
+                geo::grid_corner_geodetic(pin.anchor.level(), pin.anchor.x(), pin.anchor.y());
+            const geo::geodetic south_east =
+                geo::grid_corner_geodetic(pin.anchor.level(), pin.anchor.x() + 1.0, pin.anchor.y() + 1.0);
+            if (first)
+            {
+                summary.wgs84_min = { south_east.latitude_deg, north_west.longitude_deg, 0.0 };
+                summary.wgs84_max = { north_west.latitude_deg, south_east.longitude_deg, 0.0 };
+                first = false;
+            }
+            summary.wgs84_min.latitude_deg = std::min(summary.wgs84_min.latitude_deg, south_east.latitude_deg);
+            summary.wgs84_min.longitude_deg = std::min(summary.wgs84_min.longitude_deg, north_west.longitude_deg);
+            summary.wgs84_max.latitude_deg = std::max(summary.wgs84_max.latitude_deg, north_west.latitude_deg);
+            summary.wgs84_max.longitude_deg = std::max(summary.wgs84_max.longitude_deg, south_east.longitude_deg);
+        }
+        return summary;
+    }
+
+    pack_scan scan_roots(const std::span<const std::filesystem::path> roots)
+    {
+        pack_scan scan;
+        for (const std::filesystem::path& root : roots)
+        {
+            std::error_code error;
+            if (!std::filesystem::is_directory(root, error))
+            {
+                scan.root_errors.push_back(make_error(
+                    world_asset_error_kind::pack_not_found,
+                    std::format("the world asset root '{}' isn't a directory", root.string())));
+                continue;
+            }
+            std::vector<std::filesystem::path> directories;
+            for (std::filesystem::directory_iterator it{ root, error }, end; !error && it != end; it.increment(error))
+            {
+                std::error_code entry_error;
+                if (it->is_directory(entry_error) && is_file(it->path() / "manifest.yaml"))
+                {
+                    directories.push_back(it->path());
+                }
+            }
+            if (error)
+            {
+                scan.root_errors.push_back(make_error(
+                    world_asset_error_kind::pack_not_found,
+                    std::format("the world asset root '{}' can't be listed: {}", root.string(), error.message())));
+                continue;
+            }
+            std::ranges::sort(directories);
+
+            for (std::filesystem::path& directory : directories)
+            {
+                pack_listing listing{ .directory = std::move(directory) };
+                result<manifest> manifest = read_manifest(listing.directory);
+                if (!manifest)
+                {
+                    listing.problem = std::move(manifest.error());
+                    scan.packs.push_back(std::move(listing));
+                    continue;
+                }
+                listing.summary = summarize(*manifest);
+                const auto served = std::ranges::find_if(
+                    scan.packs,
+                    [&](const pack_listing& other)
+                    { return other.usable() && other.summary->world_id == manifest->world_id; });
+                if (served != scan.packs.end())
+                {
+                    listing.problem = avis::make_error(
+                        generic_error_kind::already_exists,
+                        std::format(
+                            "world '{}' is already served from '{}'", manifest->world_id, served->directory.string()));
+                }
+                else if (result<tile_index> index = read_index(listing.directory, *manifest); !index)
+                {
+                    listing.problem = std::move(index.error());
+                }
+                scan.packs.push_back(std::move(listing));
+            }
+        }
+        return scan;
+    }
+} // namespace avis::world_asset

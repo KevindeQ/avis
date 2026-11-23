@@ -214,7 +214,10 @@ target_sources(AVIS_LIB
 		threading/thread_state.cpp
 		world_asset/class_table.cpp
 		world_asset/error.cpp
-		world_asset/face_attributes.cpp)
+		world_asset/face_attributes.cpp
+		world_asset/manifest.cpp
+		world_asset/tile_index.cpp
+		world_asset/world_asset_pack.cpp)
 
 # The class table (docs/tasks/16-geo-and-world-assets.md §16.3) is generated from data/world/class_table.yaml, the
 # file the world builder reads too, so C++ and Python can't drift. AVIS_CLASS_TABLE_GENERATOR checks the file as
