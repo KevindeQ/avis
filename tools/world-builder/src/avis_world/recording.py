@@ -1,16 +1,22 @@
-"""What a canonical recording (04b §2.2) has: its manifest and rig, read without opening any stream.
+"""A canonical recording (04b §2.2): its manifest and rig, and readers for its streams.
 
-The plan step (``plan.py``) decides every stage's mode from this inventory, so it reads only
+The plan step (``plan.py``) decides every stage's mode from the inventory alone, so loading reads only
 ``manifest.yaml`` and ``rig.yaml`` of the sequence pack that data-trace's ``dt ingest`` wrote (04 §4.7,
-§4.8). Stages never see the source's format: the adapter's name is shown, not used (04b §2.3).
+§4.8). The stages read the streams, boxes and fused points through the methods here, with data-trace's
+readers, in the pack's geo frame. Stages never see the source's format: the adapter's name is shown,
+not used (04b §2.3).
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
 import yaml
+
+from avis_world.geo import Geodetic, RigidTransform, enu_basis, to_ecef
 
 SENSOR_KINDS = ("camera", "lidar", "imu", "gnss", "ins", "wheel_odometry")
 LIDAR_CHANNELS = ("intensity", "ring", "time_offset")
@@ -39,6 +45,7 @@ class Sensor:
     latency_s: float
     properties: dict
     channels: tuple[str, ...] = ()  # a lidar stream's per-point channels (04 §4.2)
+    extrinsics: RigidTransform = field(default_factory=RigidTransform.identity)  # sensor → vehicle
 
     @property
     def packed(self) -> bool:
@@ -73,6 +80,8 @@ class Recording:
     has_rig: bool = False
     has_boxes: bool = False
     has_pointcloud: bool = False
+    boxes_file: str = "boxes.avb"
+    pointcloud_file: str = "pointcloud/tiles.avt"
 
     @property
     def name(self) -> str:
@@ -83,6 +92,87 @@ class Recording:
 
     def sensors_of_kind(self, kind: str, packed_only: bool = True) -> list[Sensor]:
         return [sensor for sensor in self.sensors.values() if sensor.kind == kind and (sensor.packed or not packed_only)]
+
+    # --- reading the data (data-trace's readers; everything in the pack's geo frame)
+
+    def geo_frame_to_ecef(self) -> RigidTransform:
+        """The pack's geo frame → ECEF. Packs hold no projection: the frame is ``local_enu`` (04 §4.7)."""
+        if self.geo_frame.get("kind") != "local_enu":
+            raise RecordingError(f"{self.directory}: geo frame {self.geo_frame.get('kind')!r} isn't local_enu")
+        origin = self.geo_frame["origin"]
+        point = Geodetic(float(origin["latitude_deg"]), float(origin["longitude_deg"]), float(origin.get("height_m", 0.0)))
+        return RigidTransform(enu_basis(point), to_ecef(point))
+
+    def read_poses(self) -> PoseRecords:
+        from data_trace.formats.pack_reader import read_pack_file
+        from data_trace.types.type_pose import PoseTypeDeclaration, SIGMA_FIELDS, TRANSFORM_FIELDS
+
+        if "poses" not in self.streams:
+            raise RecordingError(f"{self.directory}: no poses stream")
+        records = _single_stream(read_pack_file(self.directory / self.streams["poses"]["file"])).as_dicts(PoseTypeDeclaration())
+        count = len(records)
+        transforms = np.array([[record[name] for name in TRANSFORM_FIELDS] for record in records], dtype=np.float64).reshape(count, 3, 4)
+        return PoseRecords(
+            times_ns=np.array([record["timestamp_ns"] for record in records], dtype=np.int64),
+            rotations=transforms[:, :, :3].copy(), positions=transforms[:, :, 3].copy(),
+            quality=np.array([record["quality"] for record in records], dtype=np.uint8),
+            sigma=np.array([[record[name] for name in SIGMA_FIELDS] for record in records], dtype=np.float32).reshape(count, 6))
+
+    def read_sweeps(self, sensor: Sensor) -> Iterator[tuple[int, object]]:
+        """``(timestamp_ns, LidarSweep)`` of a lidar, in timestamp order; positions in the sensor frame."""
+        from data_trace.formats.format_pack import LidarSweep
+        from data_trace.formats.pack_reader import BlobReader, read_pack_file
+        from data_trace.types.type_blob_index import LidarIndexTypeDeclaration
+
+        entry = self.streams[sensor.stream]
+        index = _single_stream(read_pack_file(self.directory / entry["file"])).as_dicts(LidarIndexTypeDeclaration())
+        blobs = BlobReader(self.directory / entry["blob"])
+        for record, payload in zip(index, blobs.payloads(index)):
+            yield record["timestamp_ns"], LidarSweep.decode(payload)
+
+    def read_boxes(self):
+        """The box file (data-trace's ``BoxFile``), or None without one."""
+        from data_trace.formats.format_boxes import read_box_file
+
+        return read_box_file(self.directory / self.boxes_file) if self.has_boxes else None
+
+    def read_fused_points(self) -> FusedPoints | None:
+        """Every provided fused point (04 §4.6), tile by tile in the index's order; None without them."""
+        from data_trace.formats.format_point_tiles import read_point_tile, read_point_tile_index
+
+        if not self.has_pointcloud:
+            return None
+        index_path = self.directory / self.pointcloud_file
+        _, entries = read_point_tile_index(index_path)
+        parts = [read_point_tile(index_path.parent / entry.file_name) for entry in entries]
+        if not parts:
+            return FusedPoints(np.zeros((0, 3)), np.zeros((0, 3), np.uint8), np.zeros(0, np.uint8), np.zeros((0, 3)))
+        return FusedPoints(*(np.concatenate([part[i] for part in parts]) for i in range(4)))
+
+
+@dataclass
+class PoseRecords:
+    """The pack's pose stream: vehicle → geo frame per record."""
+
+    times_ns: np.ndarray  # n i64
+    rotations: np.ndarray  # n × 3 × 3
+    positions: np.ndarray  # n × 3
+    quality: np.ndarray  # n u8
+    sigma: np.ndarray  # n × 6 f32
+
+
+@dataclass
+class FusedPoints:
+    positions: np.ndarray  # n × 3 f64, the pack's geo frame
+    colours: np.ndarray  # n × 3 u8
+    classes: np.ndarray  # n u8, Avis class ids
+    normals: np.ndarray  # n × 3
+
+
+def _single_stream(pack):
+    if len(pack.streams) != 1:
+        raise RecordingError(f"expected one stream in a pack file, found {len(pack.streams)}")
+    return pack.streams[0]
 
 
 def load_recording(directory: Path) -> Recording:
@@ -106,7 +196,9 @@ def load_recording(directory: Path) -> Recording:
             directory=directory, dataset=str(manifest["dataset"]), sequence=str(manifest["sequence"]),
             adapter=str(adapter), epoch=float(manifest["epoch"]), geo_frame=dict(manifest["geo_frame"]),
             frames=manifest.get("frames"), products=products, streams=dict(streams),
-            has_boxes="boxes" in manifest, has_pointcloud="pointcloud" in manifest)
+            has_boxes="boxes" in manifest, has_pointcloud="pointcloud" in manifest,
+            boxes_file=str((manifest.get("boxes") or {}).get("file", "boxes.avb")),
+            pointcloud_file=str((manifest.get("pointcloud") or {}).get("file", "pointcloud/tiles.avt")))
     except (KeyError, TypeError, AttributeError) as error:
         raise RecordingError(f"{manifest_path}: malformed manifest ({error!r})") from None
 
@@ -140,10 +232,13 @@ def _read_sensors(path: Path, streams: dict) -> dict[str, Sensor]:
         if stream is not None and stream not in streams:
             raise RecordingError(f"{path}: sensor {sensor_id} names stream {stream!r}, which the manifest doesn't list")
         channels = tuple(streams[stream].get("channels") or ()) if stream is not None else ()
+        extrinsics = entry.get("extrinsics") or {}
         sensors[sensor_id] = Sensor(
             id=str(sensor_id), kind=kind, stream=stream, model=entry.get("model"),
             time_source=str(entry.get("time_source", "unknown")), latency_s=float(entry.get("latency_s", 0.0)),
-            properties=dict(entry.get("properties") or {}), channels=channels)
+            properties=dict(entry.get("properties") or {}), channels=channels,
+            extrinsics=RigidTransform.from_quaternion(extrinsics.get("rotation", (1.0, 0.0, 0.0, 0.0)),
+                                                      extrinsics.get("translation", (0.0, 0.0, 0.0))))
     return sensors
 
 

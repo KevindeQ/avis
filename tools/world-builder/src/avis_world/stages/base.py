@@ -13,12 +13,16 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
+import logging
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from avis_world.plan import Plan
     from avis_world.recording import Recording
+
+
+logger = logging.getLogger("avis_world")
 
 
 class Mode(StrEnum):
@@ -59,13 +63,20 @@ RIG = Input("rig", "rig.yaml")
 
 @dataclass
 class BuildContext:
-    """What a build hands from stage to stage: the recording, the plan, and each stage's results by stage name."""
+    """What a build hands from stage to stage: the recording, the plan, each stage's results by stage name,
+    the settings each stage used (for the world's manifest, 04b §6.2) and the warnings it gave."""
 
     recording: Recording
-    plan: Plan
+    plan: Plan | None
     output: Path
     threads: int = 1
     results: dict[str, object] = field(default_factory=dict)
+    settings: dict[str, dict] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+
+    def warn(self, stage: str, message: str) -> None:
+        logger.warning("%s: %s", stage, message)
+        self.warnings.append(f"{stage}: {message}")
 
 
 class Stage(ABC):

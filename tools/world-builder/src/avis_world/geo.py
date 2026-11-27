@@ -231,6 +231,21 @@ def matrix_to_quaternion(rotation) -> np.ndarray:
     return result
 
 
+def slerp(first, second, fraction: float) -> np.ndarray:
+    """Spherical interpolation between unit quaternions ``(w, x, y, z)``, along the shorter arc."""
+    first = np.asarray(first, dtype=np.float64)
+    second = np.asarray(second, dtype=np.float64)
+    dot = float(np.dot(first, second))
+    if dot < 0.0:
+        second, dot = -second, -dot
+    if dot > 0.9995:
+        result = first + fraction * (second - first)
+    else:
+        angle = math.acos(dot)
+        result = (math.sin((1.0 - fraction) * angle) * first + math.sin(fraction * angle) * second) / math.sin(angle)
+    return result / np.linalg.norm(result)
+
+
 def rotation_angle_between(first: np.ndarray, second: np.ndarray) -> float:
     """The angle in radians of the rotation that takes ``first`` to ``second`` (both 3 × 3)."""
     relative = np.asarray(first).T @ np.asarray(second)

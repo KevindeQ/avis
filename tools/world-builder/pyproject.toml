@@ -8,13 +8,18 @@ version = "0.1.0"
 description = "Converts canonical recordings into Avis world asset packs"
 requires-python = ">=3.14"
 dependencies = [
+    "data-trace",
     "numpy>=2.3",
     "pyyaml>=6.0.3",
+    "scipy>=1.16",
     "xxhash>=3.5",
 ]
 
 [project.scripts]
 avis-world = "avis_world.cli:main"
+
+[tool.uv.sources]
+data-trace = { path = "../data-trace", editable = true }
 
 [tool.uv.build-backend]
 module-name = "avis_world"

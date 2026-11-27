@@ -75,10 +75,10 @@ def test_kitti360_provided_uses_every_provided_product(kitti360_provided, tmp_pa
     assert [str(i) for i in plan.stage("dynamic_removal").inputs] == ["boxes", "velodyne", "trajectory"]
     assert [sensor.id for sensor in plan.lidars] == ["velodyne"] and plan.ins.id == "oxts"
     assert not plan.warnings
-    assert sorted({stage.comes_with for stage in plan.pending}) == ["18.5", "18.6", "18.7"]
+    assert sorted({stage.comes_with for stage in plan.pending}) == ["18.6", "18.7"]
     text = format_plan(plan)
     assert "a caveat of poses" in text and "not used: sick" in text
-    assert "The plan is valid; building needs the stages of task 18.5, 18.6, 18.7" in text
+    assert "The plan is valid; building needs the stages of task 18.6, 18.7" in text
 
 
 def test_kitti360_provided_without_boxes_takes_the_fallbacks(kitti360_provided, tmp_path):
@@ -304,8 +304,8 @@ def test_ready_stages_run(tmp_path):
     assert context.results["time_sync"] == {"velodyne": 0.0, "sick": 0.0, "oxts": 0.0}
     assert set(context.results["calibration"]) == {"velodyne", "sick", "oxts"}
     assert context.results["deskew"] == "instantaneous"
-    with pytest.raises(NotImplementedError, match="comes with task 18.5"):
-        plan.stage("trajectory").make().run(context)
+    with pytest.raises(NotImplementedError, match="comes with task 18.6"):
+        plan.stage("surface").make().run(context)
 
 
 # --- the command line

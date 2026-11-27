@@ -24,7 +24,9 @@ from pathlib import Path
 
 import yaml
 
+from avis_world.class_table import load_class_table
 from avis_world.recording import Recording, Sensor, load_recording
+from avis_world.removal import movable_class_ids
 from avis_world.stages import STAGES, implementation, later
 from avis_world.stages.base import RIG, Input, Mode, Stage, channel, product, stage_output
 
@@ -449,6 +451,11 @@ class _Planner:
     def _dynamic_removal(self, plan: StagePlan) -> StagePlan:
         configuration = self.configuration.stage("dynamic_removal")
         mode, methods = configuration.mode, configuration.parameters["methods"]
+        try:
+            movable_class_ids(configuration.parameters["movable_classes"], load_class_table())
+        except ValueError as error:
+            plan.error = str(error)
+            return plan
         boxes = self.recording.product("boxes") is not None
         kept = []
         if mode == Mode.refine:
@@ -503,7 +510,8 @@ class _Planner:
         if mode is None:
             return plan
         if mode == Mode.provided:
-            self._use(plan, mode, "provided", (product("boxes"), stage_output("trajectory")))
+            movable = self.configuration.stage("dynamic_removal").parameters["movable_classes"]
+            self._use(plan, mode, "provided", (product("boxes"), stage_output("trajectory")), {"movable_classes": movable})
         elif configured == Mode.auto and implementation("actors", "compute") is None:
             plan.mode = Mode.compute
             plan.fallbacks[-1] = f"auto: no boxes provided, and a detector and tracker come with {later('actors', 'compute')}: no actors"
