@@ -29,13 +29,13 @@ from avis_world.recording import Recording, Sensor, load_recording
 from avis_world.removal import movable_class_ids
 from avis_world.stages import STAGES, implementation, later
 from avis_world.stages.base import RIG, Input, Mode, Stage, channel, product, stage_output
+from avis_world.surface import DEFAULT_VOXEL
 
 CONFIGURATION_VERSION = 1
 MODES = (Mode.provided, Mode.refine, Mode.compute, Mode.auto)
 REMOVAL_METHODS = ("boxes", "free_space", "segmenter")
 POINT_TIMES = ("time_offset", "azimuth", "instantaneous")  # best first (04b §2.5)
 SURFACE_METHODS = ("tsdf", "poisson")
-DEFAULT_VOXEL = {"near": 0.05, "middle": 0.08, "far": 0.16}  # 04b §6.2
 
 # Per stage: the modes it accepts and the parameters it knows; textures is a switch (``appearance.textures``)
 _STAGE_KEYS: dict[str, tuple[tuple[Mode, ...], tuple[str, ...]]] = {

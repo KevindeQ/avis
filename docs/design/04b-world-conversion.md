@@ -117,6 +117,8 @@ The static world contains only what stays. **Anything of a movable class is remo
 ### 6.1 Method
 **TSDF fusion per tile, then marching cubes** (D-252), because it yields triangles that serve ground, contacts, lidar simulation and the Workbench with one representation, it carves free space for free, and it's tile-friendly. Screened Poisson is an option for areas with sparse lidar. Splats or radiance fields are never the base.
 
+From provided fused points (milestone 1), which have no rays, the TSDF is built from **oriented points**: each point's normal is turned towards the nearest sensor position, which also gives its `r` and `θ`; the points are merged per voxel and each merged point writes `n · (c − p)` to the voxels within the truncation distance along its normal and 1.5 voxels beside it. The grid is the anchor frame's, so tiles of one anchor and voxel size share it, and every sum runs in a fixed order: a voxel seen by the same points has the same value in both tiles. Marching cubes (scikit-image's) runs per block over the voxels seen; vertices are placed from the voxel values by the tool's own `f64` arithmetic.
+
 ### 6.2 Adaptive voxels and settings
 Each leaf tile has **one** voxel size, chosen by its distance from the nearest recorded trajectory of any drive fused into the cell:
 
@@ -127,12 +129,12 @@ Each leaf tile has **one** voxel size, chosen by its distance from the nearest r
 | Far | beyond 40 m | 0.16 m |
 
 - **Seams between bands are zipped**: each side's border vertices are inserted into the other side's border edges, so no T-junctions open; with locked borders this holds at every LOD.
-- Starting values, tuned on the first world and recorded in the manifest: truncation 3 voxels; weights 1/r² and cos θ; a face kept only if seen in at least 2 sweeps; carving needs at least 3 rays from at least 2 sweeps.
+- Starting values, tuned on the first world and recorded in the manifest: truncation 3 voxels; weights 1/r² and cos θ; a face kept only if seen in at least 2 sweeps (a sweep sees a face when it has a kept return within about one truncation distance of it); carving needs at least 3 rays from at least 2 sweeps; a tile is reconstructed from the points within 5 m of it (a parked car's length, so a hole under a car across a border is filled alike on both sides).
 - **Simplification**: quadric error, keeping border vertices, class boundaries and sharp edges (dihedral above 30°, which keeps kerbs); LOD budgets start at about 25 %, 6 % and 2 % of the full-detail triangles for levels 19, 18 and 17.
 
 ### 6.3 What "solid" means per use
 - **Lidar**: consistent normals and no doubled walls; a closed surface isn't required.
-- **Ground and contacts**: a continuous ground surface with correct flags: no holes, no steps at tile borders, no spikes from leftovers; kerbs stay kerbs. Holes in the road, including the patches under removed parked cars, are filled with a **Delaunay triangulation** of the hole's border on a plane or low-order surface fitted to the surrounding ground; the fill takes the surrounding class and is flagged `filled` (D-253).
+- **Ground and contacts**: a continuous ground surface with correct flags: no holes, no steps at tile borders, no spikes from leftovers; kerbs stay kerbs. Holes in the road, including the patches under removed parked cars, are filled with a **Delaunay triangulation** of the hole's border on a plane or low-order surface fitted to the surrounding ground; the fill takes the surrounding class and is flagged `filled` (D-253). A hole is a closed border loop that winds clockwise seen from above, of at most 50 m², whose surrounding faces are mostly within the slope limit and fit a plane within it (RMS under 0.1 m); the fill is a constrained Delaunay triangulation of the loop's own vertices, so it meets the mesh around it without T-junctions.
 - **Cameras**: small holes in facades and objects (up to `small_hole_area`, default 1 m², recorded in the manifest) are filled with Poisson patches coloured from the neighbouring texture and flagged `filled`; larger gaps stay open for the backdrop ([04a §8](04a-mesh-world.md#8-appearance), D-271).
 
 ## 7. Tiling
