@@ -317,10 +317,13 @@ One configuration per concern: each private subsystem receives only its own part
 ```cpp
 namespace avis::rhi
 {
+    enum class adapter_preference : std::uint8_t { high_performance, prefer_raytracing };   // §4.5
+
     struct adapter_configuration
     {
         std::optional<adapter_luid> adapter;   // the Workbench passes Qt's adapter LUID
         bool allow_software_adapter = false;   // WARP (tests)
+        adapter_preference preference = adapter_preference::high_performance;   // ignored when adapter is set
     };
 
     struct debug_configuration
@@ -346,6 +349,7 @@ namespace avis::rhi
         adapter_configuration adapter;
         debug_configuration debug;
         descriptor_heap_configuration descriptor_heaps;
+        bool require_raytracing = false;       // the gate also requires ray tracing tier 1.1 (§4.4, 19 §2)
     };
 }
 ```
@@ -629,7 +633,7 @@ namespace avis::rhi::detail
 | Typed UAV loads | `D3D12_OPTIONS::TypedUAVLoadAdditionalFormats` | `TRUE` (R16G16B16A16_FLOAT / R11G11B10 UAV loads in TAA and lighting) |
 | Interfaces | `QueryInterface` | `ID3D12Device10`, `ID3D12GraphicsCommandList7` |
 
-**Ray tracing** (DXR 1.1 inline ray queries) is an optional capability that an application can make required with `require_raytracing`; the World does, the Workbench doesn't. Acceleration structures and their builds are a separate view, `rhi::ray_tracing` ([19](19-rhi-ray-tracing.md)).
+**Ray tracing** (DXR 1.1 inline ray queries) is an optional capability that an application can make required with `require_raytracing`: the gate then adds the row `D3D12_OPTIONS5::RaytracingTier` ≥ `TIER_1_1`. Neither the World nor the Workbench sets it: the World reads the tier after `create` and refuses loads without it ([19 §1](19-rhi-ray-tracing.md#1-principles)). Acceleration structures and their builds are a separate view, `rhi::ray_tracing` ([19](19-rhi-ray-tracing.md)).
 
 Optional capabilities are recorded in `hardware_capabilities` (§4.2): `raytracing` ([19 §2](19-rhi-ray-tracing.md#2-feature-check)), copy-queue timestamps (`D3D12_OPTIONS3::CopyQueueTimestampQueriesSupported`), wave lane counts and the timestamp frequency. The VRAM budget is queried with `local_memory_budget()` (§4.2). The checks are a free function, `check_capabilities`, run for each adapter candidate (§20.3.2).
 
@@ -639,6 +643,8 @@ Optional capabilities are recorded in `hardware_capabilities` (§4.2): `raytraci
 3. WARP only if `allow_software_adapter` is set, after the hardware adapters.
 
 The `adapter_selector` (§20.3.2) tries the candidates in this order and keeps every candidate's rejection reason for the failure message.
+
+With `adapter_preference::prefer_raytracing` (the World's `gpu.adapter: auto`, [19 §1](19-rhi-ray-tracing.md#1-principles)) and no LUID, the selector takes the first candidate that passes with ray tracing tier 1.1, and only if none has it the first that passes. A candidate that passes without the tier isn't a rejection. The info log names the chosen adapter with its tier.
 
 ### 4.6 COM object lifetime
 Every DirectX 12 and DXGI object is a COM interface. **All of them are owned through the existing `avis::rhi::com_ptr<T>`**, private in `lib/avis/rhi/d3d12/com_ptr.h` (D-85): devices, queues, fences, command allocators and lists, heaps, resources, PSOs, root and command signatures, debug and info-queue interfaces, and the DXGI factory and adapter.

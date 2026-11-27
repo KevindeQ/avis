@@ -46,6 +46,13 @@ namespace avis::rhi
 
 The World reports the result in `world_describe.gpu` ([02 §5.2](02-communication.md#52-world_describe)).
 
+**As implemented** (task 17.1):
+- **The field** is `hardware_capabilities::raytracing`, of type `raytracing_tier` (with `to_string`), filled by the gate for every adapter whether or not ray tracing is required. A failed `D3D12_OPTIONS5` query is `none`.
+- **The interfaces** need no query: `static_assert`s check that `ID3D12Device10` derives from `ID3D12Device5` and `ID3D12GraphicsCommandList7` from `…List4`.
+- **The gate's row:** with `require_raytracing`, a tier below 1.1 fails the candidate with `capability gate: raytracing tier requires tier 1.1, the adapter reports <tier>`. The selector's failure message lists each candidate with that reason.
+- **The preference** is `adapter_configuration::preference` (`high_performance` by default, or `prefer_raytracing`); 09 §4.5 has the rule.
+- **WARP:** the WARP of Windows 11 build 26300 reports tier 1.1, as do both AMD adapters of the development machine. So WARP doesn't stop `require_raytracing`, and the `[raytracing]` tests may run on WARP in CI; whether its inline queries give the same hits is for task 17.4 to find out.
+
 ## 3. Acceleration structures
 
 ```cpp

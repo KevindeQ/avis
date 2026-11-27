@@ -7,7 +7,7 @@
 | Namespace | `avis::rhi` (public), `avis::rhi::d3d12` (private), `avis::graphics` (the render-graph resource kind) |
 | New public headers | `include/avis/rhi/ray_tracing.h` |
 | New sources | `lib/avis/rhi/ray_tracing.cpp`, `lib/avis/rhi/d3d12/acceleration_structures.{h,cpp}` |
-| Changed | `include/avis/rhi/render_hardware_interface.h` (`hardware_capabilities::raytracing`), `include/avis/rhi/configuration.h` (`require_raytracing`, adapter preference), `include/avis/rhi/command_list.h` (`build`, `compact`, `write_compacted_size` on compute and graphics recorders), the capability gate and adapter selection, `include/avis/graphics/render_pass_builder.h` and the render-graph compiler (acceleration structures as a resource kind) |
+| Changed | `include/avis/rhi/render_hardware_interface.h` (`raytracing_tier`, `hardware_capabilities::raytracing`), `include/avis/rhi/configuration.h` (`require_raytracing`, `adapter_preference`), `lib/avis/rhi/d3d12/capability_gate.*`, `adapter_selector.*`, `device.*` and `device_state.cpp` (17.1), `include/avis/rhi/command_list.h` (`build`, `compact`, `write_compacted_size` on compute and graphics recorders), the capability gate and adapter selection, `include/avis/graphics/render_pass_builder.h` and the render-graph compiler (acceleration structures as a resource kind) |
 | Tests | `tests/test_rhi_ray_tracing.cpp`, `test_rhi_ray_tracing_repeatability.cpp`, `test_render_graph_acceleration_structures.cpp`; test shaders `tests/shaders/ray_query_test.cs.hlsl` |
 | Prerequisites | [Task 6](06-rhi.md) (the RHI: views, handles, bindless, recorders, deferred release, capability gate), [Task 8](08-graphics-shaders-and-pipelines.md) (`avis_add_shaders`, shader library, pipeline cache for the test shaders), [Task 9](09-render-graph.md) (the render graph, for 17.5). 17.6's repeatability test needs the synthetic test world ([task 18.9](18-world-builder.md)) and the tile loader ([task 16.6](16-geo-and-world-assets.md)). |
 
@@ -35,12 +35,28 @@ flowchart LR
 ## 17.1 Capability and adapter preference
 19 §1, §2.
 
-- [ ] `rhi::raytracing_tier { none, tier_1_0, tier_1_1 }` and `hardware_capabilities::raytracing`, read from `D3D12_OPTIONS5::RaytracingTier` in `check_capabilities`.
-- [ ] `render_hardware_interface_configuration::require_raytracing` (default `false`): when set, the capability gate requires tier 1.1 and adapter selection skips adapters without it; `create` fails with `unsupported_hardware` naming the missing feature.
-- [ ] `adapter_preference::prefer_raytracing` for `gpu.adapter: auto` (19 §1): the World doesn't *require* ray tracing (it reports a missing tier in `describe` and refuses loads instead, 05 §4), but prefers an adapter that has it.
-- [ ] The interfaces needed (`ID3D12Device5`, `ID3D12GraphicsCommandList4`) are already covered by the RHI's `ID3D12Device10` / `…List7`; a debug check confirms them.
+- [x] `rhi::raytracing_tier { none, tier_1_0, tier_1_1 }` and `hardware_capabilities::raytracing`, read from `D3D12_OPTIONS5::RaytracingTier` in `check_capabilities`.
+
+  *As implemented:* in `render_hardware_interface.h`, with `to_string` (`"none"`, `"tier 1.0"`, `"tier 1.1"`); `tier_1_1` also stands for later tiers. `d3d12::query_raytracing_tier(device)` reads it, `none` when the query fails, and the gate records it for every candidate.
+- [x] `render_hardware_interface_configuration::require_raytracing` (default `false`): when set, the capability gate requires tier 1.1 and adapter selection skips adapters without it; `create` fails with `unsupported_hardware` naming the missing feature.
+
+  *As implemented:* the flag goes through `device::create` to `adapter_selector`, which passes it to `check_capabilities` for each candidate. The row is a pure function, `d3d12::check_raytracing_tier(reported, required)`, run after the required checks, and fails with `capability gate: raytracing tier requires tier 1.1, the adapter reports <tier>`. When every candidate fails, the selector's message lists each with its reason, as before.
+- [x] `adapter_preference::prefer_raytracing` for `gpu.adapter: auto` (19 §1): the World doesn't *require* ray tracing (it reports a missing tier in `describe` and refuses loads instead, 05 §4), but prefers an adapter that has it.
+
+  *As implemented:* `adapter_configuration::preference`, `high_performance` by default, so nothing changes for the Workbench. With `prefer_raytracing` and no LUID, `select()` keeps the first adapter that passes without tier 1.1 as a fallback and goes on trying the rest. It takes the first that has the tier, or the fallback if none has it. A fallback isn't a rejection. With a LUID there's one candidate, so the preference changes nothing. The info log now names the tier of the chosen adapter, and says when it was preferred or why there was no choice.
+- [x] The interfaces needed (`ID3D12Device5`, `ID3D12GraphicsCommandList4`) are already covered by the RHI's `ID3D12Device10` / `…List7`; a debug check confirms them.
+
+  *As implemented:* two `static_assert`s in `capability_gate.cpp` (`std::is_base_of_v`), so it's checked at compile time in every build rather than in debug builds at run time.
 
 **Tests:** the capability is reported on the development GPU (tier 1.1) and is `none` on WARP; `require_raytracing` on WARP fails with `unsupported_hardware` naming the tier; without it, WARP creates as before.
+
+*As implemented:* `tests/test_rhi_ray_tracing.cpp`, 6 test cases. **WARP reports tier 1.1** on this machine (Windows 11 build 26300), like both AMD adapters (Radeon RX 7800 XT and the integrated Radeon), so the plan's WARP refusal can't happen here. The tests work from what each adapter reports, found by running each one through the gate alone by its LUID:
+- **Names and defaults** (`[rhi][unit]`): the tier names, and that nothing is required or preferred by default.
+- **The gate's row** (`[rhi][unit]`): passes for any tier when not required and for tier 1.1 when required; `none` and tier 1.0 are refused with the exact message.
+- **Every adapter's tier:** each passes the gate and its tier goes to the log; what `create` reports equals the gate's reading.
+- **`require_raytracing`:** an adapter without the tier (skipped when every adapter has it, as here) fails through the selector and through `create`, and creates as before without the flag. Without a LUID, selection takes the first adapter with the tier, every adapter tried before it rejected for the tier.
+- **`prefer_raytracing`:** the selector picks the first adapter with tier 1.1, or else the first that passes, with no rejections. Without the preference it's the first that passes, and a configured LUID wins over the preference. Through `create`, the log names the tier (skipped under `AVIS_TEST_ADAPTER=warp`).
+- **The development GPU** (`[rhi][raytracing]`): a hardware adapter with tier 1.1 creates with `require_raytracing`; skipped without one.
 
 ## 17.2 The `ray_tracing` view and acceleration-structure handles
 19 §3.
@@ -94,6 +110,6 @@ flowchart LR
 - The repeatability test passes on the development GPU and driver.
 
 ## Open points
-- **CI without DXR.** WARP doesn't support tier 1.1, so `[raytracing]` tests skip on hosted CI and run on the developer's machine (D-303), like the World's GPU tests.
+- **CI without DXR.** WARP doesn't support tier 1.1, so `[raytracing]` tests skip on hosted CI and run on the developer's machine (D-303), like the World's GPU tests. *Found in 17.1:* the WARP of Windows 11 build 26300 reports tier 1.1. If 17.4's queries give the expected hits on WARP, the `[raytracing]` tests can run in CI after all, on a runner whose Windows has that WARP.
 - **Compaction policy.** The RHI offers compaction; whether the World compacts tile BLASes (built once at load) is task 19's choice. Recommended: compact tile BLASes, not the per-step TLAS.
 - **Graphics-queue builds.** 19 §3 puts builds on compute and graphics recorders. The World uses the compute queue; the graphics recorder is for a later camera path that may build on the same queue it renders on.

@@ -7,9 +7,14 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace avis::rhi::d3d12
 {
+    // DXR's interfaces (19 §2) come with the ones the RHI already requires
+    static_assert(std::is_base_of_v<ID3D12Device5, device_interface>);
+    static_assert(std::is_base_of_v<ID3D12GraphicsCommandList4, graphics_list_interface>);
+
     namespace
     {
         avis::error
@@ -27,7 +32,35 @@ namespace avis::rhi::d3d12
         }
     } // namespace
 
-    result<void> check_capabilities(device_interface& device, hardware_capabilities& capabilities)
+    raytracing_tier query_raytracing_tier(device_interface& device) noexcept
+    {
+        D3D12_FEATURE_DATA_D3D12_OPTIONS5 options5{};
+        if (FAILED(device.CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options5, sizeof(options5))))
+        {
+            return raytracing_tier::none;
+        }
+        if (options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1)
+        {
+            return raytracing_tier::tier_1_1;
+        }
+        if (options5.RaytracingTier >= D3D12_RAYTRACING_TIER_1_0)
+        {
+            return raytracing_tier::tier_1_0;
+        }
+        return raytracing_tier::none;
+    }
+
+    result<void> check_raytracing_tier(const raytracing_tier reported, const bool required)
+    {
+        if (required && reported < raytracing_tier::tier_1_1)
+        {
+            return std::unexpected(rejected("raytracing tier", "tier 1.1", to_string(reported)));
+        }
+        return {};
+    }
+
+    result<void>
+        check_capabilities(device_interface& device, hardware_capabilities& capabilities, const bool require_raytracing)
     {
         D3D12_FEATURE_DATA_SHADER_MODEL shader_model{ D3D_SHADER_MODEL_6_6 };
         if (FAILED(device.CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shader_model, sizeof(shader_model))) ||
@@ -75,6 +108,14 @@ namespace avis::rhi::d3d12
         {
             return std::unexpected(rejected("interfaces", "ID3D12GraphicsCommandList7", "no support"));
         }
+
+        // Ray tracing: optional unless required (19 §2)
+        const raytracing_tier raytracing = query_raytracing_tier(device);
+        if (auto passed = check_raytracing_tier(raytracing, require_raytracing); !passed)
+        {
+            return passed;
+        }
+        capabilities.raytracing = raytracing;
 
         // Optional capabilities
         D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1{};

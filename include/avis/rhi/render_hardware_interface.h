@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace avis::rhi
 {
@@ -18,6 +19,16 @@ namespace avis::rhi
     {
         class device_state; // lib/avis/rhi/d3d12/device_state.h
     } // namespace d3d12
+
+    // DXR support (docs/design/19-rhi-ray-tracing.md §2); inline ray queries need tier_1_1
+    enum class raytracing_tier : std::uint8_t
+    {
+        none,
+        tier_1_0,
+        tier_1_1 // or later
+    };
+
+    std::string_view to_string(raytracing_tier tier) noexcept;
 
     struct hardware_capabilities
     {
@@ -31,6 +42,7 @@ namespace avis::rhi
         std::uint32_t minimum_wave_lane_count = 0; // D3D12_OPTIONS1
         std::uint32_t maximum_wave_lane_count = 0;
         std::uint64_t timestamp_frequency = 0; // graphics queue ticks per second; per queue: queue::timestamp_frequency
+        rhi::raytracing_tier raytracing = rhi::raytracing_tier::none; // D3D12_OPTIONS5::RaytracingTier
     };
 
     // Local (dedicated) video memory, from IDXGIAdapter3::QueryVideoMemoryInfo

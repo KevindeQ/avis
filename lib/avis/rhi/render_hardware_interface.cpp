@@ -80,6 +80,20 @@ namespace avis::rhi
         return std::unique_ptr<render_hardware_interface>{ new render_hardware_interface{ std::move(*state) } };
     }
 
+    std::string_view to_string(const raytracing_tier tier) noexcept
+    {
+        switch (tier)
+        {
+        case raytracing_tier::none:
+            return "none";
+        case raytracing_tier::tier_1_0:
+            return "tier 1.0";
+        case raytracing_tier::tier_1_1:
+            return "tier 1.1";
+        }
+        return "unknown";
+    }
+
     render_hardware_interface::render_hardware_interface(std::unique_ptr<d3d12::device_state> state) noexcept :
         state_{ std::move(state) }
     {}

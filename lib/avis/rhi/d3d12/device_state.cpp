@@ -12,7 +12,7 @@ namespace avis::rhi::d3d12
     {
         std::unique_ptr<device_state> state{ new device_state };
 
-        auto created_device = device::create(configuration.adapter, configuration.debug);
+        auto created_device = device::create(configuration.adapter, configuration.debug, configuration.require_raytracing);
         if (!created_device)
         {
             return std::unexpected(std::move(created_device.error()));

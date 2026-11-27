@@ -28,7 +28,7 @@ namespace avis::rhi::d3d12
     public:
         // Steps 2–8 of §20.3.2 (step 5 through an adapter_selector); on failure nothing is left behind
         static result<std::unique_ptr<device>>
-            create(const adapter_configuration& adapter, const debug_configuration& debug);
+            create(const adapter_configuration& adapter, const debug_configuration& debug, bool require_raytracing);
 
         // Detaches the info-queue callback; reports live objects in debug builds
         ~device();

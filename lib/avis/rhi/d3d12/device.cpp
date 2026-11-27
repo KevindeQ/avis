@@ -35,8 +35,8 @@ namespace avis::rhi::d3d12
         return version.dwBuildNumber;
     }
 
-    result<std::unique_ptr<device>>
-        device::create(const adapter_configuration& adapter, const debug_configuration& debug)
+    result<std::unique_ptr<device>> device::create(
+        const adapter_configuration& adapter, const debug_configuration& debug, const bool require_raytracing)
     {
         // Step 2: the OS
         const std::uint32_t build = windows_build();
@@ -76,7 +76,7 @@ namespace avis::rhi::d3d12
         }
 
         // Steps 5–7: adapter, device, capability gate
-        adapter_selector selector{ *created->factory_.get(), adapter };
+        adapter_selector selector{ *created->factory_.get(), adapter, require_raytracing };
         auto selected = selector.select();
         if (!selected)
         {

@@ -48,7 +48,10 @@ namespace avis::rhi::d3d12
     class adapter_selector
     {
     public:
-        adapter_selector(factory_interface& factory, const adapter_configuration& configuration);
+        // require_raytracing adds the ray-tracing row to every candidate's gate
+        // (render_hardware_interface_configuration)
+        adapter_selector(
+            factory_interface& factory, const adapter_configuration& configuration, bool require_raytracing = false);
 
         adapter_selector(const adapter_selector&) = delete;
         adapter_selector& operator=(const adapter_selector&) = delete;
@@ -61,8 +64,9 @@ namespace avis::rhi::d3d12
         result<std::vector<adapter_candidate>> enumerate() const;
 
         // Tries each candidate: create the device, query device_interface, check_capabilities. Returns the first
-        // that passes. On failure: adapter_not_found (no candidates) or unsupported_hardware, whose message lists
-        // every candidate with its rejection reason. The info log names the chosen adapter.
+        // that passes; with adapter_preference::prefer_raytracing, the first that passes with tier 1.1, else the
+        // first that passes. On failure: adapter_not_found (no candidates) or unsupported_hardware, whose message
+        // lists every candidate with its rejection reason. The info log names the chosen adapter.
         result<selected_adapter> select();
 
         // Every candidate rejected by the last select(), in the order tried
@@ -74,6 +78,7 @@ namespace avis::rhi::d3d12
 
         factory_interface& factory_;
         adapter_configuration configuration_;
+        bool require_raytracing_ = false;
         std::vector<adapter_rejection> rejections_;
     };
 } // namespace avis::rhi::d3d12

@@ -157,6 +157,7 @@ target_sources(AVIS_TESTS
 		test_rhi_lifetime.cpp
 		test_rhi_pipelines.cpp
 		test_rhi_public_headers.cpp
+		test_rhi_ray_tracing.cpp
 		test_rhi_resources.cpp
 		test_rhi_sharing.cpp
 		test_rhi_slot_map.cpp

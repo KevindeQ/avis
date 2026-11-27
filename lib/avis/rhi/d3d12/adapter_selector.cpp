@@ -7,6 +7,8 @@
 #include "avis/rhi/error.h"
 
 #include <format>
+#include <optional>
+#include <string_view>
 #include <utility>
 
 namespace avis::rhi::d3d12
@@ -39,9 +41,11 @@ namespace avis::rhi::d3d12
         }
     } // namespace
 
-    adapter_selector::adapter_selector(factory_interface& factory, const adapter_configuration& configuration) :
+    adapter_selector::adapter_selector(
+        factory_interface& factory, const adapter_configuration& configuration, const bool require_raytracing) :
         factory_{ factory },
-        configuration_{ configuration }
+        configuration_{ configuration },
+        require_raytracing_{ require_raytracing }
     {}
 
     result<std::vector<adapter_candidate>> adapter_selector::enumerate() const
@@ -132,20 +136,46 @@ namespace avis::rhi::d3d12
                         "no hardware adapter found (software adapters are not allowed)"));
         }
 
+        // With prefer_raytracing, the first adapter that passes without tier 1.1 waits here while later ones are
+        // tried; a configured LUID gives one candidate, so the preference changes nothing there
+        const bool prefer_raytracing =
+            configuration_.preference == adapter_preference::prefer_raytracing && !configuration_.adapter.has_value();
+        std::optional<selected_adapter> fallback;
+
+        const auto chosen = [](const selected_adapter& adapter, const std::string_view why)
+        {
+            log::get("rhi")->info(
+                "using adapter '{}' (LUID {}{}, ray tracing {}){}",
+                adapter.capabilities.adapter_name,
+                luid_text(adapter.capabilities.luid),
+                adapter.capabilities.software_adapter ? ", software" : "",
+                to_string(adapter.capabilities.raytracing),
+                why);
+        };
+
         for (auto& candidate : *candidates)
         {
             auto selected = try_candidate(candidate);
-            if (selected)
+            if (!selected)
             {
-                log::get("rhi")->info(
-                    "using adapter '{}' (LUID {}{})",
-                    candidate.name,
-                    luid_text(candidate.luid),
-                    candidate.software ? ", software" : "");
+                log::get("rhi")->info("adapter '{}' rejected: {}", candidate.name, selected.error().message);
+                rejections_.push_back({ std::move(candidate), std::move(selected.error()) });
+                continue;
+            }
+            if (!prefer_raytracing || selected->capabilities.raytracing == raytracing_tier::tier_1_1)
+            {
+                chosen(*selected, fallback ? ", preferred for ray tracing" : "");
                 return selected;
             }
-            log::get("rhi")->info("adapter '{}' rejected: {}", candidate.name, selected.error().message);
-            rejections_.push_back({ std::move(candidate), std::move(selected.error()) });
+            if (!fallback)
+            {
+                fallback = std::move(*selected);
+            }
+        }
+        if (fallback)
+        {
+            chosen(*fallback, ": no adapter has ray tracing tier 1.1");
+            return std::move(*fallback);
         }
         return std::unexpected(failure());
     }
@@ -182,7 +212,8 @@ namespace avis::rhi::d3d12
         selected.capabilities.dedicated_video_memory = candidate.dedicated_video_memory;
         selected.capabilities.software_adapter = candidate.software;
 
-        if (auto passed = check_capabilities(*selected.device.get(), selected.capabilities); !passed)
+        if (auto passed = check_capabilities(*selected.device.get(), selected.capabilities, require_raytracing_);
+            !passed)
         {
             return std::unexpected(std::move(passed.error()));
         }
