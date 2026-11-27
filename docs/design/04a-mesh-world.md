@@ -106,6 +106,7 @@ Decided in D-251:
 - Each level-20 tile stores its triangles in its **anchor cell's frame**: an `f64` tile origin, `f32` vertices relative to it. LODs (levels 17 to 19) are merged and simplified children, in the same anchor frame.
 - **Cutting**: each tile edge is the **vertical plane** through its two corners that contains the up direction at the edge's midpoint (over 25 m a parallel differs from that straight line by about 0.01 mm). Corners are computed once, in `f64` ECEF, from the cell id, so neighbours' shared edges match in any frame. The same rule decides which tile owns a point on a border.
 - Border vertices are snapped to their edge, **never moved or removed by simplification**, and welded at load, so every LOD of a tile meets its neighbours without cracks or skirts.
+- **Welding at load** (task 16.6, `world_asset::weld_borders`): a border vertex is one within 1 mm of one of its tile's border planes, found in ECEF. Neighbouring tiles of the same level (sharing an edge or a corner) match each border vertex to the nearest of the neighbour's on that edge or corner. Matches within 1 mm take the value of the copy in the tile with the lowest id; the others are reported as data warnings and left where they are.
 
 ## 4. `avis::geo`
 
@@ -189,12 +190,20 @@ Decided in D-256:
     - **Tiles and LODs:** an entry's tile is the cell its mesh covers, and its LOD is that cell's level (17–20). Every tile lies in one anchor cell, whose frame it's stored in.
     - **Versions:** the file may hold several cell versions of a tile; the reader answers only for the version the manifest pins for the tile's anchor. An anchor the manifest doesn't pin is refused.
     - **Growing:** a newer minor version may make the header or the entries longer (their sizes are in the header); readers skip what they don't know.
+  - **A tile's glTF** (task 16.6): positions are relative to the entry's tile origin, in the anchor frame's axes as glTF's y up (glTF `(x, y, z)` is anchor `(x, −z, y)`). Every mesh node of the file is part of the tile, with its transform, in node and then primitive order; each primitive has triangles and `AVIS_face_attributes`. The loader checks the file's xxh3 against the entry before parsing it.
 - **Manifest**: `format_version {major, minor}`, `world_id`, name, licence, the datum and the recordings' epochs, the drives (id, recording id (the directory of its sequence pack under the World's dataset roots, [04 §4.1](04-scenario-and-dataset.md#41-layout)), time window, sun position, and which is the **main drive**), the pinned **cell version** per anchor cell, capabilities (`recorded_actors`, `stationary_actors`, `semantics`, `textures`, `reflectivity`), the class table version, the reconstruction settings, per-tile quality, the tool version, configuration and `uv` lock-file hash. The schema is in [appendix B](#appendix-b-manifestyaml) (fixed by task 16.5).
 - A scenario pins its world by **id and manifest hash** ([04 §2.3](04-scenario-and-dataset.md#23-world-setup)): xxh3 over the bytes of `manifest.yaml`.
 - **The catalogue:** the World scans each of its `worlds.roots` ([01 §7](01-system-architecture.md#7-configuration)) for directories with a `manifest.yaml` and opens each as a pack. A pack it can't use (an unknown major version, a broken index, a world id another root already serves) is listed with the reason, not skipped silently.
 
 ### 6.3 Tile payloads
 **Tile payloads** for hosts ([02a §7.2](02a-world-host-protocol.md#72-tile-fetch-by-key)) are **derived** from a stored tile, never stored: converted to z up in the anchor frame, laid out as positions, indices and the per-face arrays, filtered by class and LOD. The derivation is pure and deterministic, so a payload is content-addressed by the stored tile's hash plus filter and LOD, and every run gets the same bytes.
+
+As implemented (task 16.6, `world_asset::derive_tile_payload`): the bytes are the `tile_payload` message body (02a §7.2). The LOD is the stored tile's.
+- **Filters**, with each face's slope from its winding:
+  - `ground` keeps ground-class faces, and `unknown` ones, at most the slope limit steep (§5);
+  - `drivable` keeps drivable-class faces at most the slope limit steep;
+  - `obstacle` keeps every face that isn't ground, and `all` every face.
+- **Layout:** the faces that pass in the tile's order, and only the vertices they use, in the tile's order, with the indices renumbered. Normals are always present.
 
 ### 6.4 Versions
 - The pack and its manifest carry a **format version**: append-only changes keep the major version, and readers refuse an unknown major.

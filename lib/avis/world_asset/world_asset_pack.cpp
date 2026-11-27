@@ -4,7 +4,10 @@
 #include "avis/world_asset/error.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
+#include <iterator>
+#include <limits>
 #include <system_error>
 #include <utility>
 
@@ -218,5 +221,58 @@ namespace avis::world_asset
             }
         }
         return scan;
+    }
+
+    scene::aabb world_bounds(const world_asset_pack& pack, const geo::run_frame& frame)
+    {
+        // The f32 just below (above) an f64, so the box never shrinks in the rounding
+        const auto down = [](const double value)
+        {
+            const auto rounded = static_cast<float>(value);
+            return static_cast<double>(rounded) > value ?
+                       std::nextafter(rounded, -std::numeric_limits<float>::infinity()) :
+                       rounded;
+        };
+        const auto up = [](const double value)
+        {
+            const auto rounded = static_cast<float>(value);
+            return static_cast<double>(rounded) < value ?
+                       std::nextafter(rounded, std::numeric_limits<float>::infinity()) :
+                       rounded;
+        };
+
+        std::vector<std::pair<geo::cell_id, geo::rigid_transform>> transforms; // per anchor, few
+        Eigen::Vector3d minimum = Eigen::Vector3d::Constant(std::numeric_limits<double>::infinity());
+        Eigen::Vector3d maximum = Eigen::Vector3d::Constant(-std::numeric_limits<double>::infinity());
+        const tile_index& index = pack.index();
+        for (std::size_t at = 0; at < index.size(); ++at)
+        {
+            const tile_entry entry = index.at(at);
+            auto transform = std::ranges::find(transforms, entry.anchor, &decltype(transforms)::value_type::first);
+            if (transform == transforms.end())
+            {
+                transforms.emplace_back(entry.anchor, geo::anchor_to_run(entry.anchor, frame.anchor));
+                transform = std::prev(transforms.end());
+            }
+            const Eigen::Vector3d low = entry.origin + entry.aabb_min.cast<double>();
+            const Eigen::Vector3d high = entry.origin + entry.aabb_max.cast<double>();
+            for (int corner = 0; corner < 8; ++corner)
+            {
+                const Eigen::Vector3d point{ (corner & 1) != 0 ? high.x() : low.x(),
+                                             (corner & 2) != 0 ? high.y() : low.y(),
+                                             (corner & 4) != 0 ? high.z() : low.z() };
+                const Eigen::Vector3d in_run = transform->second.apply(point);
+                minimum = minimum.cwiseMin(in_run);
+                maximum = maximum.cwiseMax(in_run);
+            }
+        }
+
+        scene::aabb bounds;
+        if (index.size() != 0)
+        {
+            bounds.minimum = { down(minimum.x()), down(minimum.y()), down(minimum.z()) };
+            bounds.maximum = { up(maximum.x()), up(maximum.y()), up(maximum.z()) };
+        }
+        return bounds;
     }
 } // namespace avis::world_asset

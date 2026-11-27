@@ -562,11 +562,13 @@ namespace avis::scene::detail
         gltf_load_operation& owner,
         asset_cache& cache,
         std::filesystem::path path,
-        gltf_extension_handlers handlers) :
+        gltf_extension_handlers handlers,
+        const std::optional<std::uint64_t> expected_hash) :
         owner{ &owner },
         cache{ &cache },
         path{ std::move(path) },
-        handlers{ std::move(handlers) }
+        handlers{ std::move(handlers) },
+        expected_hash{ expected_hash }
     {}
 
     void gltf_load_core::begin() noexcept
@@ -841,8 +843,17 @@ namespace avis::scene::detail
             names += name;
             names += '\n';
         }
-        const std::uint64_t seed = names.empty() ? 0 : XXH3_64bits(names.data(), names.size());
-        hash = XXH3_64bits_withSeed(file.data(), file.size(), seed);
+        file_hash = XXH3_64bits(file.data(), file.size());
+        if (expected_hash && *expected_hash != file_hash)
+        {
+            return std::unexpected(make_error(
+                error_kind::gltf_hash_mismatch,
+                std::format(
+                    "glTF '{}': its XXH3-64 is {:016x}, {:016x} was expected", utf8(path), file_hash, *expected_hash)));
+        }
+        hash = names.empty() ?
+                   file_hash :
+                   XXH3_64bits_withSeed(&file_hash, sizeof(file_hash), XXH3_64bits(names.data(), names.size()));
         std::error_code ignored;
         canonical_path = std::filesystem::weakly_canonical(path, ignored);
         if (canonical_path.empty())
@@ -1957,6 +1968,7 @@ namespace avis::scene::detail
             return std::unexpected(std::move(outcome.error()));
         }
         created.extensions = std::move(extension_results);
+        created.file_hash = file_hash;
 
         try
         {
@@ -1972,8 +1984,11 @@ namespace avis::scene::detail
     // ---- gltf_load_operation ----
 
     gltf_load_operation::gltf_load_operation(
-        asset_cache& cache, std::filesystem::path path, gltf_extension_handlers handlers) :
-        core_{ std::make_unique<gltf_load_core>(*this, cache, std::move(path), std::move(handlers)) }
+        asset_cache& cache,
+        std::filesystem::path path,
+        gltf_extension_handlers handlers,
+        const std::optional<std::uint64_t> expected_hash) :
+        core_{ std::make_unique<gltf_load_core>(*this, cache, std::move(path), std::move(handlers), expected_hash) }
     {}
 
     gltf_load_operation::~gltf_load_operation() = default;

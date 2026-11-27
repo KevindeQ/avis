@@ -26,6 +26,8 @@ namespace avis::scene
             return "gltf_unsupported";
         case error_kind::image_decode_failed:
             return "image_decode_failed";
+        case error_kind::gltf_hash_mismatch:
+            return "gltf_hash_mismatch";
         }
         return "unknown";
     }

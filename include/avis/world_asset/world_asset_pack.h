@@ -7,7 +7,9 @@
 
 #include "avis/error.h"
 #include "avis/geo/cell_id.h"
+#include "avis/geo/frames.h"
 #include "avis/geo/geodetic.h"
+#include "avis/scene/bounds.h"
 #include "avis/world_asset/manifest.h"
 #include "avis/world_asset/tile_index.h"
 
@@ -59,6 +61,11 @@ namespace avis::world_asset
         world_asset::manifest manifest_;
         tile_index index_;
     };
+
+    // The world's extent in the run frame, for world_tiles and the scene's world bounds: the union of every pinned
+    // index entry's box (every LOD), each carried into the run frame by its anchor's anchor_to_run through its eight
+    // corners in f64, then rounded out to f32. Empty for a pack without tiles.
+    scene::aabb world_bounds(const world_asset_pack& pack, const geo::run_frame& frame);
 
     // What the catalogue shows of a pack (02 §5.2's world_entry, without routes and spawns, which come with task 16.7)
     struct pack_summary

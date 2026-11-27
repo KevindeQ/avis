@@ -8,7 +8,7 @@
 | New public headers | `include/avis/geo/`: `geodetic.h`, `cell_id.h`, `frames.h`, `plate_motion.h`<br>`include/avis/world_asset/`: `error.h`, `class_table.h`, `manifest.h`, `tile_index.h`, `world_asset_pack.h`, `face_attributes.h`, `tile_mesh.h`, `tile_payload.h`, `actors.h`, `routes.h`<br>`include/avis/dataset/`: `error.h`, `pack_file.h`, `stream_reader.h`, `blob_reader.h`, `box_reader.h`, `sequence_manifest.h`, `rig.h`<br>`include/avis/scene/assets/gltf_extensions.h` |
 | New sources | `lib/avis/geo/*.cpp`, `lib/avis/world_asset/*.cpp` (including `face_attributes.cpp`), `lib/avis/dataset/*.cpp`, `lib/avis/scene/assets/avis_extensions.cpp` |
 | Data | `tests/data/geo/golden_vectors.json` (written by [task 18.1](18-world-builder.md)), `data/world/class_table.yaml` (the class table, read by C++ and Python), `tests/data/world_asset/` (a hand-made two-tile pack until task 18.9's synthetic world exists), `tests/data/dataset/` (a tiny sequence pack from task 18.2's fixture) |
-| Changed | `lib/avis/scene/assets/gltf_import.cpp` (extension hook), `lib/avis/CMakeLists.txt`, `tests/CMakeLists.txt`, `external/CMakeLists.txt` and `external/README.md` (H3 removed, D-203) |
+| Changed | `lib/avis/scene/assets/gltf_import.cpp` (extension hook; the expected file hash, 16.6), `include/avis/scene/assets/asset_cache.h` and `gltf.h` (16.6), `lib/avis/CMakeLists.txt`, `tests/CMakeLists.txt`, `external/CMakeLists.txt` and `external/README.md` (H3 removed, D-203), `tools/world-builder/pyproject.toml` (`xxhash`, 16.6) |
 | Tests | `tests/geo/test_geo_golden_vectors.cpp`, `test_geo_cell_id.cpp`, `test_geo_frames.cpp`; `tests/world_asset/test_world_asset_manifest.cpp`, `test_world_asset_index.cpp`, `test_world_asset_tiles.cpp`, `test_world_asset_payload.cpp`, `test_world_asset_actors_routes.cpp`, `test_world_asset_synthetic.cpp`; `tests/dataset/test_dataset_pack_file.cpp`, `test_dataset_blobs.cpp`, `test_dataset_boxes.cpp`; `tests/scene/test_gltf_avis_extensions.cpp` |
 | Prerequisites | [Task 1](01-foundations.md), [Task 5](05-io-layer.md) (`read_file`, `mapped_file`, `async_file`), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash), [Task 10](10-scene-management.md) (asset cache, glTF import, `mesh_data`). The golden vectors come from [task 18.1](18-world-builder.md); the pack readers' end-to-end tests read task 18's output. |
 
@@ -212,7 +212,7 @@ The generator was also run by hand on broken copies of the YAML, and refused eac
 **Tests** (`test_world_asset_manifest.cpp`, `test_world_asset_index.cpp`): the hand-made fixture's manifest parses field by field; an unknown major version is refused; the manifest hash is stable; the index finds every tile, honours the pinned cell version when two versions of a tile exist, and `tiles_near` returns exactly the tiles whose AABB intersects the circle.
 
 *As implemented:*
-- **The fixture:** `tests/data/world_asset/two_tiles/` has a manifest and an index, no tiles yet (16.6 adds them, and replaces the placeholder glTF and texture hashes). It's written by `tools/world-builder/scripts/make_world_asset_fixture.py` with `avis_world.geo`, and `--check` tells whether it's current. `.gitattributes` keeps its bytes, since the test pins the manifest hash.
+- **The fixture:** `tests/data/world_asset/two_tiles/` has a manifest and an index, and since 16.6 its tiles (the texture hashes stay placeholders until task 22). It's written by `tools/world-builder/scripts/make_world_asset_fixture.py` with `avis_world.geo`, and `--check` tells whether it's current. `.gitattributes` keeps its bytes, since the test pins the manifest hash.
   - **Anchor P**, pinned at version 2: leaf tiles A and B at versions 1 and 2, and A's level-19 LOD.
   - **Anchor Q**, pinned at version 1: tile C at version 1 and an unpinned version 2.
 - **Manifest tests:** 6 cases, shared helpers in `world_asset_test_support.h`.
@@ -231,16 +231,60 @@ The generator was also run by hand on broken copies of the YAML, and refused eac
 ## 16.6 Tiles: run-frame meshes and payloads
 04a §2.3, §2.4, §3.5, §6.3, 05 §5.1, 02a §7.2.
 
-- [ ] `world_asset/tile_mesh.h`: `load_tile(pack, tile_id, lod) → sender of tile_mesh` through the asset cache's glTF import (task 10) with the `AVIS_face_attributes` handler: checks the glTF's xxh3 against the index (`hash_mismatch`), converts y up to z up, and keeps the mesh **in its anchor frame** (`f64` origin, `f32` vertices relative to it) with its per-face arrays.
-- [ ] `to_run_frame(tile_mesh, anchor_to_run) → run_tile`: `f32` run-frame vertices (the load-time conversion of 04a §2.4), the per-face arrays, the AABB, and the border-vertex list for welding.
-- [ ] `weld_borders(std::span<run_tile>)`: snap border vertices of neighbouring tiles that the cutting rule puts on the same edge (04a §3.5) to one position, deterministically (the lower tile id's value wins), so no cracks open at any LOD. Report vertices further apart than a tolerance (1 mm) as a data warning.
-- [ ] `world_asset/tile_payload.h`: `derive_tile_payload(tile_mesh, filter, lod) → bytes` (04a §6.3, 02a §7.2): z up in the anchor frame, positions relative to the tile origin, indices, per-face class, material, filled, optional normals; filtered by class (`ground`, `drivable`, `obstacle`, `all`); pure, so it's content-addressed by the stored tile's hash, filter and LOD. `tile_payload_key(world_id, tile_id, lod, hash, filter)` builds the session-independent key (13.9).
-- [ ] `world_bounds(pack)`: the world's extent in the run frame, for `world_tiles` and the scene's world bounds.
+- [x] `world_asset/tile_mesh.h`: `load_tile(pack, tile_id, lod) → sender of tile_mesh` through the asset cache's glTF import (task 10) with the `AVIS_face_attributes` handler: checks the glTF's xxh3 against the index (`hash_mismatch`), converts y up to z up, and keeps the mesh **in its anchor frame** (`f64` origin, `f32` vertices relative to it) with its per-face arrays.
+
+  *As implemented:* `load_tile(cache, pack, entry)` returns a named `tile_load_sender`; `load_tile(cache, pack, tile, lod)` finds the pinned entry first and returns `result<tile_load_sender>` (`tile_missing` when the index has none).
+  - **The hash:** `load_gltf` takes an optional expected hash and checks it right after the read, before parsing, with the new scene error `gltf_hash_mismatch`; `gltf_asset_set::file_hash` is the file's XXH3-64. The tile loader turns that into `hash_mismatch` and a missing file into `tile_missing`, both naming the tile.
+  - **y up → z up** is the importer's (00 §4.1); the loader only copies the meshes out of the cache and releases them.
+  - **`tile_mesh`:** the entry's ids and origin, positions, unit normals, indices and one `face_attributes` for the whole tile. Every mesh node is merged into one triangle list in node and primitive order, with the node transforms applied.
+  - **Refused** as `tile_invalid`: a file without a mesh, a primitive that isn't triangles or has no `AVIS_face_attributes`, a face-array count that differs.
+  - **Texture coordinates** are left out until the textures come (task 22).
+- [x] `to_run_frame(tile_mesh, anchor_to_run) → run_tile`: `f32` run-frame vertices (the load-time conversion of 04a §2.4), the per-face arrays, the AABB, and the border-vertex list for welding.
+
+  *As implemented:* also `to_run_frame(mesh, run_frame)`. Each vertex is `origin + position` carried in `f64`, then rounded once; normals are rotated.
+  - **Border vertices** (`border_vertex {vertex, edges}`) are found in ECEF against the tile's four border planes (`geo::tile_border_planes`): within `border_tolerance_m` (1 mm) of a plane and inside the others. So the list doesn't depend on the run frame; a corner is on two edges.
+- [x] `weld_borders(std::span<run_tile>)`: snap border vertices of neighbouring tiles that the cutting rule puts on the same edge (04a §3.5) to one position, deterministically (the lower tile id's value wins), so no cracks open at any LOD. Report vertices further apart than a tolerance (1 mm) as a data warning.
+
+  *As implemented:* neighbours are tiles of the same level that share a grid edge or a grid corner (diagonal neighbours too; columns wrap at the antimeridian).
+  - **Matching:** each border vertex is matched to the nearest border vertex of each neighbour on the same edge or corner. Matches within the tolerance join one group, which takes the position of its member in the lowest tile id, then the lowest vertex index, so the result doesn't depend on the span's order.
+  - **The report:** `weld_report {welded_vertices, moved_vertices, warnings}`. A vertex without a copy within the tolerance is a `weld_warning {tile, vertex, neighbour, distance_m}` and isn't moved. The bounds of changed tiles are recomputed.
+  - **Not neighbours:** tiles of different levels (no T-junction handling), and two entries of the same tile.
+- [x] `world_asset/tile_payload.h`: `derive_tile_payload(tile_mesh, filter, lod) → bytes` (04a §6.3, 02a §7.2): z up in the anchor frame, positions relative to the tile origin, indices, per-face class, material, filled, optional normals; filtered by class (`ground`, `drivable`, `obstacle`, `all`); pure, so it's content-addressed by the stored tile's hash, filter and LOD. `tile_payload_key(world_id, tile_id, lod, hash, filter)` builds the session-independent key (13.9).
+
+  *As implemented:* `make_tile_payload(mesh, filter)` gives task 13's `protocol::world_host::tile_payload`, and `derive_tile_payload(mesh, filter)` its bytes (`network::to_bytes`, the message body without the frame header). There's no `lod` parameter: the LOD is the loaded tile's.
+  - **Filters** (`passes(filter, class, slope, table)`), with the slope from the face's winding in `f64` (`face_slope_deg`):
+    - `ground` is a ground class, or `unknown` (whose faces take ground or obstacle from geometry, 04a §5), at most the slope limit steep;
+    - `drivable` is a drivable class at most the slope limit steep;
+    - `obstacle` is everything that isn't ground, and `all` is every face.
+  - **Layout:** the faces that pass in the tile's order, and only the vertices they use, in the tile's order, with the indices renumbered. `face_filled` is the `filled` flag as 0 or 1.
+  - **Normals** are always included: an imported tile always has them.
+  - **The key:** `tile_payload_key(world_id, tile, lod, hash, filter)` and `tile_payload_key(world_id, mesh, filter)` wrap `network::keys::world_tile`.
+- [x] `world_bounds(pack)`: the world's extent in the run frame, for `world_tiles` and the scene's world bounds.
+
+  *As implemented:* `world_bounds(pack, run_frame) → scene::aabb`, in `world_asset_pack.h`. It's the union of every pinned entry's box, every LOD, each carried into the run frame through its eight corners in `f64` and rounded outwards to `f32`. Empty for a pack without tiles.
 
 **Tests** (`test_world_asset_tiles.cpp`, `test_world_asset_payload.cpp`):
-- [ ] A fixture tile loads with its face arrays; its vertices in the run frame of another anchor match `avis::geo`'s transform within 0.1 mm; a corrupted file is `hash_mismatch`.
-- [ ] Two neighbouring fixture tiles weld with no gap; a deliberately moved border vertex is reported.
-- [ ] `derive_tile_payload` is byte-identical across two calls and two thread counts; the `ground` filter keeps only ground-class faces below the slope limit.
+- [x] A fixture tile loads with its face arrays; its vertices in the run frame of another anchor match `avis::geo`'s transform within 0.1 mm; a corrupted file is `hash_mismatch`.
+- [x] Two neighbouring fixture tiles weld with no gap; a deliberately moved border vertex is reported.
+- [x] `derive_tile_payload` is byte-identical across two calls and two thread counts; the `ground` filter keeps only ground-class faces below the slope limit.
+
+*As implemented:*
+- **The fixture's tiles:** `make_world_asset_fixture.py` now writes one `.glb` per entry content and puts their real xxh3 into `index.bin`; the world builder depends on `xxhash`, like `data-trace`.
+  - Each tile is a 4 × 4 grid of quads, at 115 m plus a bump that's 0 on every leaf grid line, so the border vertices lie on the border planes and neighbours share them.
+  - The faces are road, with a sidewalk row, a vegetation quad, one unknown face, one filled face, and one changed face in A's version 2. Tile C is steep enough that some of its road faces are above the slope limit.
+  - The boxes are the vertices' bounds now. The manifest's comment changed, so its pinned hash did too.
+- **Tile tests:** 6 cases, `[world_asset]` (the loads use a small runtime).
+  - A's pinned version field by field: ids, vertices in its box, face arrays in glTF's order. Also its LOD through a finer tile, an unpinned version by its entry, a second load, and no assets left in the cache.
+  - Refusals: a changed byte is `hash_mismatch` before parsing; a missing file and a tile the index doesn't have are `tile_missing`; a glTF loaded without the handler is `tile_invalid`; the importer's own `gltf_hash_mismatch` and `file_hash`.
+  - The run frame: Q's frame against `anchor_to_run` and against a round trip through geodetic coordinates, within 0.1 mm. P's frame keeps the stored values, and the border list is the same in both frames.
+  - Welding A and B: no warnings, a zero gap, A's values kept, idempotent, independent of order. A vertex moved 5 mm along the edge is reported on both sides and stays; one moved 0.5 mm is welded.
+  - In memory (`[world_asset][unit]`): four tiles around a corner on the P/Q border weld across anchors, the centre corner taking the lowest id's value in any order. Tiles of different levels and duplicates don't weld.
+  - `world_bounds` holds every pinned box from P's and Q's frames; an empty pack has empty bounds.
+- **Payload tests:** 4 cases.
+  - The slope of up, down, vertical, 45° and degenerate faces. The filters against a table of classes and slopes: the limit inclusive, unknown by slope, movable and unknown ids are obstacles.
+  - An in-memory tile with kerb top and side, gentle and steep road, wall and unknown faces: each filter's faces, materials and filled flags, the kept vertices in order, shared vertices kept once, an empty payload.
+  - Tiles A and C: bytes equal across two calls, and across eight threads deriving the four filters at once. They decode back to the payload. On C, ground and obstacle split the faces, kept faces are gentle, and some steep road faces are obstacles; on A, only the vegetation quad isn't ground.
+  - The key against `keys::world_tile`, and an invalid world id refused.
 
 ## 16.7 Actors, routes and spawns
 04a §7, 05 §6.
@@ -282,5 +326,5 @@ The generator was also run by hand on broken copies of the YAML, and refused eac
 ## Open points
 - *(Resolved in 16.3: as proposed, through a build-time generator.)* **One class table for C++ and Python.** Proposed: `data/world/class_table.yaml` as the only source, compiled into a C++ header at build time and read by the world builder; a test on each side checks the version. Alternative: a C++ table and a Python table checked against each other by a test.
 - *(`AVIS_face_attributes` in 16.4 and `index.bin` in 16.5, both binary as proposed, in 04a §6.2 and appendices A and C; `actors.bin` follows in 16.7.)* **The binary layouts** of `index.bin`, `actors.bin` and `AVIS_face_attributes` aren't fixed by 04a; this task fixes them (16.4, 16.5, 16.7) and writes them back into 04a, so task 18 writes them. A YAML or JSON index would be simpler to write from Python but slower to search; the index is memory-mapped, so binary is proposed.
-- **Where tile conversion lives.** 05 §5.1 puts the load-time conversion in the World's world store. Proposed: the pure parts (load, run-frame conversion, welding, payload derivation) in `avis::world_asset`, so the Workbench and tests share them; residency and BVHs stay in the World.
+- *(Resolved in 16.6: as proposed.)* **Where tile conversion lives.** 05 §5.1 puts the load-time conversion in the World's world store. Proposed: the pure parts (load, run-frame conversion, welding, payload derivation) in `avis::world_asset`, so the Workbench and tests share them; residency and BVHs stay in the World.
 - **Plate motion.** Implemented and tested now, used from milestone 5 (fusion of drives years apart). It can be left as a stub that returns the point unchanged if the pole table needs a source decision.

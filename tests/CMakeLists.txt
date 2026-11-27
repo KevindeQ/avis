@@ -230,7 +230,9 @@ target_sources(AVIS_TESTS
 		workbench/test_workbench_configuration.cpp
 		world_asset/test_world_asset_class_table.cpp
 		world_asset/test_world_asset_index.cpp
-		world_asset/test_world_asset_manifest.cpp)
+		world_asset/test_world_asset_manifest.cpp
+		world_asset/test_world_asset_payload.cpp
+		world_asset/test_world_asset_tiles.cpp)
 
 # RHI test shaders (docs/tasks/06-rhi.md §6.8): compiled at build time into headers with the bytecode as byte arrays,
 # so the tests need no shader library. Generated, never checked in, rebuilt when the HLSL changes.

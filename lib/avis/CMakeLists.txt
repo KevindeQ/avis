@@ -217,6 +217,8 @@ target_sources(AVIS_LIB
 		world_asset/face_attributes.cpp
 		world_asset/manifest.cpp
 		world_asset/tile_index.cpp
+		world_asset/tile_mesh.cpp
+		world_asset/tile_payload.cpp
 		world_asset/world_asset_pack.cpp)
 
 # The class table (docs/tasks/16-geo-and-world-assets.md §16.3) is generated from data/world/class_table.yaml, the

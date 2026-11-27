@@ -183,7 +183,8 @@ namespace avis::scene::detail
             gltf_load_operation& owner,
             asset_cache& cache,
             std::filesystem::path path,
-            gltf_extension_handlers handlers);
+            gltf_extension_handlers handlers,
+            std::optional<std::uint64_t> expected_hash);
 
         void begin() noexcept;
         void request_stop() noexcept;
@@ -227,7 +228,9 @@ namespace avis::scene::detail
         asset_cache* cache;
         std::filesystem::path path;
         std::filesystem::path canonical_path;
-        std::uint64_t hash = 0; // of the file, seeded with the handlers' names
+        std::uint64_t hash = 0; // the deduplication key: file_hash, seeded with the handlers' names
+        std::uint64_t file_hash = 0; // XXH3-64 of the file
+        std::optional<std::uint64_t> expected_hash; // load_gltf's
         gltf_extension_handlers handlers;
         std::vector<gltf_pending_extension> extension_objects; // by mesh, primitive and name
         std::vector<gltf_extension_data> extension_results; // what the handlers returned, in the same order

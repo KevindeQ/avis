@@ -78,7 +78,13 @@ namespace avis::scene
         // `handlers` are called for the registered extensions on the file's mesh primitives (gltf_extensions.h); a
         // handler's error fails the load with that error. Their names are part of the deduplication key, so a load
         // with handlers never returns the results of a load without them.
-        gltf_load_sender load_gltf(std::filesystem::path path, gltf_extension_handlers handlers = {});
+        //
+        // With `expected_hash`, a file whose XXH3-64 differs fails with gltf_hash_mismatch right after the read,
+        // before it's parsed (a world tile against its index entry, 04a §6.2). The set's file_hash is that hash.
+        gltf_load_sender load_gltf(
+            std::filesystem::path path,
+            gltf_extension_handlers handlers = {},
+            std::optional<std::uint64_t> expected_hash = std::nullopt);
 
         // Validates the data and computes its bounds (invalid_mesh otherwise), then stores an immutable copy as
         // version 1, with one reference. Never deduplicates.

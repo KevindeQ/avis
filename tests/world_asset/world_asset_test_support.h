@@ -48,6 +48,14 @@ namespace avis::tests::world_asset
         return *geo::cell_id::from_xyz(20, 34298 * 16, 22504 * 16 + 7);
     }
 
+    // Copies the fixture pack to directory/two_tiles (a pack's directory is its world id) and returns that path
+    inline std::filesystem::path copy_fixture(const std::filesystem::path& directory)
+    {
+        const std::filesystem::path copy = directory / "two_tiles";
+        std::filesystem::copy(fixture_directory(), copy, std::filesystem::copy_options::recursive);
+        return copy;
+    }
+
     // A valid manifest with one drive and the fixture's two anchors, P at version 2 and Q at version 1
     inline std::string small_manifest()
     {

@@ -397,9 +397,12 @@ namespace avis::scene
         }
     }
 
-    gltf_load_sender asset_cache::load_gltf(std::filesystem::path path, gltf_extension_handlers handlers)
+    gltf_load_sender asset_cache::load_gltf(
+        std::filesystem::path path,
+        gltf_extension_handlers handlers,
+        const std::optional<std::uint64_t> expected_hash)
     {
-        return { *this, std::move(path), std::move(handlers) };
+        return { *this, std::move(path), std::move(handlers), expected_hash };
     }
 
     std::optional<gltf_asset_set>

@@ -132,7 +132,7 @@ TEST_CASE("world_asset manifest: the manifest hash is xxh3 over the file's bytes
     const std::vector<std::byte> bytes = avis::tests::read_file(fixture::fixture_directory() / "manifest.yaml");
 
     // Pinned: the script writes the same bytes on every run, and git keeps them (.gitattributes)
-    constexpr std::uint64_t fixture_hash = 0x2b55'9a41'8a46'1171ULL;
+    constexpr std::uint64_t fixture_hash = 0x5b4b'17cb'e12e'c764ULL;
     CHECK(manifest_hash(bytes) == fixture_hash);
     CHECK(parse_manifest(bytes)->manifest_hash == fixture_hash);
     CHECK(parse_manifest(bytes)->manifest_hash == parse_manifest(bytes)->manifest_hash);

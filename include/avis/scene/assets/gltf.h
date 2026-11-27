@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <typeindex>
@@ -38,6 +39,7 @@ namespace avis::scene
     struct gltf_asset_set
     {
         std::filesystem::path path;
+        std::uint64_t file_hash = 0; // XXH3-64 of the file's bytes (of the .gltf, not of its external files)
         std::vector<mesh_handle> meshes;
         std::vector<material_handle> materials;
         std::vector<texture_handle> textures;
@@ -80,7 +82,11 @@ namespace avis::scene
             virtual void complete_stopped() noexcept = 0;
 
         protected:
-            gltf_load_operation(asset_cache& cache, std::filesystem::path path, gltf_extension_handlers handlers);
+            gltf_load_operation(
+                asset_cache& cache,
+                std::filesystem::path path,
+                gltf_extension_handlers handlers,
+                std::optional<std::uint64_t> expected_hash);
             ~gltf_load_operation();
             gltf_load_operation(const gltf_load_operation&) = delete;
             gltf_load_operation& operator=(const gltf_load_operation&) = delete;
@@ -103,8 +109,12 @@ namespace avis::scene
             using operation_state_concept = stdexec::operation_state_tag;
 
             gltf_load_operation_state(
-                Receiver receiver, asset_cache& cache, std::filesystem::path path, gltf_extension_handlers handlers) :
-                gltf_load_operation{ cache, std::move(path), std::move(handlers) },
+                Receiver receiver,
+                asset_cache& cache,
+                std::filesystem::path path,
+                gltf_extension_handlers handlers,
+                std::optional<std::uint64_t> expected_hash) :
+                gltf_load_operation{ cache, std::move(path), std::move(handlers), expected_hash },
                 receiver_{ std::move(receiver) }
             {}
 
@@ -167,21 +177,27 @@ namespace avis::scene
         template<stdexec::receiver Receiver>
         auto connect(Receiver receiver) && -> detail::gltf_load_operation_state<Receiver>
         {
-            return { std::move(receiver), *cache_, std::move(path_), std::move(handlers_) };
+            return { std::move(receiver), *cache_, std::move(path_), std::move(handlers_), expected_hash_ };
         }
 
     private:
         friend class asset_cache;
 
-        gltf_load_sender(asset_cache& cache, std::filesystem::path path, gltf_extension_handlers handlers) :
+        gltf_load_sender(
+            asset_cache& cache,
+            std::filesystem::path path,
+            gltf_extension_handlers handlers,
+            const std::optional<std::uint64_t> expected_hash) :
             cache_{ &cache },
             path_{ std::move(path) },
-            handlers_{ std::move(handlers) }
+            handlers_{ std::move(handlers) },
+            expected_hash_{ expected_hash }
         {}
 
         asset_cache* cache_;
         std::filesystem::path path_;
         gltf_extension_handlers handlers_;
+        std::optional<std::uint64_t> expected_hash_;
     };
 
     static_assert(avis::sender_of<gltf_load_sender, gltf_asset_set>);

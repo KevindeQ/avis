@@ -1,5 +1,5 @@
-# The hand-made two-tile pack of the C++ reader tests (task 16.5), written by
-# tools/world-builder/scripts/make_world_asset_fixture.py; the tile and texture hashes are placeholders.
+# The hand-made two-tile pack of the C++ reader tests (tasks 16.5 and 16.6), written by
+# tools/world-builder/scripts/make_world_asset_fixture.py; the texture hashes are placeholders.
 format_version: { major: 1, minor: 0 }
 world_id: two_tiles
 name: Two-tile test pack

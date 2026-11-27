@@ -24,7 +24,8 @@ namespace avis::scene
         invalid_material, // a texture handle that isn't alive
         gltf_invalid, // fastgltf rejected the file; the message has its path and fastgltf's reason
         gltf_unsupported, // a required feature outside 08 §5.1 (skinning, morph targets, required extensions)
-        image_decode_failed // WIC couldn't decode a texture; names the image and the file
+        image_decode_failed, // WIC couldn't decode a texture; names the image and the file
+        gltf_hash_mismatch // the file's XXH3-64 isn't the one load_gltf was asked to expect
     };
 
     std::string_view to_string(error_kind kind) noexcept;
