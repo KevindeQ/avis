@@ -1,0 +1,151 @@
+# A world asset pack's manifest (04a appendix B), written by avis_world.
+format_version:
+  major: 1
+  minor: 0
+world_id: synthetic
+name: Synthetic test world
+licence: CC0-1.0
+datum:
+  realisation: itrf2020
+  epoch: 2020.0
+drives:
+- id: drive_0
+  recording_id: synthetic_drive
+  time_window:
+    start_ns: 1718964000000000000
+    end_ns: 1718964006000000000
+  epoch: 2024.47
+  sun:
+    azimuth_deg: 137.868
+    elevation_deg: 59.091
+  main: true
+cell_versions:
+  16/34297/22503: 1
+capabilities:
+- recorded_actors
+- reflectivity
+- semantics
+- stationary_actors
+class_table_version: 1
+reconstruction:
+  synthetic:
+    method: procedural geometry (scripts/make_synthetic_world.py)
+    place:
+    - 49.0094
+    - 8.4044
+    level: 19
+    ground_height_m: 162.0
+    spacing_m: 1.0
+    extent_m: 27.0
+    road_half_width_m: 5.0
+    sidewalk_edge_m: 9.0
+    kerb_height_m: 0.15
+    roof_height_m: 6.0
+    deck_x_m:
+    - -16.0
+    - -10.0
+    deck_z_m:
+    - 4.2
+    - 5.0
+    pier_x_m:
+    - -13.5
+    - -12.5
+    pier_y_m:
+    - -9.0
+    - -8.0
+    hole_x_m:
+    - 10.0
+    - 12.0
+    hole_y_m:
+    - -14.0
+    - -12.0
+    parked_m:
+    - 15.0
+    - -4.0
+    start: '2024-06-21T10:00:00+00:00'
+    rate_hz: 10.0
+    kinds:
+    - - road
+      - road
+      - null
+    - - centre_line
+      - road
+      - 0.65
+    - - road_filled
+      - road
+      - null
+    - - kerb
+      - kerb
+      - null
+    - - sidewalk
+      - sidewalk
+      - null
+    - - terrain
+      - terrain
+      - null
+    - - wall
+      - wall
+      - null
+    - - roof
+      - building
+      - null
+    - - deck
+      - road
+      - null
+    - - bridge
+      - bridge
+      - null
+    statistics:
+      triangles: 7720
+      zip:
+        inserted: 0
+        unmatched: 0
+  pack:
+    lods:
+      '19':
+        tiles: 1
+        triangles: 1930
+      '18':
+        tiles: 1
+        triangles: 463
+      '17':
+        tiles: 1
+        triangles: 281
+  lods:
+    levels:
+    - 19
+    - 18
+    - 17
+    budgets:
+      '19': 0.25
+      '18': 0.06
+      '17': 0.02
+    method: quadric error edge collapse
+    sharp_deg: 30.0
+    kept:
+    - cell border vertices
+    - boundary edges
+    - sharp edges
+    - class boundaries
+    - filled outlines
+tile_quality:
+- tile: 20/548766/360062
+  coverage: 1.0
+  pose_quality: 1.0
+  absolute_accuracy_m: 0.0412
+- tile: 20/548766/360063
+  coverage: 1.0
+  pose_quality: 1.0
+  absolute_accuracy_m: 0.0412
+- tile: 20/548767/360062
+  coverage: 1.0
+  pose_quality: 1.0
+  absolute_accuracy_m: 0.0412
+- tile: 20/548767/360063
+  coverage: 0.981
+  pose_quality: 1.0
+  absolute_accuracy_m: 0.0412
+tool:
+  version: 0.1.0
+  configuration_hash: d899271a51df4dcb
+  lock_hash: 5eca12bed662397f

@@ -162,11 +162,27 @@ flowchart LR
 ## 18.9 Synthetic test world
 13 §6, 04b §11.
 
-- [ ] `tests/test_synthetic_world.py` writes `tests/data/worlds/synthetic/` from **procedural geometry**, through the same writer as 18.7: a few leaf tiles in one anchor cell (near Karlsruhe, so the anchor frame is realistic) with a road, a kerb, a wall, a **bridge deck over a road** (for the `ground` rule under overpasses), a **hole** in the mesh (for `no_ground`), every face with a class and a reflectivity; two recorded actors (one crossing the road) and a stationary one; a `recorded_drive`-style route with timed poses and two spawns; all LODs.
-- [ ] Capabilities: everything but `textures` in milestone 1; task 22 adds a small procedural texture per class and the `textures` capability (13 §6).
-- [ ] The pack is small (well under 5 MB) and checked in, with a test that regenerating it gives the same bytes.
+- [x] `tests/test_synthetic_world.py` writes `tests/data/worlds/synthetic/` from **procedural geometry**, through the same writer as 18.7: a few leaf tiles in one anchor cell (near Karlsruhe, so the anchor frame is realistic) with a road, a kerb, a wall, a **bridge deck over a road** (for the `ground` rule under overpasses), a **hole** in the mesh (for `no_ground`), every face with a class and a reflectivity; two recorded actors (one crossing the road) and a stationary one; a `recorded_drive`-style route with timed poses and two spawns; all LODs. *As implemented: `scripts/make_synthetic_world.py` writes the pack, like the golden vectors' script; the test runs its `--check`, which builds into a temporary directory and compares every file. The four leaf tiles are the children of the level-19 cell containing 49.0094°N 8.4044°E (anchor `16/34297/22503`), with the road 162 m above the ellipsoid.*
+  - *Geometry: one mesh on a 1 m grid in the cell's local coordinates, cut into the leaf tiles and zipped like reconstructed ones (18.6's `cut_to_tile` and `zip_tiles`). Each face carries its surface kind through the cut, then the kind gives its class, reflectivity and flags.*
+  - *What's there: a road along x (`|y| ≤ 5`) with a dashed centre line (still `road`, reflectivity 0.65); kerbs 0.15 m high and sidewalks to `|y| = 9`. To the south, terrain with a 2 m × 2 m hole (no faces: `no_ground`). To the north, a wall up to 6 m and its building's roof. A bridge deck from the wall over the road, 6 m wide and 5 m up, on one pier: the top is `road`, so a car can drive on it, and the sides and underside are `bridge`.*
+  - *Filled flag: the road under the parked car is flagged `filled`, so the flag has faces to read.*
+  - *Actors: a car driving west under the bridge, a person crossing the road (both recorded at 10 Hz), and a car parked on the road (stationary). Every height offset is 0, measured by the writer.*
+  - *Drive and spawns: the ego drive goes east along the road for 6 s and gives `recorded_drive` and `start` (18.5's `make_recorded_drive`). A pose spawn, `under_bridge`, sits on the road under the deck.*
+  - *Manifest: name "Synthetic test world", licence CC0-1.0. Its `reconstruction` has the generator's parameters, and `configuration_hash` is their xxh3. The poses state an accuracy, so every tile has a quality entry.*
+- [x] Capabilities: everything but `textures` in milestone 1; task 22 adds a small procedural texture per class and the `textures` capability (13 §6). *As implemented: `recorded_actors`, `reflectivity`, `semantics`, `stationary_actors`.*
+- [x] The pack is small (well under 5 MB) and checked in, with a test that regenerating it gives the same bytes. *As implemented: 11 files, 287 KB. In all: 7 720 full-detail triangles, and LODs of 1 930, 463 and 281 (level 17 stops above its 2 % budget, since the kept features leave nothing more to collapse). Manifest hash `65f103f46cd94f4e`. `.gitattributes` marks `tests/data/worlds/**` as not text, so checkouts keep the bytes. The manifest records the tool's version and `uv.lock`'s hash (04b §10), so a change to either fails the check until the pack is regenerated (`uv run python scripts/make_synthetic_world.py`). The new manifest hash then goes wherever it's pinned.*
 
-**Tests:** the pack validates in Python and C++ (16.9); regenerating it is byte-identical.
+**Tests:** the pack validates in Python and C++ (16.9); regenerating it is byte-identical. *As implemented: `tests/test_synthetic_world.py` (8 tests).*
+- *Regeneration gives the same bytes.*
+- *The manifest, and the pack's size.*
+- *Index and files: four leaves and LODs 17, 18 and 19 in one anchor; each `.glb` matches its index hash.*
+- *Faces: every face has a class other than `unknown` and a reflectivity; all seven classes are there, and so is the centre line.*
+- *Borders: the four tile borders have the same vertices on both sides.*
+- *The ground rule (02a, D-222) on the leaf tiles: the road under the deck, the deck's top above it, `no_ground` in the hole, and terrain and sidewalk elsewhere.*
+- *The `filled` faces lie under the parked car.*
+- *Actors, the route's 10 Hz timed poses and both spawns.*
+
+*The C++ side is task 16.9's `test_world_asset_synthetic.cpp`, which can now be written. 129 tests.*
 
 ## 18.10 The first world, inspect tool, docs
 04b §11, §12 (R1), 13 §5.
