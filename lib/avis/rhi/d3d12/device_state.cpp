@@ -55,8 +55,13 @@ namespace avis::rhi::d3d12
         }
         state->resources_ = std::move(*created_resources);
 
-        state->acceleration_structures_ = std::make_unique<d3d12::acceleration_structure_manager>(
+        auto created_structures = acceleration_structure_manager::create(
             *state->device_, *state->descriptors_, *state->lifetime_, state->resources_->allocator());
+        if (!created_structures)
+        {
+            return std::unexpected(std::move(created_structures.error()));
+        }
+        state->acceleration_structures_ = std::move(*created_structures);
 
         auto created_pipelines = pipeline_factory::create(*state->device_);
         if (!created_pipelines)
@@ -69,7 +74,8 @@ namespace avis::rhi::d3d12
             recording_context{ .resources = *state->resources_,
                                .pipelines = *state->pipelines_,
                                .descriptors = *state->descriptors_,
-                               .device = *state->device_ });
+                               .device = *state->device_,
+                               .acceleration_structures = *state->acceleration_structures_ });
         auto created_lists = command_list_pool::create(
             *state->device_, *state->queues_, *state->descriptors_, *state->lifetime_, *state->recording_);
         if (!created_lists)

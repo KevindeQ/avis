@@ -127,7 +127,8 @@ namespace avis::rhi
         gpu_address address(acceleration_structure_handle handle) const;
         std::uint64_t size(acceleration_structure_handle handle) const;
 
-        // The size a compaction needs, once a write_compacted_size of the structure was resolved; 0 before (17.3)
+        // The size a compaction needs, from the last write_compacted_size of the structure; valid once the list that
+        // recorded it completed. 0 when none was recorded; the value of an earlier one while a later list runs.
         std::uint64_t compacted_size(acceleration_structure_handle handle) const;
 
         // Packs instances into destination, instance_size bytes each in the layout of D3D12_RAYTRACING_INSTANCE_DESC

@@ -25,6 +25,7 @@
 
 namespace avis::rhi::d3d12
 {
+    class acceleration_structure_manager;
     class command_list_pool;
     class completion_source;
     class descriptor_heaps;
@@ -77,6 +78,7 @@ namespace avis::rhi::d3d12
         pipeline_factory& pipelines;
         descriptor_heaps& descriptors;
         device& device; // GetCopyableFootprints1 for copies; debug names
+        const acceleration_structure_manager& acceleration_structures; // builds and post-build info (19 §3)
     };
 
     struct command_allocator_pool;

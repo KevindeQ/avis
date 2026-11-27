@@ -3,6 +3,7 @@
 
 #include "avis/rhi/command_list.h"
 
+#include "avis/rhi/d3d12/acceleration_structures.h"
 #include "avis/rhi/d3d12/check.h"
 #include "avis/rhi/d3d12/command_list_pool.h"
 #include "avis/rhi/d3d12/conversions/barriers.h"
@@ -753,6 +754,205 @@ namespace avis::rhi
         {
             clear_uav(call, *record, view, values);
         }
+    }
+
+    // ---- compute and graphics: acceleration structures (19 §3) ----
+
+    namespace
+    {
+        const d3d12::acceleration_structure_record* structure_of(
+            const recording_call& call,
+            const acceleration_structure_handle handle,
+            const char* const name) noexcept
+        {
+            return found<d3d12::acceleration_structure_record, acceleration_structure_handle>(
+                call->context->acceleration_structures.find(handle), name, "acceleration structure");
+        }
+
+        // A build's shared checks and the native call. `inputs` carries the description's flags.
+        void record_build(
+            const recording_call& call,
+            D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS inputs,
+            const acceleration_structure_handle target,
+            const gpu_address scratch,
+            const std::optional<acceleration_structure_handle> update_source,
+            const char* const name)
+        {
+            const d3d12::acceleration_structure_record* const destination = structure_of(call, target, name);
+            if (destination == nullptr ||
+                !AVIS_RHI_CHECK(
+                    scratch.value != 0 && scratch.value % acceleration_structure_alignment == 0,
+                    std::format(
+                        "{}: the scratch address {:#x} isn't a non-null multiple of {}",
+                        name,
+                        scratch.value,
+                        acceleration_structure_alignment)))
+            {
+                return;
+            }
+#ifndef NDEBUG
+            // Prebuild info isn't free, so the size check is a debug check only
+            const build_sizes needed = call->context->acceleration_structures.sizes(inputs);
+            if (!AVIS_RHI_CHECK(
+                    destination->size >= needed.result,
+                    std::format(
+                        "{}: '{}' has {} bytes, the description needs {}",
+                        name,
+                        destination->name,
+                        destination->size,
+                        needed.result)))
+            {
+                return;
+            }
+#endif
+
+            D3D12_GPU_VIRTUAL_ADDRESS source = 0;
+            if (update_source)
+            {
+                const d3d12::acceleration_structure_record* const updated = structure_of(call, *update_source, name);
+                if (updated == nullptr ||
+                    !AVIS_RHI_CHECK(
+                        (inputs.Flags & D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE) != 0,
+                        std::format("{}: an update needs build_flags::allow_update", name)))
+                {
+                    return;
+                }
+                inputs.Flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
+                source = updated->address.value;
+            }
+
+            const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC description{
+                .DestAccelerationStructureData = destination->address.value,
+                .Inputs = inputs,
+                .SourceAccelerationStructureData = source,
+                .ScratchAccelerationStructureData = scratch.value,
+            };
+            call.list().BuildRaytracingAccelerationStructure(&description, 0, nullptr);
+        }
+
+        void global_barrier_of(
+            const recording_call& call,
+            const D3D12_BARRIER_SYNC sync_before,
+            const D3D12_BARRIER_SYNC sync_after,
+            const D3D12_BARRIER_ACCESS access_before,
+            const D3D12_BARRIER_ACCESS access_after) noexcept
+        {
+            const D3D12_GLOBAL_BARRIER barrier{
+                .SyncBefore = sync_before,
+                .SyncAfter = sync_after,
+                .AccessBefore = access_before,
+                .AccessAfter = access_after,
+            };
+            const D3D12_BARRIER_GROUP group{ .Type = D3D12_BARRIER_TYPE_GLOBAL,
+                                             .NumBarriers = 1,
+                                             .pGlobalBarriers = &barrier };
+            call.list().Barrier(1, &group);
+        }
+    } // namespace
+
+    template<queue_type Queue>
+    void command_recorder<Queue>::build(
+        const acceleration_structure_handle target,
+        const bottom_level_description& description,
+        const gpu_address scratch,
+        const std::optional<acceleration_structure_handle> update_source)
+        requires(Queue != queue_type::copy)
+    {
+        const recording_call call{ record_, generation_, "build" };
+        if (!call)
+        {
+            return;
+        }
+        const d3d12::bottom_level_inputs inputs{ description };
+        record_build(call, inputs.inputs, target, scratch, update_source, "build (bottom level)");
+    }
+
+    template<queue_type Queue>
+    void command_recorder<Queue>::build(
+        const acceleration_structure_handle target,
+        const top_level_description& description,
+        const gpu_address scratch,
+        const std::optional<acceleration_structure_handle> update_source)
+        requires(Queue != queue_type::copy)
+    {
+        const recording_call call{ record_, generation_, "build" };
+        if (!call ||
+            !AVIS_RHI_CHECK(
+                description.instance_count == 0 ||
+                    (description.instances.value != 0 && description.instances.value % instance_alignment == 0),
+                std::format(
+                    "build (top level): the instance address {:#x} isn't a non-null multiple of {}",
+                    description.instances.value,
+                    instance_alignment)))
+        {
+            return;
+        }
+        record_build(call, d3d12::top_level_inputs(description), target, scratch, update_source, "build (top level)");
+    }
+
+    template<queue_type Queue>
+    void command_recorder<Queue>::compact(
+        const acceleration_structure_handle target, const acceleration_structure_handle source)
+        requires(Queue != queue_type::copy)
+    {
+        const recording_call call{ record_, generation_, "compact" };
+        if (!call)
+        {
+            return;
+        }
+        const d3d12::acceleration_structure_record* const destination = structure_of(call, target, "compact");
+        const d3d12::acceleration_structure_record* const origin = structure_of(call, source, "compact");
+        if (destination == nullptr || origin == nullptr ||
+            !AVIS_RHI_CHECK(destination != origin, "compact: the target and the source are the same structure"))
+        {
+            return;
+        }
+        call.list().CopyRaytracingAccelerationStructure(
+            destination->address.value,
+            origin->address.value,
+            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
+    }
+
+    template<queue_type Queue>
+    void command_recorder<Queue>::write_compacted_size(const acceleration_structure_handle source)
+        requires(Queue != queue_type::copy)
+    {
+        const recording_call call{ record_, generation_, "write_compacted_size" };
+        if (!call)
+        {
+            return;
+        }
+        const d3d12::acceleration_structure_record* const origin = structure_of(call, source, "write_compacted_size");
+        if (origin == nullptr)
+        {
+            return;
+        }
+        const d3d12::acceleration_structure_manager& structures = call->context->acceleration_structures;
+
+        // The slot may have been copied from earlier in this list
+        global_barrier_of(
+            call,
+            D3D12_BARRIER_SYNC_COPY,
+            D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO,
+            D3D12_BARRIER_ACCESS_COPY_SOURCE,
+            D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+        const D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC info{
+            .DestBuffer = structures.postbuild_address(*origin).value,
+            .InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE,
+        };
+        const D3D12_GPU_VIRTUAL_ADDRESS address = origin->address.value;
+        call.list().EmitRaytracingAccelerationStructurePostbuildInfo(&info, 1, &address);
+
+        global_barrier_of(
+            call,
+            D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO,
+            D3D12_BARRIER_SYNC_COPY,
+            D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+            D3D12_BARRIER_ACCESS_COPY_SOURCE);
+        const std::uint64_t offset = d3d12::acceleration_structure_manager::postbuild_offset(*origin);
+        call.list().CopyBufferRegion(
+            &structures.readback_buffer(), offset, &structures.postbuild_buffer(), offset, sizeof(std::uint64_t));
+        origin->compacted_size_written->store(true, std::memory_order_release);
     }
 
     // ---- graphics only ----

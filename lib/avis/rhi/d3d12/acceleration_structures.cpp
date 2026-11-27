@@ -8,8 +8,11 @@
 #include "avis/rhi/d3d12/memory_allocator.h"
 #include "avis/rhi/error.h"
 
+#include <algorithm>
 #include <cstring>
 #include <format>
+#include <functional>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -117,6 +120,63 @@ namespace avis::rhi::d3d12
         return native;
     }
 
+    postbuild_slot_lease& postbuild_slot_lease::operator=(postbuild_slot_lease&& other) noexcept
+    {
+        if (this != &other)
+        {
+            if (owner_ != nullptr)
+            {
+                owner_->release(slot_);
+            }
+            owner_ = std::exchange(other.owner_, nullptr);
+            slot_ = other.slot_;
+        }
+        return *this;
+    }
+
+    postbuild_slot_lease::~postbuild_slot_lease()
+    {
+        if (owner_ != nullptr)
+        {
+            owner_->release(slot_);
+        }
+    }
+
+    postbuild_slots::postbuild_slots(const std::uint32_t count)
+    {
+        free_.reserve(count);
+        for (std::uint32_t slot = count; slot > 0; --slot)
+        {
+            free_.push_back(slot - 1);
+        }
+    }
+
+    std::optional<postbuild_slot_lease> postbuild_slots::acquire()
+    {
+        const std::lock_guard lock{ mutex_ };
+        if (free_.empty())
+        {
+            return std::nullopt;
+        }
+        const std::uint32_t slot = free_.back();
+        free_.pop_back();
+        return postbuild_slot_lease{ *this, slot };
+    }
+
+    void postbuild_slots::release(const std::uint32_t slot) noexcept
+    {
+        const std::lock_guard lock{ mutex_ };
+        // Keeps the lowest free slot at the back; slots come back rarely next to recording
+        const auto position = std::upper_bound(free_.begin(), free_.end(), slot, std::greater<>{});
+        free_.insert(position, slot); // reserved for every slot, so it doesn't allocate
+    }
+
+    std::uint32_t postbuild_slots::free_count() const noexcept
+    {
+        const std::lock_guard lock{ mutex_ };
+        return static_cast<std::uint32_t>(free_.size());
+    }
+
     acceleration_structure_manager::acceleration_structure_manager(
         device& device, descriptor_heaps& descriptors, lifetime_manager& lifetime, memory_allocator& allocator) noexcept
         :
@@ -125,6 +185,41 @@ namespace avis::rhi::d3d12
         lifetime_{ lifetime },
         allocator_{ allocator }
     {}
+
+    result<std::unique_ptr<acceleration_structure_manager>> acceleration_structure_manager::create(
+        device& device, descriptor_heaps& descriptors, lifetime_manager& lifetime, memory_allocator& allocator)
+    {
+        std::unique_ptr<acceleration_structure_manager> manager{ new acceleration_structure_manager{
+            device, descriptors, lifetime, allocator } };
+        if (!manager->supported())
+        {
+            return manager;
+        }
+
+        constexpr std::uint64_t size = std::uint64_t{ maximum_structures } * sizeof(std::uint64_t);
+        auto postbuild = allocator.create_buffer(
+            { .size = size,
+              .usage = buffer_usage::unordered_access,
+              .memory = memory_type::gpu_only,
+              .debug_name = "acceleration structure post-build info" });
+        if (!postbuild)
+        {
+            return std::unexpected(std::move(postbuild.error()));
+        }
+        auto readback = allocator.create_buffer(
+            { .size = size,
+              .usage = buffer_usage::copy_destination,
+              .memory = memory_type::readback,
+              .debug_name = "acceleration structure post-build readback" });
+        if (!readback)
+        {
+            return std::unexpected(std::move(readback.error()));
+        }
+        manager->postbuild_ = std::move(*postbuild);
+        manager->readback_ = std::move(*readback);
+        manager->slots_ = std::make_unique<postbuild_slots>(maximum_structures);
+        return manager;
+    }
 
     bool acceleration_structure_manager::supported() const noexcept
     {
@@ -205,6 +300,18 @@ namespace avis::rhi::d3d12
         }
         record->srv = std::move(*srv);
 
+        auto slot = slots_->acquire();
+        if (!slot)
+        {
+            return std::unexpected(make_error(
+                error_kind::out_of_memory,
+                std::format(
+                    "{}: {} acceleration structures are alive, the most the RHI's post-build slots allow",
+                    label(name),
+                    maximum_structures)));
+        }
+        record->postbuild = std::move(*slot);
+
         auto bits = structures_.insert(std::move(*record));
         if (!bits)
         {
@@ -282,8 +389,46 @@ namespace avis::rhi::d3d12
         return {};
     }
 
+    ID3D12Resource& acceleration_structure_manager::postbuild_buffer() const noexcept
+    {
+        return *postbuild_.resource.get();
+    }
+
+    ID3D12Resource& acceleration_structure_manager::readback_buffer() const noexcept
+    {
+        return *readback_.resource.get();
+    }
+
+    std::uint64_t acceleration_structure_manager::postbuild_offset(const acceleration_structure_record& record) noexcept
+    {
+        return std::uint64_t{ record.postbuild.slot() } * sizeof(std::uint64_t);
+    }
+
+    gpu_address
+        acceleration_structure_manager::postbuild_address(const acceleration_structure_record& record) const noexcept
+    {
+        return { postbuild_.address.value + postbuild_offset(record) };
+    }
+
+    std::uint64_t
+        acceleration_structure_manager::compacted_size(const acceleration_structure_record& record) const noexcept
+    {
+        if (!record.compacted_size_written->load(std::memory_order_acquire))
+        {
+            return 0;
+        }
+        std::uint64_t size = 0; // D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE_DESC
+        std::memcpy(&size, readback_.mapped.data() + postbuild_offset(record), sizeof(size));
+        return size;
+    }
+
     std::uint32_t acceleration_structure_manager::slots_used() const noexcept
     {
         return structures_.slots_used();
+    }
+
+    std::uint32_t acceleration_structure_manager::free_postbuild_slots() const noexcept
+    {
+        return slots_ ? slots_->free_count() : 0;
     }
 } // namespace avis::rhi::d3d12

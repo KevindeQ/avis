@@ -126,6 +126,19 @@ void write_compacted_size(acceleration_structure_handle source);   // resolved l
 - **`compacted_size`** is 0 until a resolved `write_compacted_size` sets it (17.3).
 - **Without tier 1.1,** `create` fails with `unsupported_hardware`; `sizes` and `write_instances` assert.
 
+**As implemented** (task 17.3, `rhi/command_list.h`):
+- **The recorders:** the four calls are on compute and graphics recorders, with the signatures above.
+- **`write_compacted_size`** can't use a query heap: D3D12 writes post-build info only to GPU memory with unordered access.
+  - **Slots:** the RHI keeps 64 Ki slots of 8 bytes on the GPU and a readback copy. Each structure leases a slot from `create` until its deferred release.
+  - **What it records:** barriers, the emit into the structure's slot, and a copy into the readback buffer. `compacted_size` reads that copy once the list completed, as for timestamps.
+  - **The limit:** at most 65,536 structures are alive at once (`out_of_memory` beyond).
+- **Barriers:** 09 §10's enums gained the ray-tracing sync bits (`raytracing`, `build_…`, `copy_…`, `emit_…_postbuild_info`) and accesses (`raytracing_acceleration_structure_read`, `_write`).
+  - **Named states:** `access_states` names the six an acceleration structure goes through: `acceleration_structure_build`, `_build_input`, `_compute_read`, `_copy_source`, `_copy_destination` and `_postbuild_source`.
+  - **Who records them:** callers, in global barriers. The RHI tracks no state.
+- **Checks:** misuse isn't recorded, as for every recording call (09 §7).
+  - **Always:** a null or unaligned scratch address (256) or instance array (16); an update without `allow_update`; a compaction into its own source; a stale handle.
+  - **Debug builds only:** a target smaller than the description's prebuild size.
+
 ## 4. Use in shaders
 
 A compute pipeline binds a top-level structure through its bindless SRV index (`ResourceDescriptorHeap[index]` as `RaytracingAccelerationStructure`, SM 6.6) and traces with `RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES>`. The hit's `CommittedInstanceID()` and `CommittedPrimitiveIndex()` give the caller's id and triangle index, from which the shader reads per-face attributes (class, reflectivity) in a bindless buffer. Shaders are compiled offline with DXC to `cs_6_6` like every other shader ([18](18-graphics-shaders-and-pipelines.md)).

@@ -21,6 +21,7 @@
 #include <span>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace avis::rhi::d3d12
@@ -64,9 +65,40 @@ namespace avis::rhi::d3d12
         descriptor_lease uav;
     };
 
+    class postbuild_slots; // acceleration_structures.h
+
+    // A structure's slot in the post-build buffers (docs/design/19-rhi-ray-tracing.md §3), returned when the record is
+    // released, so a slot is free again only once the GPU is done with its structure
+    class postbuild_slot_lease
+    {
+    public:
+        postbuild_slot_lease() noexcept = default;
+        postbuild_slot_lease(postbuild_slots& owner, const std::uint32_t slot) noexcept :
+            owner_{ &owner },
+            slot_{ slot }
+        {}
+        postbuild_slot_lease(postbuild_slot_lease&& other) noexcept :
+            owner_{ std::exchange(other.owner_, nullptr) },
+            slot_{ other.slot_ }
+        {}
+        postbuild_slot_lease& operator=(postbuild_slot_lease&& other) noexcept;
+        postbuild_slot_lease(const postbuild_slot_lease&) = delete;
+        postbuild_slot_lease& operator=(const postbuild_slot_lease&) = delete;
+        ~postbuild_slot_lease();
+
+        std::uint32_t slot() const noexcept
+        {
+            return slot_;
+        }
+
+    private:
+        postbuild_slots* owner_ = nullptr;
+        std::uint32_t slot_ = 0;
+    };
+
     // An acceleration structure (docs/design/19-rhi-ray-tracing.md §3): a committed buffer in the
-    // acceleration-structure layout and its SRV. The compacted size sits behind a pointer, so the record stays movable;
-    // a resolved post-build query writes it (17.3).
+    // acceleration-structure layout, its SRV and its post-build slot. Whether a compacted size was ever written sits
+    // behind a pointer, so the record stays movable.
     struct acceleration_structure_record
     {
         com_ptr<ID3D12Resource> resource;
@@ -75,7 +107,8 @@ namespace avis::rhi::d3d12
         std::uint64_t size = 0;
         gpu_address address;
         descriptor_lease srv;
-        std::unique_ptr<std::atomic<std::uint64_t>> compacted_size;
+        postbuild_slot_lease postbuild;
+        std::unique_ptr<std::atomic<bool>> compacted_size_written; // a write_compacted_size was recorded
     };
 
     struct sampler_record

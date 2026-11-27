@@ -23,9 +23,13 @@ namespace avis::rhi
         depth_stencil = 0x20,
         render_target = 0x40,
         compute_shading = 0x80,
+        raytracing = 0x100, // DispatchRays; inline ray queries run in compute_shading
         copy = 0x200,
         execute_indirect = 0x800,
-        clear_unordered_access_view = 0x8000
+        emit_raytracing_acceleration_structure_postbuild_info = 0x4000, // write_compacted_size (19 §3)
+        clear_unordered_access_view = 0x8000,
+        build_raytracing_acceleration_structure = 0x80'0000,
+        copy_raytracing_acceleration_structure = 0x100'0000 // compaction
     };
 
     // Values equal D3D12_BARRIER_ACCESS's. `common` is 0, so an empty set means COMMON, not "no access".
@@ -43,6 +47,8 @@ namespace avis::rhi
         indirect_argument = 0x200,
         copy_destination = 0x400,
         copy_source = 0x800,
+        raytracing_acceleration_structure_read = 0x4000,
+        raytracing_acceleration_structure_write = 0x8000,
         no_access = 0x8000'0000
     };
 
@@ -110,6 +116,40 @@ namespace avis::rhi
         inline constexpr access_state copy_destination{ pipeline_synchronization::copy,
                                                         resource_access::copy_destination,
                                                         texture_layout::copy_destination };
+
+        // Acceleration structures (docs/design/19-rhi-ray-tracing.md §3), in global barriers. A build writes its target
+        // (and reads a bottom level, for a top level's build); a compute shader's ray queries read a top level;
+        // compaction and write_compacted_size read their source.
+        inline constexpr access_state acceleration_structure_build{
+            pipeline_synchronization::build_raytracing_acceleration_structure,
+            resource_access::raytracing_acceleration_structure_write,
+            texture_layout::common
+        };
+        inline constexpr access_state acceleration_structure_build_input{
+            pipeline_synchronization::build_raytracing_acceleration_structure,
+            resource_access::raytracing_acceleration_structure_read,
+            texture_layout::common
+        };
+        inline constexpr access_state acceleration_structure_compute_read{
+            pipeline_synchronization::compute_shading,
+            resource_access::raytracing_acceleration_structure_read,
+            texture_layout::common
+        };
+        inline constexpr access_state acceleration_structure_copy_source{
+            pipeline_synchronization::copy_raytracing_acceleration_structure,
+            resource_access::raytracing_acceleration_structure_read,
+            texture_layout::common
+        };
+        inline constexpr access_state acceleration_structure_copy_destination{
+            pipeline_synchronization::copy_raytracing_acceleration_structure,
+            resource_access::raytracing_acceleration_structure_write,
+            texture_layout::common
+        };
+        inline constexpr access_state acceleration_structure_postbuild_source{
+            pipeline_synchronization::emit_raytracing_acceleration_structure_postbuild_info,
+            resource_access::raytracing_acceleration_structure_read,
+            texture_layout::common
+        };
     } // namespace access_states
 
     struct texture_barrier

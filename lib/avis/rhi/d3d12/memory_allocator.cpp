@@ -211,7 +211,7 @@ namespace avis::rhi::d3d12
         acceleration_structure_record record;
         record.name = std::string{ name };
         record.size = size;
-        record.compacted_size = std::make_unique<std::atomic<std::uint64_t>>(0);
+        record.compacted_size_written = std::make_unique<std::atomic<bool>>(false);
 
         const buffer_description buffer{ .size = size, .usage = buffer_usage::unordered_access };
         D3D12_RESOURCE_DESC1 native = to_native(buffer);

@@ -1,5 +1,6 @@
 // Ray tracing in the RHI (docs/tasks/17-rhi-ray-tracing.md): the capability, require_raytracing and the adapter
-// preference (17.1); the ray_tracing view, acceleration-structure handles and write_instances (17.2).
+// preference (17.1); the ray_tracing view, acceleration-structure handles and write_instances (17.2); builds,
+// compaction and barriers (17.3).
 // The capability tests run on every adapter, WARP included; [raytracing] tests need tier 1.1.
 // The WARP of Windows 11 build 26300 reports tier 1.1 too, so a refusal is tested when an adapter lacks it and through
 // the gate's row otherwise.
@@ -9,6 +10,7 @@
 #include "helpers/rhi_fixture.h"
 #include "helpers/rhi_waits.h"
 
+#include "avis/rhi/command_list.h"
 #include "avis/rhi/completion_driver.h"
 #include "avis/rhi/configuration.h"
 #include "avis/rhi/d3d12/acceleration_structures.h"
@@ -18,6 +20,7 @@
 #include "avis/rhi/d3d12/device_state.h"
 #include "avis/rhi/d3d12/lifetime_manager.h"
 #include "avis/rhi/error.h"
+#include "avis/rhi/queue.h"
 #include "avis/rhi/ray_tracing.h"
 #include "avis/rhi/render_hardware_interface.h"
 #include "avis/rhi/resources.h"
@@ -629,4 +632,374 @@ TEST_CASE("write_instances produces the D3D12 instance layout", "[rhi][raytracin
 
     tracing.destroy(*first);
     tracing.destroy(*second);
+}
+
+// --- 17.3: builds, compaction and barriers ---
+
+namespace
+{
+    render_hardware_interface_configuration with_gpu_validation()
+    {
+        render_hardware_interface_configuration configuration;
+        configuration.debug.gpu_based_validation = true;
+        return configuration;
+    }
+
+    compute_command_list acquire_compute(avis::tests::test_rhi& hardware_interface, const std::string_view name)
+    {
+        auto list = command_lists{ *hardware_interface }.acquire<queue_type::compute>(name);
+        REQUIRE(list.has_value());
+        return std::move(*list);
+    }
+
+    void submit_and_wait(avis::tests::test_rhi& hardware_interface, compute_command_list& list)
+    {
+        auto point = queue<queue_type::compute>{ *hardware_interface }.submit(std::span{ &list, 1 });
+        REQUIRE(point.has_value());
+        hardware_interface.wait_for(*point);
+    }
+
+    // The fixture fails a test on debug-layer errors; the builds must not cause warnings either
+    void check_no_debug_layer_warnings(avis::tests::test_rhi& hardware_interface)
+    {
+        for (const std::string& line : hardware_interface.log().lines())
+        {
+            INFO(line);
+            CHECK_FALSE(line.starts_with("[warning]"));
+        }
+    }
+
+    std::uint64_t round_up(const std::uint64_t size)
+    {
+        return (size + acceleration_structure_alignment - 1) / acceleration_structure_alignment *
+               acceleration_structure_alignment;
+    }
+
+    void barrier(compute_recorder& recorder, const access_state& before, const access_state& after)
+    {
+        const global_barrier entry{ .before = before, .after = after };
+        recorder.barrier(std::span{ &entry, 1 }, {}, {});
+    }
+
+    // A quad's BLAS and a TLAS of two instances of it, with their scratch and instance buffers
+    struct two_level_scene
+    {
+        resources& memory;
+        ray_tracing& tracing;
+        quad_geometry quad;
+        avis::flags<build_flags> bottom_flags;
+        avis::flags<build_flags> top_flags;
+        build_sizes bottom_sizes;
+        build_sizes top_sizes;
+        acceleration_structure_handle bottom_level;
+        acceleration_structure_handle top_level;
+        buffer_handle scratch; // the BLAS's area first, then the TLAS's
+        buffer_handle instances; // upload, two packed instances
+
+        two_level_scene(
+            resources& resource_view,
+            ray_tracing& tracing_view,
+            const avis::flags<build_flags> bottom,
+            const avis::flags<build_flags> top) :
+            memory{ resource_view },
+            tracing{ tracing_view },
+            quad{ make_quad(resource_view) },
+            bottom_flags{ bottom },
+            top_flags{ top }
+        {
+            bottom_sizes = tracing.sizes(bottom_description());
+            // The instance buffer doesn't exist yet, and sizes don't depend on its address
+            top_sizes = tracing.sizes(top_level_description{ .instance_count = 2, .flags = top_flags });
+            auto created_bottom = tracing.create(bottom_sizes.result, "quad BLAS");
+            auto created_top = tracing.create(top_sizes.result, "two-instance TLAS");
+            REQUIRE(created_bottom.has_value());
+            REQUIRE(created_top.has_value());
+            bottom_level = *created_bottom;
+            top_level = *created_top;
+
+            const std::uint64_t scratch_size = std::max(bottom_sizes.scratch, bottom_sizes.update_scratch) +
+                                               std::max(top_sizes.scratch, top_sizes.update_scratch);
+            auto created_scratch = memory.create_buffer(
+                { .size = scratch_size, .usage = buffer_usage::unordered_access, .debug_name = "scratch" });
+            auto created_instances = memory.create_buffer(
+                { .size = 2 * instance_size,
+                  .usage = buffer_usage::shader_resource,
+                  .memory = memory_type::upload,
+                  .debug_name = "instances" });
+            REQUIRE(created_scratch.has_value());
+            REQUIRE(created_instances.has_value());
+            scratch = *created_scratch;
+            instances = *created_instances;
+            write(0.0f);
+        }
+
+        ~two_level_scene()
+        {
+            tracing.destroy(top_level);
+            tracing.destroy(bottom_level);
+            memory.destroy(scratch);
+            memory.destroy(instances);
+            memory.destroy(quad.buffer);
+        }
+
+        two_level_scene(const two_level_scene&) = delete;
+        two_level_scene& operator=(const two_level_scene&) = delete;
+
+        bottom_level_description bottom_description() const
+        {
+            return { .geometries = std::span{ &quad.geometry, 1 }, .flags = bottom_flags };
+        }
+
+        top_level_description top_description() const
+        {
+            return { .instances = memory.buffer_address(instances), .instance_count = 2, .flags = top_flags };
+        }
+
+        gpu_address bottom_scratch() const
+        {
+            return memory.buffer_address(scratch);
+        }
+
+        gpu_address top_scratch() const
+        {
+            return { memory.buffer_address(scratch).value +
+                     std::max(bottom_sizes.scratch, bottom_sizes.update_scratch) };
+        }
+
+        // Two instances of the quad, the second `shift` metres further along x than its place 2 m along it
+        void write(const float shift, std::optional<acceleration_structure_handle> bottom = {})
+        {
+            const acceleration_structure_handle used = bottom.value_or(bottom_level);
+            const std::array<instance_description, 2> packed{
+                instance_description{ .instance_id = 10, .mask = 0x01, .bottom_level = used },
+                instance_description{ .transform = { 1, 0, 0, 2 + shift, 0, 1, 0, 0, 0, 0, 1, 0 },
+                                      .instance_id = 11,
+                                      .mask = 0x02,
+                                      .bottom_level = used },
+            };
+            REQUIRE(tracing.write_instances(packed, memory.mapped_bytes(instances)).has_value());
+        }
+
+        // The BLAS, a barrier, the TLAS that reads it, and a barrier into compute reads
+        void record_builds(compute_recorder& recorder) const
+        {
+            recorder.build(bottom_level, bottom_description(), bottom_scratch());
+            barrier(
+                recorder,
+                access_states::acceleration_structure_build,
+                access_states::acceleration_structure_build_input);
+            recorder.build(top_level, top_description(), top_scratch());
+            barrier(
+                recorder,
+                access_states::acceleration_structure_build,
+                access_states::acceleration_structure_compute_read);
+        }
+    };
+} // namespace
+
+TEST_CASE("a BLAS and a TLAS build in one list under GPU-based validation", "[rhi][raytracing]")
+{
+    avis::tests::test_rhi hardware_interface{ with_gpu_validation() };
+    require_tier_1_1(hardware_interface);
+    resources resources{ *hardware_interface };
+    ray_tracing tracing{ *hardware_interface };
+    two_level_scene scene{ resources,
+                           tracing,
+                           build_flags::prefer_fast_trace | build_flags::allow_compaction,
+                           build_flags::prefer_fast_trace };
+
+    compute_command_list list = acquire_compute(hardware_interface, "two-level build");
+    scene.record_builds(list);
+    // The BLAS's compacted size, written after a barrier that lets the post-build info read it
+    CHECK(tracing.compacted_size(scene.bottom_level) == 0); // none recorded yet
+    barrier(list, access_states::acceleration_structure_build, access_states::acceleration_structure_postbuild_source);
+    list.write_compacted_size(scene.bottom_level);
+    submit_and_wait(hardware_interface, list);
+
+    const std::uint64_t compacted = tracing.compacted_size(scene.bottom_level);
+    CHECK(compacted > 0);
+    CHECK(compacted <= scene.bottom_sizes.result);
+    CHECK(tracing.compacted_size(scene.top_level) == 0); // never written
+    check_no_debug_layer_warnings(hardware_interface);
+}
+
+TEST_CASE("compaction gives a smaller structure that builds into a TLAS", "[rhi][raytracing]")
+{
+    avis::tests::test_rhi hardware_interface{ with_gpu_validation() };
+    require_tier_1_1(hardware_interface);
+    resources resources{ *hardware_interface };
+    ray_tracing tracing{ *hardware_interface };
+    two_level_scene scene{ resources,
+                           tracing,
+                           build_flags::prefer_fast_trace | build_flags::allow_compaction,
+                           build_flags::prefer_fast_trace };
+
+    compute_command_list first = acquire_compute(hardware_interface, "build and size");
+    scene.record_builds(first);
+    barrier(first, access_states::acceleration_structure_build, access_states::acceleration_structure_postbuild_source);
+    first.write_compacted_size(scene.bottom_level);
+    submit_and_wait(hardware_interface, first);
+    const std::uint64_t compacted_size = tracing.compacted_size(scene.bottom_level);
+    REQUIRE(compacted_size > 0);
+
+    const auto compacted = tracing.create(round_up(compacted_size), "compacted BLAS");
+    REQUIRE(compacted.has_value());
+    CHECK(tracing.size(*compacted) <= scene.bottom_sizes.result);
+
+    // Compact, size the copy, then build the TLAS again over the compacted BLAS
+    compute_command_list second = acquire_compute(hardware_interface, "compact");
+    second.compact(*compacted, scene.bottom_level);
+    barrier(
+        second,
+        access_states::acceleration_structure_copy_destination,
+        access_states::acceleration_structure_postbuild_source);
+    second.write_compacted_size(*compacted);
+    barrier(
+        second,
+        access_states::acceleration_structure_copy_destination,
+        access_states::acceleration_structure_build_input);
+    scene.write(0.0f, *compacted);
+    second.build(scene.top_level, scene.top_description(), scene.top_scratch());
+    barrier(second, access_states::acceleration_structure_build, access_states::acceleration_structure_compute_read);
+    submit_and_wait(hardware_interface, second);
+
+    CHECK(tracing.compacted_size(*compacted) > 0);
+    CHECK(tracing.compacted_size(*compacted) <= compacted_size);
+    tracing.destroy(*compacted);
+    check_no_debug_layer_warnings(hardware_interface);
+}
+
+TEST_CASE("update builds refit a BLAS and a TLAS in place", "[rhi][raytracing]")
+{
+    avis::tests::test_rhi hardware_interface{ with_gpu_validation() };
+    require_tier_1_1(hardware_interface);
+    resources resources{ *hardware_interface };
+    ray_tracing tracing{ *hardware_interface };
+    two_level_scene scene{ resources, tracing, build_flags::allow_update, build_flags::allow_update };
+
+    compute_command_list first = acquire_compute(hardware_interface, "first build");
+    scene.record_builds(first);
+    submit_and_wait(hardware_interface, first);
+
+    // Moved vertices (the quad raised by 1 m) and a moved instance, updated in place
+    const std::span<std::byte> vertices = resources.mapped_bytes(scene.quad.buffer);
+    for (std::size_t vertex = 0; vertex < 4; ++vertex)
+    {
+        constexpr float raised = 1.0f;
+        std::memcpy(vertices.data() + vertex * 12 + 8, &raised, sizeof(raised));
+    }
+    scene.write(3.0f);
+
+    compute_command_list update = acquire_compute(hardware_interface, "update");
+    barrier(update, access_states::acceleration_structure_compute_read, access_states::acceleration_structure_build);
+    update.build(scene.bottom_level, scene.bottom_description(), scene.bottom_scratch(), scene.bottom_level);
+    barrier(update, access_states::acceleration_structure_build, access_states::acceleration_structure_build_input);
+    update.build(scene.top_level, scene.top_description(), scene.top_scratch(), scene.top_level);
+    barrier(update, access_states::acceleration_structure_build, access_states::acceleration_structure_compute_read);
+    submit_and_wait(hardware_interface, update);
+
+    // An update from one structure into another of the same size
+    const auto copy = tracing.create(scene.top_sizes.result, "updated copy");
+    REQUIRE(copy.has_value());
+    compute_command_list into_other = acquire_compute(hardware_interface, "update into another");
+    into_other.build(*copy, scene.top_description(), scene.top_scratch(), scene.top_level);
+    barrier(
+        into_other, access_states::acceleration_structure_build, access_states::acceleration_structure_compute_read);
+    submit_and_wait(hardware_interface, into_other);
+    tracing.destroy(*copy);
+    check_no_debug_layer_warnings(hardware_interface);
+}
+
+TEST_CASE("acceleration-structure recording calls refuse misuse", "[rhi][raytracing]")
+{
+    avis::tests::recorded_assertions assertions;
+    avis::tests::test_rhi hardware_interface;
+    require_tier_1_1(hardware_interface);
+    hardware_interface.accept_errors(); // every refusal asserts or logs
+    resources resources{ *hardware_interface };
+    ray_tracing tracing{ *hardware_interface };
+    two_level_scene scene{ resources, tracing, build_flags::prefer_fast_trace, build_flags::prefer_fast_trace };
+
+    const auto undersized = tracing.create(256, "too small");
+    REQUIRE(undersized.has_value());
+    const auto stale = tracing.create(256, "stale");
+    REQUIRE(stale.has_value());
+    tracing.destroy(*stale);
+
+    compute_command_list list = acquire_compute(hardware_interface, "misuse");
+    const auto refused = [&](const std::string_view message, const auto& record)
+    {
+        INFO(message);
+        assertions.clear();
+        record();
+        CHECK(assertions.count() == 1);
+        CHECK(assertions.contains(message));
+    };
+
+    refused(
+        "isn't a non-null multiple of 256", [&] { list.build(scene.bottom_level, scene.bottom_description(), {}); });
+    refused(
+        "isn't a non-null multiple of 256",
+        [&] { list.build(scene.bottom_level, scene.bottom_description(), { scene.bottom_scratch().value + 128 }); });
+    top_level_description misaligned = scene.top_description();
+    misaligned.instances.value += 8;
+    refused("the instance address", [&] { list.build(scene.top_level, misaligned, scene.top_scratch()); });
+    refused(
+        "an update needs build_flags::allow_update",
+        [&]
+        { list.build(scene.bottom_level, scene.bottom_description(), scene.bottom_scratch(), scene.bottom_level); });
+    refused(
+        "stale or invalid acceleration structure handle",
+        [&] { list.build(*stale, scene.bottom_description(), scene.bottom_scratch()); });
+    refused(
+        "compact: the target and the source are the same structure",
+        [&] { list.compact(scene.bottom_level, scene.bottom_level); });
+    refused(
+        "write_compacted_size: stale or invalid acceleration structure handle",
+        [&] { list.write_compacted_size(*stale); });
+#ifndef NDEBUG
+    // A thousand instances need more than 256 bytes on every driver (WARP fits the quad's BLAS in 256). The check
+    // refuses before the native call, so the instance buffer holding two doesn't matter.
+    top_level_description many = scene.top_description();
+    many.instance_count = 1000;
+    REQUIRE(tracing.sizes(many).result > 256);
+    refused(
+        "'too small' has 256 bytes, the description needs",
+        [&] { list.build(*undersized, many, scene.top_scratch()); });
+#endif
+
+    // Nothing was recorded, so the list submits clean
+    submit_and_wait(hardware_interface, list);
+    tracing.destroy(*undersized);
+}
+
+TEST_CASE("post-build slots come back when a structure is released", "[rhi][raytracing]")
+{
+    avis::tests::test_rhi hardware_interface;
+    require_tier_1_1(hardware_interface);
+    ray_tracing tracing{ *hardware_interface };
+    const d3d12::acceleration_structure_manager& manager = hardware_interface->state().acceleration_structures();
+    const std::uint32_t free_before = manager.free_postbuild_slots();
+    CHECK(free_before == d3d12::acceleration_structure_manager::maximum_structures);
+
+    const auto first = tracing.create(256, "first");
+    const auto second = tracing.create(256, "second");
+    REQUIRE(first.has_value());
+    REQUIRE(second.has_value());
+    CHECK(manager.free_postbuild_slots() == free_before - 2);
+    const auto offset = [&](const acceleration_structure_handle handle)
+    { return d3d12::acceleration_structure_manager::postbuild_offset(*manager.find(handle)); };
+    CHECK(offset(*first) == 0);
+    CHECK(offset(*second) == 8);
+
+    tracing.destroy(*first);
+    CHECK(manager.free_postbuild_slots() == free_before - 2); // deferred, like its memory
+    hardware_interface->wait_idle();
+    CHECK(manager.free_postbuild_slots() == free_before - 1);
+
+    const auto third = tracing.create(256, "third");
+    REQUIRE(third.has_value());
+    CHECK(offset(*third) == 0); // the lowest free slot
+    tracing.destroy(*second);
+    tracing.destroy(*third);
 }

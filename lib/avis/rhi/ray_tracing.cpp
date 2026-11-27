@@ -73,7 +73,7 @@ namespace avis::rhi
             AVIS_RHI_CHECK(false, "ray_tracing::compacted_size: stale or invalid acceleration structure handle");
             return 0;
         }
-        return record->compacted_size->load(std::memory_order_acquire);
+        return structures_->compacted_size(*record);
     }
 
     result<void> ray_tracing::write_instances(

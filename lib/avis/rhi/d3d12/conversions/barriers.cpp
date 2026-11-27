@@ -32,6 +32,16 @@ namespace avis::rhi::d3d12
         static_assert(
             bits(pipeline_synchronization::clear_unordered_access_view) ==
             D3D12_BARRIER_SYNC_CLEAR_UNORDERED_ACCESS_VIEW);
+        static_assert(bits(pipeline_synchronization::raytracing) == D3D12_BARRIER_SYNC_RAYTRACING);
+        static_assert(
+            bits(pipeline_synchronization::emit_raytracing_acceleration_structure_postbuild_info) ==
+            D3D12_BARRIER_SYNC_EMIT_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO);
+        static_assert(
+            bits(pipeline_synchronization::build_raytracing_acceleration_structure) ==
+            D3D12_BARRIER_SYNC_BUILD_RAYTRACING_ACCELERATION_STRUCTURE);
+        static_assert(
+            bits(pipeline_synchronization::copy_raytracing_acceleration_structure) ==
+            D3D12_BARRIER_SYNC_COPY_RAYTRACING_ACCELERATION_STRUCTURE);
 
         // resource_access equals D3D12_BARRIER_ACCESS bit for bit (§10)
         static_assert(bits(resource_access::common) == D3D12_BARRIER_ACCESS_COMMON);
@@ -46,6 +56,12 @@ namespace avis::rhi::d3d12
         static_assert(bits(resource_access::indirect_argument) == D3D12_BARRIER_ACCESS_INDIRECT_ARGUMENT);
         static_assert(bits(resource_access::copy_destination) == D3D12_BARRIER_ACCESS_COPY_DEST);
         static_assert(bits(resource_access::copy_source) == D3D12_BARRIER_ACCESS_COPY_SOURCE);
+        static_assert(
+            bits(resource_access::raytracing_acceleration_structure_read) ==
+            D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);
+        static_assert(
+            bits(resource_access::raytracing_acceleration_structure_write) ==
+            D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE);
         static_assert(bits(resource_access::no_access) == static_cast<std::uint32_t>(D3D12_BARRIER_ACCESS_NO_ACCESS));
 
         constexpr std::array<std::pair<texture_layout, D3D12_BARRIER_LAYOUT>, 15> layouts{ {

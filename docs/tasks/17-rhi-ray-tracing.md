@@ -7,7 +7,7 @@
 | Namespace | `avis::rhi` (public), `avis::rhi::d3d12` (private), `avis::graphics` (the render-graph resource kind) |
 | New public headers | `include/avis/rhi/ray_tracing.h` |
 | New sources | `lib/avis/rhi/ray_tracing.cpp`, `lib/avis/rhi/d3d12/acceleration_structures.{h,cpp}` (the private `acceleration_structure_manager`, 17.2) |
-| Changed | `include/avis/rhi/render_hardware_interface.h` (`raytracing_tier`, `hardware_capabilities::raytracing`), `include/avis/rhi/configuration.h` (`require_raytracing`, `adapter_preference`), `lib/avis/rhi/d3d12/capability_gate.*`, `adapter_selector.*`, `device.*` and `device_state.*` (17.1, 17.2), `descriptor_heaps.*`, `memory_allocator.*`, `resource_manager.*` and `resource_records.h` (17.2), `lib/avis/CMakeLists.txt`, `include/avis/rhi/command_list.h` (`build`, `compact`, `write_compacted_size` on compute and graphics recorders), the capability gate and adapter selection, `include/avis/graphics/render_pass_builder.h` and the render-graph compiler (acceleration structures as a resource kind) |
+| Changed | `include/avis/rhi/render_hardware_interface.h` (`raytracing_tier`, `hardware_capabilities::raytracing`), `include/avis/rhi/configuration.h` (`require_raytracing`, `adapter_preference`), `lib/avis/rhi/d3d12/capability_gate.*`, `adapter_selector.*`, `device.*` and `device_state.*` (17.1, 17.2), `descriptor_heaps.*`, `memory_allocator.*`, `resource_manager.*` and `resource_records.h` (17.2, 17.3), `include/avis/rhi/barriers.h`, `lib/avis/rhi/command_list.cpp`, `lib/avis/rhi/d3d12/command_list_pool.h` and `conversions/barriers.cpp` (17.3), `lib/avis/CMakeLists.txt`, `include/avis/rhi/command_list.h` (`build`, `compact`, `write_compacted_size` on compute and graphics recorders), the capability gate and adapter selection, `include/avis/graphics/render_pass_builder.h` and the render-graph compiler (acceleration structures as a resource kind) |
 | Tests | `tests/test_rhi_ray_tracing.cpp`, `test_rhi_ray_tracing_repeatability.cpp`, `test_render_graph_acceleration_structures.cpp`; test shaders `tests/shaders/ray_query_test.cs.hlsl` |
 | Prerequisites | [Task 6](06-rhi.md) (the RHI: views, handles, bindless, recorders, deferred release, capability gate), [Task 8](08-graphics-shaders-and-pipelines.md) (`avis_add_shaders`, shader library, pipeline cache for the test shaders), [Task 9](09-render-graph.md) (the render graph, for 17.5). 17.6's repeatability test needs the synthetic test world ([task 18.9](18-world-builder.md)) and the tile loader ([task 16.6](16-geo-and-world-assets.md)). |
 
@@ -90,12 +90,38 @@ flowchart LR
 ## 17.3 Builds, compaction and barriers
 19 §3.
 
-- [ ] `command_recorder<compute>` and `<graphics>` gain `build(target, bottom_level_description, scratch, update_source)`, `build(target, top_level_description, scratch, update_source)`, `compact(target, source)` and `write_compacted_size(source)` (resolved like timestamps, read with `compacted_size` once the list completed).
-- [ ] Barriers: `global_barrier { sync: BUILD_RAYTRACING_ACCELERATION_STRUCTURE → COMPUTE_SHADING (or the next build), access: RAYTRACING_ACCELERATION_STRUCTURE_WRITE → _READ }` with the enhanced-barrier enums the RHI exposes (09 §10); add the sync and access bits to `rhi/barriers.h` if they're missing.
-- [ ] An update build (`allow_update`, `update_source`) and a refit of the same handle in place are supported; a build into a structure in use by an earlier submission is the caller's business, as for any buffer.
-- [ ] Debug checks, moved from 17.2: the scratch address is a multiple of 256 and a top level's instances of 16, and the target is large enough for the sizes the description needs.
+- [x] `command_recorder<compute>` and `<graphics>` gain `build(target, bottom_level_description, scratch, update_source)`, `build(target, top_level_description, scratch, update_source)`, `compact(target, source)` and `write_compacted_size(source)` (resolved like timestamps, read with `compacted_size` once the list completed).
+
+  *As implemented:* the four calls are on every recorder but the copy recorder (`requires(Queue != queue_type::copy)`), and reach the manager through the recording context.
+  - **`build`:** converts the description with 17.2's helpers and calls `BuildRaytracingAccelerationStructure` with no post-build info.
+  - **`compact`:** `CopyRaytracingAccelerationStructure` in `COMPACT` mode.
+  - **`write_compacted_size`:** isn't a query heap, because D3D12 writes post-build info only to GPU memory with unordered access. So the manager has two buffers of 64 Ki slots of 8 bytes (1 MiB in all): one on the GPU and its readback copy. Each structure gets a slot at `create`, and it comes back with the structure's deferred release, so a slot is never reused while the GPU may still write it.
+    - **What it records:** a global barrier, the emit into the structure's slot, a second barrier, then the copy into the same offset of the readback buffer.
+    - **`compacted_size`:** reads the slot. It's 0 until a `write_compacted_size` was recorded, and valid once that list completed, as for timestamps.
+    - **The limit:** `create` fails with `out_of_memory` when 65,536 structures are alive. The manager is created through a factory now, and allocates nothing without tier 1.1.
+- [x] Barriers: `global_barrier { sync: BUILD_RAYTRACING_ACCELERATION_STRUCTURE → COMPUTE_SHADING (or the next build), access: RAYTRACING_ACCELERATION_STRUCTURE_WRITE → _READ }` with the enhanced-barrier enums the RHI exposes (09 §10); add the sync and access bits to `rhi/barriers.h` if they're missing.
+
+  *As implemented:* `pipeline_synchronization` gained `raytracing`, `emit_raytracing_acceleration_structure_postbuild_info`, `build_raytracing_acceleration_structure` and `copy_raytracing_acceleration_structure`. `resource_access` gained `raytracing_acceleration_structure_read` and `_write`. All are checked against D3D12's values like the others.
+  - **Named states in `access_states`:** `acceleration_structure_build` (a build's write), `_build_input` (a bottom level a top-level build reads), `_compute_read` (ray queries), `_copy_source` and `_copy_destination` (compaction) and `_postbuild_source` (`write_compacted_size`'s read).
+  - **Who records the barriers:** the caller, as for every other resource. The one exception is the internal barriers around `write_compacted_size`'s copy.
+- [x] An update build (`allow_update`, `update_source`) and a refit of the same handle in place are supported; a build into a structure in use by an earlier submission is the caller's business, as for any buffer.
+
+  *As implemented:* with `update_source` the build adds `PERFORM_UPDATE` and reads the source's address; the target may be the source (in place) or another structure.
+- [x] Debug checks, moved from 17.2: the scratch address is a multiple of 256 and a top level's instances of 16, and the target is large enough for the sizes the description needs.
+
+  *As implemented:* each failed check is an `AVIS_RHI_CHECK` and the call isn't recorded, in every build.
+  - **In every build:** a scratch address that is null or not a multiple of 256; instances that are null or not a multiple of 16 when there are any; an update without `allow_update`; a compaction into its own source; a stale handle.
+  - **In debug builds only:** the target's size against the description's prebuild size, because prebuild info isn't free.
+  - **Not checkable:** a scratch buffer's size and usage, since builds take only addresses.
 
 **Tests:** build a BLAS of two triangles and a TLAS of two instances in one list, with the barrier in between, under the debug layer and GPU-based validation with no messages; an update build with moved instances; compaction to a smaller structure that traces the same hits (17.4's shader).
+
+*As implemented:* 5 more test cases in `test_rhi_ray_tracing.cpp`, passing on the RX 7800 XT and on WARP. The GPU tests run with GPU-based validation, and fail on any debug-layer error (the fixture) or warning (`check_no_debug_layer_warnings`):
+- **One list:** a quad's BLAS, the barrier, a two-instance TLAS, then the BLAS's compacted size. The size is 0 before anything was recorded, then non-zero and at most the BLAS's size once the list completed.
+- **Compaction:** into a structure of the compacted size, which is at most the original's. Then a TLAS is built over the compacted BLAS, and the copy's own compacted size is at most the original's. **Tracing the same hits** needs 17.4's shader, so 17.4 checks it.
+- **Updates:** the BLAS refit in place after its vertices were raised, the TLAS in place after an instance moved, and an update from one TLAS into another.
+- **Refusals:** each of the checks above asserts once, then the list, with nothing recorded, submits cleanly. WARP fits the quad's BLAS in 256 bytes, so the size check uses a TLAS of 1,000 instances.
+- **Post-build slots:** the lowest free slot is taken, and comes back only once the structure's release ran.
 
 ## 17.4 Inline ray queries in a compute shader
 19 §4.
@@ -103,7 +129,7 @@ flowchart LR
 - [ ] `tests/shaders/ray_query_test.cs.hlsl`: binds the TLAS by its bindless index (`ResourceDescriptorHeap[index]` as `RaytracingAccelerationStructure`, SM 6.6), traces one ray per thread with `RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES>` and an instance mask, and writes `{t, instance id, primitive index, hit}` per ray to a UAV. Compiled with DXC to `cs_6_6` through `avis_add_shaders` like the other test shaders (13 §3).
 - [ ] The root signature and bindless conventions are the RHI's existing ones (09 §7); nothing new in the RHI is needed for the shader side. Document that in 19 §4 if it holds.
 
-**Tests:** known rays against the two-instance TLAS hit at the expected distances (within 1e-5 m), with the expected instance ids and primitive indices; a mask that excludes one instance never hits it; rays that miss report no hit.
+**Tests:** known rays against the two-instance TLAS hit at the expected distances (within 1e-5 m), with the expected instance ids and primitive indices; a mask that excludes one instance never hits it; rays that miss report no hit. *From 17.3:* a TLAS over a compacted BLAS traces the same hits as over the original.
 
 ## 17.5 Acceleration structures in the render graph
 19 §3, 10.

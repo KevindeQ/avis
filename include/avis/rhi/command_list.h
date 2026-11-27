@@ -7,6 +7,7 @@
 
 #include "avis/error.h"
 #include "avis/rhi/barriers.h"
+#include "avis/rhi/ray_tracing.h"
 #include "avis/rhi/resources.h"
 #include "avis/rhi/types.h"
 
@@ -137,6 +138,38 @@ namespace avis::rhi
         void clear_unordered_access_float(texture_handle texture, bindless_index view, std::span<const float, 4> values)
             requires(Queue != queue_type::copy);
         void clear_unordered_access_uint(texture_handle texture, bindless_index view, std::span<const std::uint32_t, 4> values)
+            requires(Queue != queue_type::copy);
+
+        // Acceleration structures (docs/design/19-rhi-ray-tracing.md §3). The RHI tracks no state: a build's target
+        // is read only after a global barrier from access_states::acceleration_structure_build, and a build into a
+        // structure the GPU still reads is the caller's business. scratch is caller-owned GPU memory with unordered
+        // access, at least sizes(description).scratch (update_scratch for an update) bytes, a multiple of
+        // acceleration_structure_alignment. With update_source, the build updates it into target (the same handle
+        // refits in place); the source must have been built with build_flags::allow_update, and the description must
+        // be the one it was built with, apart from addresses, transforms and instances. Debug builds also check that
+        // target is at least sizes(description).result bytes.
+        void build(
+            acceleration_structure_handle target,
+            const bottom_level_description& description,
+            gpu_address scratch,
+            std::optional<acceleration_structure_handle> update_source = {})
+            requires(Queue != queue_type::copy);
+        // instances: instance_count packed instances (ray_tracing::write_instances), instance_alignment aligned
+        void build(
+            acceleration_structure_handle target,
+            const top_level_description& description,
+            gpu_address scratch,
+            std::optional<acceleration_structure_handle> update_source = {})
+            requires(Queue != queue_type::copy);
+        // Copies source, built with build_flags::allow_compaction, compacted into target, which holds at least
+        // ray_tracing::compacted_size(source) bytes. Barriers: acceleration_structure_copy_source on source and
+        // acceleration_structure_copy_destination on target, before and after.
+        void compact(acceleration_structure_handle target, acceleration_structure_handle source)
+            requires(Queue != queue_type::copy);
+        // Writes the size source compacts to, read with ray_tracing::compacted_size once this list completed. source
+        // is read after a barrier into access_states::acceleration_structure_postbuild_source; the copy to the
+        // readback memory and its barriers are recorded here.
+        void write_compacted_size(acceleration_structure_handle source)
             requires(Queue != queue_type::copy);
 
         // ---- graphics only ----
