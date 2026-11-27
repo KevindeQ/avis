@@ -28,6 +28,7 @@ import numpy as np
 
 from avis_world.geo import CellId
 from avis_world.mesh import BORDER_EPSILON_M, TileMesh
+from avis_world.parallel import SERIAL, TilePool
 from avis_world.tiling import TileFrame, tile_frame
 
 LOD_LEVELS = (19, 18, 17)
@@ -313,8 +314,17 @@ def _one_pass(positions, triangles, classes, flags, sides, quadrics, cos_sharp, 
     return collapses
 
 
-def build_lods(tiles: dict[CellId, TileMesh], settings: LodSettings = LodSettings()) -> tuple[dict[CellId, LodMesh], dict]:
-    """Every LOD cell over the leaf tiles (needs their classes and reflectivity), by level then id."""
+def _lod_job(children: list[LodMesh], parent: CellId, budget: float, settings: LodSettings) -> LodMesh:
+    """One LOD cell (a job of the build's ``TilePool``): its children merged and simplified."""
+    merged = merge(children, parent)
+    simplify(merged, max(1, round(budget * merged.full_triangles)), settings)
+    return merged
+
+
+def build_lods(tiles: dict[CellId, TileMesh], settings: LodSettings = LodSettings(),
+               pool: TilePool = SERIAL) -> tuple[dict[CellId, LodMesh], dict]:
+    """Every LOD cell over the leaf tiles (needs their classes and reflectivity), by level then id; the cells of
+    one level are independent jobs on ``pool``."""
     current = {tile: from_leaf(mesh) for tile, mesh in sorted(tiles.items())}
     lods: dict[CellId, LodMesh] = {}
     statistics = {}
@@ -322,14 +332,11 @@ def build_lods(tiles: dict[CellId, TileMesh], settings: LodSettings = LodSetting
         groups: dict[CellId, list[LodMesh]] = {}
         for tile, mesh in current.items():
             groups.setdefault(tile.ancestor(level), []).append(mesh)
-        following = {}
-        triangles = 0
-        for parent in sorted(groups):
-            merged = merge(groups[parent], parent)
-            simplify(merged, max(1, round(LOD_BUDGETS[level] * merged.full_triangles)), settings)
-            following[parent] = merged
-            lods[parent] = merged
-            triangles += len(merged.triangles)
+        parents = sorted(groups)
+        following = dict(zip(parents, pool.map(_lod_job, [(groups[parent], parent, LOD_BUDGETS[level], settings)
+                                                          for parent in parents])))
+        lods.update(following)
+        triangles = sum(len(merged.triangles) for merged in following.values())
         statistics[str(level)] = {"tiles": len(following), "triangles": triangles}
         current = following
     return lods, statistics

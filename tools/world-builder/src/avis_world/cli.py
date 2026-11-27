@@ -38,12 +38,17 @@ def _build(arguments) -> int:
     if plan.pending:
         tasks = ", ".join(sorted({stage.comes_with for stage in plan.pending}))
         raise NotImplementedYet(f"the plan needs stages that come with task {tasks}; nothing was run")
+    if arguments.threads < 1:
+        raise ConfigurationError(f"--threads must be at least 1, not {arguments.threads}")
     context = BuildContext(recording=plan.recording, plan=plan, output=arguments.output, threads=arguments.threads)
-    for stage in plan.stages:
-        if not stage.skipped:
-            logger.info("%s: %s", stage.stage, stage.method)
-            stage.make().run(context)
-    summary = write_pack(context, arguments.output)
+    try:
+        for stage in plan.stages:
+            if not stage.skipped:
+                logger.info("%s: %s", stage.stage, stage.method)
+                stage.make().run(context)
+        summary = write_pack(context, arguments.output)
+    finally:
+        context.close()
     for warning in context.warnings:
         logger.warning("build: %s", warning)
     sys.stdout.write(f"Wrote {summary['world_id']} to {arguments.output}: {summary['tiles']} tiles, "
@@ -70,7 +75,7 @@ def make_parser() -> ArgumentParser:
     build.add_argument("configuration", type=Path, help="the pipeline configuration (YAML)")
     build.add_argument("--pack", type=Path, help="the canonical recording to build from, instead of the configuration's source")
     build.add_argument("--output", "-o", type=Path, required=True, help="the world asset pack's directory")
-    build.add_argument("--threads", type=int, default=1, help="worker threads, across tiles only")
+    build.add_argument("--threads", type=int, default=1, help="workers across tiles (processes); the pack doesn't depend on it (04b §10)")
     build.set_defaults(run=_build)
 
     inspect = commands.add_parser("inspect", help="print a world asset pack's manifest and verify its hashes")

@@ -308,11 +308,10 @@ def write_pack(context, directory: Path, lod_settings: LodSettings = LodSettings
     ground = GroundSurface(surface.tiles, table)
     measure_height_offsets(actors, ground.height)
 
-    lods, lod_statistics = build_lods(surface.tiles, lod_settings)
-    tiles = [_tile(mesh.frame, mesh.positions, mesh.triangles, mesh.classes, mesh.reflectivity, mesh.flags)
-             for _, mesh in sorted(surface.tiles.items())]
-    tiles += [_tile(lod.frame, lod.positions, lod.triangles, lod.classes, lod.reflectivity, lod.flags)
-              for _, lod in sorted(lods.items())]
+    lods, lod_statistics = build_lods(surface.tiles, lod_settings, context.pool)
+    meshes = [mesh for _, mesh in sorted(surface.tiles.items())] + [lod for _, lod in sorted(lods.items())]
+    tiles = context.pool.map(_tile, [(m.frame, m.positions, m.triangles, m.classes, m.reflectivity, m.flags)
+                                     for m in meshes])
     qualities = []
     for _, mesh in sorted(surface.tiles.items()):
         quality = tile_quality(mesh, trajectory)

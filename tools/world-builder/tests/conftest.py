@@ -4,6 +4,8 @@ import sys
 
 import pytest
 
+import avis_world  # noqa: F401  (holds native libraries to one thread before numpy loads, 04b §10)
+
 TOOL_ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = TOOL_ROOT.parents[1]
 GOLDEN_VECTORS_PATH = REPOSITORY_ROOT / "tests" / "data" / "geo" / "golden_vectors.json"

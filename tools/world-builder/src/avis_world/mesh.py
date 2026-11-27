@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from avis_world.tiling import INWARD, Plane, TileFrame, move_points
-from avis_world.tsdf import pack, packed_offset
+from avis_world.tsdf import pack, packed_offset, unpack
 
 FILLED = 1  # AVIS_face_attributes flags bit 0 (04a appendix A)
 CHANGED = 2
@@ -115,8 +115,20 @@ class SeenCells:
     cell: float
     keys: np.ndarray  # sorted packed cells
     sweeps: np.ndarray  # how many sweeps had a return in the cell or one of its 26 neighbours
+    low: np.ndarray | None = None  # the region (whole cells) these cells were cropped to, or None for all
+    high: np.ndarray | None = None
+
+    def within(self, low: np.ndarray, high: np.ndarray) -> SeenCells:
+        """Only the cells that meet the box ``[low, high]``: the same counts for any point inside it."""
+        first = np.floor(np.asarray(low, dtype=np.float64) / self.cell).astype(np.int64)
+        last = np.floor(np.asarray(high, dtype=np.float64) / self.cell).astype(np.int64)
+        cells = unpack(self.keys)
+        keep = np.all((cells >= first) & (cells <= last), axis=1)
+        return SeenCells(self.cell, self.keys[keep], self.sweeps[keep], first * self.cell, (last + 1) * self.cell)
 
     def count(self, points: np.ndarray) -> np.ndarray:
+        if self.low is not None and len(points) and (np.any(points < self.low) or np.any(points >= self.high)):
+            raise ValueError("points outside the region the seen cells were cropped to")
         if len(self.keys) == 0:
             return np.zeros(len(points), dtype=np.int64)
         keys = pack(np.floor(points / self.cell).astype(np.int64))

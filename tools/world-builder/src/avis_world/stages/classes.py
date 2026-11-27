@@ -32,6 +32,20 @@ def _trajectory_in(context: BuildContext, anchor) -> np.ndarray:
     return move_points(trajectory.positions, trajectory.anchor, anchor)
 
 
+def _classify_job(mesh, points, classes, weights, trajectory, table, settings) -> tuple[np.ndarray, dict]:
+    """One tile's classes (a job of the build's ``TilePool``): the classes and the statistics."""
+    statistics = classify_tile(mesh, points, classes, weights, trajectory, table, settings)
+    return mesh.classes, statistics
+
+
+def _classify(context: BuildContext, jobs: list[tuple]) -> list[dict]:
+    per_tile = []
+    for job, (classes, statistics) in zip(jobs, context.pool.map(_classify_job, jobs)):
+        job[0].classes = classes
+        per_tile.append(statistics)
+    return per_tile
+
+
 def _summarise(per_tile: list[dict]) -> dict:
     keys = sorted({key for statistics in per_tile for key in statistics})
     return {key: int(sum(statistics.get(key, 0) for statistics in per_tile)) for key in keys}
@@ -50,10 +64,9 @@ class SemanticsProvided(Stage):
         table = load_class_table()
         settings = SemanticsSettings()
         points, _, weights, classes = static_points(context)
-        per_tile = []
-        for _, mesh, near, local in _by_anchor(context, points):
-            per_tile.append(classify_tile(mesh, local[near], classes[near], weights[near],
-                                          _trajectory_in(context, mesh.anchor), table, settings))
+        jobs = [(mesh, local[near], classes[near], weights[near], _trajectory_in(context, mesh.anchor), table, settings)
+                for _, mesh, near, local in _by_anchor(context, points)]
+        per_tile = _classify(context, jobs)
         context.results.setdefault("capabilities", set()).add("semantics")
         context.settings[self.stage] = {"method": "vote of the provided labels", **settings.as_dict(),
                                         "statistics": _summarise(per_tile)}
@@ -69,6 +82,6 @@ class SemanticsFromGeometry(Stage):
     def run(self, context: BuildContext) -> None:
         table = load_class_table()
         settings = SemanticsSettings()
-        per_tile = [classify_tile(mesh, None, None, None, _trajectory_in(context, mesh.anchor), table, settings)
-                    for _, mesh in sorted(context.results["surface"].tiles.items())]
+        per_tile = _classify(context, [(mesh, None, None, None, _trajectory_in(context, mesh.anchor), table, settings)
+                                       for _, mesh in sorted(context.results["surface"].tiles.items())])
         context.settings[self.stage] = {"method": "geometry only", **settings.as_dict(), "statistics": _summarise(per_tile)}

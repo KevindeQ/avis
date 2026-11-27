@@ -46,7 +46,8 @@ class TsdfFromFusedPoints(Stage):
                                      f"rule that faces are seen in {settings.min_sweeps} sweeps isn't applied")
         points, normals, weights, _ = static_points(context, settings)
         sweeps = [sweep.points[sweep.removed == 0] for sweep in removal.sweeps]
-        surface = build_surface(points, normals, weights, sweeps, trajectory.positions, trajectory.anchor, settings)
+        surface = build_surface(points, normals, weights, sweeps, trajectory.positions, trajectory.anchor, settings,
+                                context.pool)
         context.results[self.stage] = surface
 
         statistics = dict(surface.statistics)

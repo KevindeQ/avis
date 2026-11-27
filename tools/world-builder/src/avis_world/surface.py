@@ -13,6 +13,8 @@ returns of each sweep, and the trajectory, and returns one ``TileMesh`` per leaf
    across a border is filled the same way by both tiles when it lies within both overlaps.
 5. The mesh is **cut along the tile's border planes**.
 6. Once every tile is built, **neighbours are zipped** along their shared edges.
+
+Steps 1 to 5 are one job per tile, run on the build's ``TilePool`` (04b §10); the zip runs here, in tile order.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from avis_world.mesh import (
     FILLED, HoleSettings, SeenCells, TileMesh, compact, cut_to_tile, faces_seen, fill_road_holes, seen_counts,
     zip_border,
 )
+from avis_world.parallel import SERIAL, TilePool
 from avis_world.tiling import SIDES, TileFrame, edge_neighbour, move_directions, move_points, owned_tiles, tile_frame
 from avis_world.tsdf import TsdfSettings, extract_mesh, integrate
 
@@ -129,12 +132,25 @@ def zip_tiles(tiles: dict[CellId, TileMesh], settings: SurfaceSettings = Surface
     return {"inserted": inserted, "unmatched": unmatched}
 
 
+def _reconstruct_job(tile: CellId, points: np.ndarray, normals: np.ndarray, weights: np.ndarray, voxel: float,
+                     band: str, seen: SeenCells | None, settings: SurfaceSettings) -> TileMesh:
+    return reconstruct_tile(tile_frame(tile), points, normals, weights, voxel, band, seen, settings)
+
+
+def seen_margin(voxel: float, settings: SurfaceSettings) -> float:
+    """How far beyond its points a tile's extracted mesh can reach: the TSDF's truncation and lateral reach,
+    plus a voxel for the vertices between voxels and one for rounding."""
+    return (settings.tsdf.truncation_voxels + settings.tsdf.lateral_voxels + 2.0) * voxel
+
+
 def build_surface(points: np.ndarray, normals: np.ndarray, weights: np.ndarray, sweeps: list[np.ndarray],
-                  trajectory: np.ndarray, working: CellId, settings: SurfaceSettings = SurfaceSettings()) -> Surface:
+                  trajectory: np.ndarray, working: CellId, settings: SurfaceSettings = SurfaceSettings(),
+                  pool: TilePool = SERIAL) -> Surface:
     """Every tile's mesh (see the module's steps); all inputs are in the working anchor frame ``working``.
 
     ``sweeps`` is the kept returns of each sweep (an empty list skips the sweep-count rule);
-    ``trajectory`` the recorded positions the voxel bands are measured from.
+    ``trajectory`` the recorded positions the voxel bands are measured from. Each tile gets its points and
+    the seen cells around them (``SeenCells.within``), so a job carries only its own tile's data.
     """
     points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
     owned = {tile: indices for tile, indices in owned_tiles(points, working).items() if len(indices) >= settings.min_points}
@@ -142,7 +158,7 @@ def build_surface(points: np.ndarray, normals: np.ndarray, weights: np.ndarray, 
     for tile in owned:
         by_anchor.setdefault(tile.ancestor(16), []).append(tile)
 
-    tiles: dict[CellId, TileMesh] = {}
+    jobs, extra = [], []
     for anchor in sorted(by_anchor):
         local_points = move_points(points, working, anchor)
         local_normals = move_directions(np.asarray(normals, dtype=np.float64), working, anchor)
@@ -162,12 +178,20 @@ def build_surface(points: np.ndarray, normals: np.ndarray, weights: np.ndarray, 
                 if voxel not in seen_by_voxel:
                     seen_by_voxel[voxel] = seen_counts(local_sweeps, settings.tsdf.truncation_voxels * voxel)
                 seen = seen_by_voxel[voxel]
-            mesh = reconstruct_tile(frame, local_points[selected], local_normals[selected], weights[selected],
-                                    voxel, band, seen, settings)
-            mesh.statistics["owned_points"] = int(len(owned[tile]))
-            mesh.statistics["trajectory_distance_m"] = round(distance, 3) if math.isfinite(distance) else None
-            if len(mesh.triangles):
-                tiles[tile] = mesh
+                if len(selected):
+                    margin = seen_margin(voxel, settings)
+                    seen = seen.within(local_points[selected].min(axis=0) - margin,
+                                       local_points[selected].max(axis=0) + margin)
+            jobs.append((tile, local_points[selected], local_normals[selected], weights[selected], voxel, band, seen,
+                         settings))
+            extra.append({"owned_points": int(len(owned[tile])),
+                          "trajectory_distance_m": round(distance, 3) if math.isfinite(distance) else None})
+
+    tiles: dict[CellId, TileMesh] = {}
+    for job, mesh, statistics in zip(jobs, pool.map(_reconstruct_job, jobs), extra):
+        mesh.statistics.update(statistics)
+        if len(mesh.triangles):
+            tiles[job[0]] = mesh
 
     zipped = zip_tiles(tiles, settings)
     statistics = {

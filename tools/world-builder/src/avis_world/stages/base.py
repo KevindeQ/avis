@@ -17,6 +17,8 @@ import logging
 from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
+from avis_world.parallel import TilePool
+
 if TYPE_CHECKING:
     from avis_world.plan import Plan
     from avis_world.recording import Recording
@@ -69,10 +71,22 @@ class BuildContext:
     recording: Recording
     plan: Plan | None
     output: Path
-    threads: int = 1
+    threads: int = 1  # worker processes across tiles (04b §10); the result doesn't depend on it
     results: dict[str, object] = field(default_factory=dict)
     settings: dict[str, dict] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    _pool: TilePool | None = field(default=None, repr=False)
+
+    @property
+    def pool(self) -> TilePool:
+        if self._pool is None:
+            self._pool = TilePool(self.threads)
+        return self._pool
+
+    def close(self) -> None:
+        """Stops the workers, if any were started."""
+        if self._pool is not None:
+            self._pool.close()
 
     def warn(self, stage: str, message: str) -> None:
         logger.warning("%s: %s", stage, message)
