@@ -1,0 +1,18 @@
+# avis-world plan configurations/kitti360_provided.yaml: the first world (04b §11), from KITTI-360's provided products
+avis_pipeline: 1
+source:                                  # the canonical recording: dt ingest's output (data-trace, resources/kitti360_ingest.yaml)
+  adapter: kitti360
+  packs: D:/Data/avis/packs
+  sequence: 2013_05_28_drive_0000_sync
+rig:                                     # the rig's sensors the stages use (default: every packed lidar and camera, the first INS)
+  lidars: [velodyne]                     # the SICK is a pushbroom line, packed only on request
+  ins: oxts
+stages:
+  time_sync:   { mode: provided }
+  calibration: { mode: provided }
+  deskew:      { mode: compute, point_time: instantaneous }   # whether the _sync sweeps are motion-compensated is checked at T2 (D-265)
+  trajectory:  { mode: provided }
+  dynamic_removal: { mode: auto, methods: [boxes, free_space], movable_classes: default }
+  actors:      { mode: auto }
+  surface:     { method: tsdf, voxel: { near: 0.05m, middle: 0.08m, far: 0.16m } }
+  appearance:  { textures: false, semantics: provided }      # textures come with milestone 2 (task 22)

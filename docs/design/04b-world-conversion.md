@@ -63,6 +63,10 @@ Adding a dataset means adding an adapter (and maybe a camera model), never chang
 ### 2.4 Stage modes
 Every stage has a mode per configuration: `provided` (use the provided product; fail if absent), `refine` (start from it and improve it, reporting the change), `compute` (ignore it), `auto` (`provided` if it exists, else `compute`; the default). Each stage lists the channels it needs and its fallbacks, so a **plan step** prints what every stage will do and why before anything runs.
 
+- The stages, in order: `time_sync`, `calibration`, `deskew`, `trajectory`, `dynamic_removal`, `actors`, `surface`, `semantics`, `reflectivity`, `textures`. The products behind `provided`: the rig's clocks and calibration (`rig.yaml`), `poses`, `boxes` (removal and actors), `fused_points` (surface), `labels` (semantics). `deskew` and `reflectivity` have no provided product (`compute` or `auto`); `textures` is a switch.
+- A `compute` implementation that doesn't exist yet fails in the plan, naming the milestone that brings it. Only where nothing explicit asked for it (`auto`, or a parameter left out) does the plan step down to the next fallback of §2.5 instead and say so: a geometric ground/obstacle split without a segmenter, instantaneous sweeps without per-point time (or before the azimuth spread exists), no actors without boxes.
+- A stage implementation is a class with `inputs`, `mode` and `run(context)` (`avis_world/stages/`), registered per stage and mode; later milestones add classes without changing the pipeline.
+
 ### 2.5 Fallbacks
 
 | Missing | Fallback | Cost |
@@ -165,29 +169,33 @@ The conversion is **deterministic regardless of thread count** wherever Avis con
 
 ## 11. Configuration and testing with KITTI-360 alone
 
-A **pipeline configuration** names the adapter, the rig mapping and a mode plus parameters per stage:
+A **pipeline configuration** names the adapter's output (the canonical recording `dt ingest` wrote: `pack`, or `packs` plus `sequence`, relative to the configuration), the rig mapping (the rig's sensors the stages use: `lidars`, `ins`, `cameras`; by default every packed lidar and camera and the first INS) and a mode plus parameters per stage; stages left out are `auto`. The adapter's switches (`products: none`, a frame window) belong to the ingest configuration (04 §5); the `adapter` named here is only compared with the recording's, since no stage depends on it.
 
 ```yaml
 # configurations/kitti360_provided.yaml: the first world
-source:   { adapter: kitti360, root: D:/data/KITTI-360, sequence: 2013_05_28_drive_0000_sync }
+avis_pipeline: 1
+source:   { adapter: kitti360, packs: D:/Data/avis/packs, sequence: 2013_05_28_drive_0000_sync }
+rig:      { lidars: [velodyne], ins: oxts }
 stages:
   time_sync:   { mode: provided }
   calibration: { mode: provided }
+  deskew:      { mode: compute, point_time: instantaneous }   # until T2 settles D-265
   trajectory:  { mode: provided }
-  dynamic_removal: { mode: auto, methods: [boxes, free_space] }
+  dynamic_removal: { mode: auto, methods: [boxes, free_space], movable_classes: default }
+  actors:      { mode: auto }
   surface:     { method: tsdf, voxel: { near: 0.05m, middle: 0.08m, far: 0.16m } }
-  appearance:  { textures: true, semantics: provided }
+  appearance:  { textures: false, semantics: provided }      # textures: true from milestone 2
 ```
 
 ```yaml
-# configurations/kitti360_raw.yaml: KITTI-360 as an own recording
-source:   { adapter: kitti360, root: <KITTI-360 root>, sequence: 2013_05_28_drive_0000_sync,
-            products: none, frames: { start: 0, end: 999 } }
+# configurations/kitti360_raw.yaml: KITTI-360 as an own recording (ingested with products: none, frames 0 to 999)
+avis_pipeline: 1
+source:   { adapter: kitti360, packs: <packs>, sequence: 2013_05_28_drive_0000_sync_raw }
 references: { poses: data_poses, clouds: data_3d_semantics, boxes: data_3d_bboxes }
 stages:
   time_sync:   { mode: compute }
   calibration: { mode: provided }
-  deskew:      { mode: compute, point_time: azimuth }
+  deskew:      { mode: compute, point_time: azimuth }   # time_offset | azimuth | instantaneous
   trajectory:  { mode: compute, method: icp_gnss_loop_closure, initial_guess: ins }
   dynamic_removal: { mode: compute, methods: [free_space, segmenter], movable_classes: default }
   surface:     { method: tsdf, voxel: { near: 0.05m, middle: 0.08m, far: 0.16m } }

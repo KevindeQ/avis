@@ -32,7 +32,7 @@ flowchart LR
 ## 23.1 `kitti360_raw` and the `raw_files` adapter
 04b §2.3, §11.
 
-- [ ] `configurations/kitti360_raw.yaml` (04b §11): `products: none`, a frame window, `references` (poses, clouds, boxes), the stage modes of the raw configuration.
+- [ ] `configurations/kitti360_raw.yaml` (04b §11): `products: none`, a frame window, `references` (poses, clouds, boxes), the stage modes of the raw configuration. (Since 18.4 a pipeline configuration names a sequence pack: `products: none` and the window go into an ingest configuration beside it, `resources/kitti360_raw_ingest.yaml`.)
 - [ ] `references` are loaded by the tool only for comparison numbers and for 23.8's export; no stage reads them.
 - [ ] The `raw_files` adapter (04b §2.3): a directory of images, point files and CSV/NMEA logs with a rig file, for own loggers without a container; a fixture test.
 
