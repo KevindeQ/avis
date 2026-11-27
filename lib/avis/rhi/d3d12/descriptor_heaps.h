@@ -112,6 +112,8 @@ namespace avis::rhi::d3d12
 
         // ---- persistent region: written to the staging heap, then copied to the shader-visible heap (§9.2) ----
         result<descriptor_lease> create_srv(ID3D12Resource& resource, const D3D12_SHADER_RESOURCE_VIEW_DESC& view);
+        // An acceleration structure's SRV, which names its address and no resource (19 §3)
+        result<descriptor_lease> create_acceleration_structure_srv(gpu_address address);
         result<descriptor_lease> create_uav(ID3D12Resource& resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC& view);
 
         // ---- transient region: carved into descriptor ranges (§6) ----

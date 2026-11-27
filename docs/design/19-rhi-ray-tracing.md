@@ -118,6 +118,14 @@ void write_compacted_size(acceleration_structure_handle source);   // resolved l
 - **Scratch and instance buffers** are ordinary buffers the caller owns (UAV usage, default heap for scratch; upload or default for instances).
 - **Lifetime** follows the RHI's deferred-release rule: destroying a structure in use by the GPU releases it when the GPU is done.
 
+**As implemented** (task 17.2, `rhi/ray_tracing.h`):
+- **Flags and defaults:** `enum_flags` is the library's `avis::flags`. A `triangle_geometry` with `index_count` 0 is unindexed, and an `instance_description` defaults to the identity transform and mask `0xFF`.
+- **Alignment:** `sizes` rounds the driver's prebuild sizes up to `acceleration_structure_alignment` (256), since drivers needn't report multiples of it. So `sizes(…).result` is always a valid `create` size, which `create` requires.
+- **Memory:** a structure is a committed default-heap buffer with `RAYTRACING_ACCELERATION_STRUCTURE` and unordered access, in the undefined layout of enhanced barriers. Its SRV names the address and no resource.
+- **The view** also has `size(handle)` and `write_instances(instances, destination) → result<void>`. `write_instances` packs the 64-byte `D3D12_RAYTRACING_INSTANCE_DESC`, resolves each bottom level's address and refuses a bad destination, id or handle before writing anything.
+- **`compacted_size`** is 0 until a resolved `write_compacted_size` sets it (17.3).
+- **Without tier 1.1,** `create` fails with `unsupported_hardware`; `sizes` and `write_instances` assert.
+
 ## 4. Use in shaders
 
 A compute pipeline binds a top-level structure through its bindless SRV index (`ResourceDescriptorHeap[index]` as `RaytracingAccelerationStructure`, SM 6.6) and traces with `RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES>`. The hit's `CommittedInstanceID()` and `CommittedPrimitiveIndex()` give the caller's id and triangle index, from which the shader reads per-face attributes (class, reflectivity) in a bindless buffer. Shaders are compiled offline with DXC to `cs_6_6` like every other shader ([18](18-graphics-shaders-and-pipelines.md)).

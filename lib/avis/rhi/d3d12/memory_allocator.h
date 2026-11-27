@@ -16,6 +16,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <string_view>
 
 namespace avis::rhi::d3d12
 {
@@ -32,6 +33,10 @@ namespace avis::rhi::d3d12
         result<texture_record> create_texture(const texture_description& description);
         // Upload and readback buffers are mapped once here and stay mapped until released
         result<buffer_record> create_buffer(const buffer_description& description);
+
+        // A committed buffer on a default heap with RAYTRACING_ACCELERATION_STRUCTURE and unordered access, without
+        // descriptors (19 §3). Committed, so its address is 64 KiB aligned and it shares no heap with other buffers.
+        result<acceleration_structure_record> create_acceleration_structure(std::uint64_t size, std::string_view name);
 
         // A dedicated heap of `description.size` rounded up to 64 KiB
         result<std::shared_ptr<placed_heap>> create_heap(const heap_description& description);

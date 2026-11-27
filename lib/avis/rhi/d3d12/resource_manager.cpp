@@ -355,6 +355,11 @@ namespace avis::rhi::d3d12
         return to_handle<buffer_handle>(*bits);
     }
 
+    memory_allocator& resource_manager::allocator() noexcept
+    {
+        return *allocator_;
+    }
+
     result<sampler_handle> resource_manager::create_sampler(const sampler_description& description)
     {
         if (description.maximum_anisotropy < 1 || description.maximum_anisotropy > D3D12_MAX_MAXANISOTROPY)

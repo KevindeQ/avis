@@ -140,11 +140,13 @@ target_sources(AVIS_LIB
 		rhi/memory.cpp
 		rhi/pipeline.cpp
 		rhi/queue.cpp
+		rhi/ray_tracing.cpp
 		rhi/render_hardware_interface.cpp
 		rhi/resources.cpp
 		rhi/shared.cpp
 		rhi/synchronization.cpp
 		rhi/transient.cpp
+		rhi/d3d12/acceleration_structures.cpp
 		rhi/d3d12/adapter_selector.cpp
 		rhi/d3d12/capability_gate.cpp
 		rhi/d3d12/check.cpp

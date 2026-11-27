@@ -205,6 +205,44 @@ namespace avis::rhi::d3d12
         return record;
     }
 
+    result<acceleration_structure_record>
+        memory_allocator::create_acceleration_structure(const std::uint64_t size, const std::string_view name)
+    {
+        acceleration_structure_record record;
+        record.name = std::string{ name };
+        record.size = size;
+        record.compacted_size = std::make_unique<std::atomic<std::uint64_t>>(0);
+
+        const buffer_description buffer{ .size = size, .usage = buffer_usage::unordered_access };
+        D3D12_RESOURCE_DESC1 native = to_native(buffer);
+        native.Flags |= D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE;
+        const D3D12MA::ALLOCATION_DESC allocation{
+            .Flags = D3D12MA::ALLOCATION_FLAG_COMMITTED,
+            .HeapType = D3D12_HEAP_TYPE_DEFAULT,
+            .ExtraHeapFlags = D3D12_HEAP_FLAG_NONE,
+            .CustomPool = nullptr,
+            .pPrivateData = nullptr,
+        };
+        if (auto created = check(
+                allocator_->CreateResource3(
+                    &allocation,
+                    &native,
+                    D3D12_BARRIER_LAYOUT_UNDEFINED, // buffers have no layout
+                    nullptr,
+                    0,
+                    nullptr,
+                    &record.allocation,
+                    IID_PPV_ARGS(&record.resource)),
+                std::format("CreateResource3 ({})", label("acceleration structure", record.name)));
+            !created)
+        {
+            return std::unexpected(std::move(created.error()));
+        }
+        set_debug_name(device_.debug(), *record.resource.get(), record.name);
+        record.address = { record.resource->GetGPUVirtualAddress() };
+        return record;
+    }
+
     result<std::shared_ptr<placed_heap>> memory_allocator::create_heap(const heap_description& description)
     {
         const std::uint64_t size = (description.size + heap_alignment - 1) / heap_alignment * heap_alignment;

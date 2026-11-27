@@ -70,6 +70,9 @@ namespace avis::rhi::d3d12
         // No persistent descriptors.
         result<buffer_record> create_internal_buffer(const buffer_description& description);
 
+        // For the other owners of resources behind handles (acceleration_structure_manager)
+        memory_allocator& allocator() noexcept;
+
         allocation_requirements requirements(const texture_description& description) const;
         allocation_requirements requirements(const buffer_description& description) const;
         memory_budget local_budget() const;

@@ -6,6 +6,7 @@
 
 #include "avis/error.h"
 #include "avis/rhi/configuration.h"
+#include "avis/rhi/d3d12/acceleration_structures.h"
 #include "avis/rhi/d3d12/command_list_pool.h"
 #include "avis/rhi/d3d12/completion_tracker.h"
 #include "avis/rhi/d3d12/descriptor_heaps.h"
@@ -40,6 +41,7 @@ namespace avis::rhi::d3d12
         descriptor_heaps& descriptors() noexcept;
         lifetime_manager& lifetime() noexcept;
         resource_manager& resources() noexcept;
+        acceleration_structure_manager& acceleration_structures() noexcept;
         pipeline_factory& pipelines() noexcept;
         command_list_pool& command_lists() noexcept;
 
@@ -64,6 +66,7 @@ namespace avis::rhi::d3d12
         std::unique_ptr<descriptor_heaps> descriptors_;
         std::unique_ptr<lifetime_manager> lifetime_;
         std::unique_ptr<resource_manager> resources_;
+        std::unique_ptr<d3d12::acceleration_structure_manager> acceleration_structures_; // 19 §3; usable with tier 1.1
         std::unique_ptr<pipeline_factory> pipelines_;
         std::optional<recording_context> recording_; // references to the subsystems above (§24.2)
         std::unique_ptr<command_list_pool> command_lists_;

@@ -64,6 +64,20 @@ namespace avis::rhi::d3d12
         descriptor_lease uav;
     };
 
+    // An acceleration structure (docs/design/19-rhi-ray-tracing.md §3): a committed buffer in the
+    // acceleration-structure layout and its SRV. The compacted size sits behind a pointer, so the record stays movable;
+    // a resolved post-build query writes it (17.3).
+    struct acceleration_structure_record
+    {
+        com_ptr<ID3D12Resource> resource;
+        com_ptr<D3D12MA::Allocation> allocation;
+        std::string name;
+        std::uint64_t size = 0;
+        gpu_address address;
+        descriptor_lease srv;
+        std::unique_ptr<std::atomic<std::uint64_t>> compacted_size;
+    };
+
     struct sampler_record
     {
         descriptor_lease index; // sampler heap
@@ -103,6 +117,7 @@ namespace avis::rhi::d3d12
     static_assert(std::is_nothrow_move_constructible_v<texture_record>);
     static_assert(std::is_nothrow_move_constructible_v<buffer_record>);
     static_assert(std::is_nothrow_move_constructible_v<sampler_record>);
+    static_assert(std::is_nothrow_move_constructible_v<acceleration_structure_record>);
     static_assert(std::is_nothrow_move_constructible_v<heap_record>);
 } // namespace avis::rhi::d3d12
 

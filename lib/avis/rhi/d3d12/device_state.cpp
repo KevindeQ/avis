@@ -12,7 +12,8 @@ namespace avis::rhi::d3d12
     {
         std::unique_ptr<device_state> state{ new device_state };
 
-        auto created_device = device::create(configuration.adapter, configuration.debug, configuration.require_raytracing);
+        auto created_device =
+            device::create(configuration.adapter, configuration.debug, configuration.require_raytracing);
         if (!created_device)
         {
             return std::unexpected(std::move(created_device.error()));
@@ -54,6 +55,9 @@ namespace avis::rhi::d3d12
         }
         state->resources_ = std::move(*created_resources);
 
+        state->acceleration_structures_ = std::make_unique<d3d12::acceleration_structure_manager>(
+            *state->device_, *state->descriptors_, *state->lifetime_, state->resources_->allocator());
+
         auto created_pipelines = pipeline_factory::create(*state->device_);
         if (!created_pipelines)
         {
@@ -61,10 +65,11 @@ namespace avis::rhi::d3d12
         }
         state->pipelines_ = std::move(*created_pipelines);
 
-        state->recording_.emplace(recording_context{ .resources = *state->resources_,
-                                                     .pipelines = *state->pipelines_,
-                                                     .descriptors = *state->descriptors_,
-                                                     .device = *state->device_ });
+        state->recording_.emplace(
+            recording_context{ .resources = *state->resources_,
+                               .pipelines = *state->pipelines_,
+                               .descriptors = *state->descriptors_,
+                               .device = *state->device_ });
         auto created_lists = command_list_pool::create(
             *state->device_, *state->queues_, *state->descriptors_, *state->lifetime_, *state->recording_);
         if (!created_lists)
@@ -115,6 +120,11 @@ namespace avis::rhi::d3d12
     lifetime_manager& device_state::lifetime() noexcept
     {
         return *lifetime_;
+    }
+
+    acceleration_structure_manager& device_state::acceleration_structures() noexcept
+    {
+        return *acceleration_structures_;
     }
 
     resource_manager& device_state::resources() noexcept

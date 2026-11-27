@@ -330,6 +330,29 @@ namespace avis::rhi::d3d12
         return descriptor_lease{ *this, *index, descriptor_lease::pool::persistent };
     }
 
+    result<descriptor_lease> descriptor_heaps::create_acceleration_structure_srv(const gpu_address address)
+    {
+        const std::optional<std::uint32_t> index = persistent_free_.pop();
+        if (!index)
+        {
+            return std::unexpected(
+                heap_full("the persistent descriptor region", configuration_.persistent_descriptor_count));
+        }
+        const D3D12_SHADER_RESOURCE_VIEW_DESC view{
+            .Format = DXGI_FORMAT_UNKNOWN,
+            .ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE,
+            .Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
+            .RaytracingAccelerationStructure = { .Location = address.value },
+        };
+        device_.native().CreateShaderResourceView(nullptr, &view, staging_cpu_handle({ *index }));
+        device_.native().CopyDescriptorsSimple(
+            1,
+            shader_visible_cpu_handle({ *index }),
+            staging_cpu_handle({ *index }),
+            D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        return descriptor_lease{ *this, *index, descriptor_lease::pool::persistent };
+    }
+
     result<descriptor_lease>
         descriptor_heaps::create_uav(ID3D12Resource& resource, const D3D12_UNORDERED_ACCESS_VIEW_DESC& view)
     {

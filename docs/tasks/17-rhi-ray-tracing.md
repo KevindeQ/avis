@@ -6,8 +6,8 @@
 | Design | [19 — RHI Ray Tracing](../design/19-rhi-ray-tracing.md); [09 §4](../design/09-rhi.md#4-device-and-capabilities) (capability gate, subsystem views), [09 §10](../design/09-rhi.md#10-barriers-rhibarriersh) (barriers), [10](../design/10-render-graph.md) (a new resource kind). Decisions D-262, A-92, A-93 ([99](../design/99-decisions-and-open-questions.md)). |
 | Namespace | `avis::rhi` (public), `avis::rhi::d3d12` (private), `avis::graphics` (the render-graph resource kind) |
 | New public headers | `include/avis/rhi/ray_tracing.h` |
-| New sources | `lib/avis/rhi/ray_tracing.cpp`, `lib/avis/rhi/d3d12/acceleration_structures.{h,cpp}` |
-| Changed | `include/avis/rhi/render_hardware_interface.h` (`raytracing_tier`, `hardware_capabilities::raytracing`), `include/avis/rhi/configuration.h` (`require_raytracing`, `adapter_preference`), `lib/avis/rhi/d3d12/capability_gate.*`, `adapter_selector.*`, `device.*` and `device_state.cpp` (17.1), `include/avis/rhi/command_list.h` (`build`, `compact`, `write_compacted_size` on compute and graphics recorders), the capability gate and adapter selection, `include/avis/graphics/render_pass_builder.h` and the render-graph compiler (acceleration structures as a resource kind) |
+| New sources | `lib/avis/rhi/ray_tracing.cpp`, `lib/avis/rhi/d3d12/acceleration_structures.{h,cpp}` (the private `acceleration_structure_manager`, 17.2) |
+| Changed | `include/avis/rhi/render_hardware_interface.h` (`raytracing_tier`, `hardware_capabilities::raytracing`), `include/avis/rhi/configuration.h` (`require_raytracing`, `adapter_preference`), `lib/avis/rhi/d3d12/capability_gate.*`, `adapter_selector.*`, `device.*` and `device_state.*` (17.1, 17.2), `descriptor_heaps.*`, `memory_allocator.*`, `resource_manager.*` and `resource_records.h` (17.2), `lib/avis/CMakeLists.txt`, `include/avis/rhi/command_list.h` (`build`, `compact`, `write_compacted_size` on compute and graphics recorders), the capability gate and adapter selection, `include/avis/graphics/render_pass_builder.h` and the render-graph compiler (acceleration structures as a resource kind) |
 | Tests | `tests/test_rhi_ray_tracing.cpp`, `test_rhi_ray_tracing_repeatability.cpp`, `test_render_graph_acceleration_structures.cpp`; test shaders `tests/shaders/ray_query_test.cs.hlsl` |
 | Prerequisites | [Task 6](06-rhi.md) (the RHI: views, handles, bindless, recorders, deferred release, capability gate), [Task 8](08-graphics-shaders-and-pipelines.md) (`avis_add_shaders`, shader library, pipeline cache for the test shaders), [Task 9](09-render-graph.md) (the render graph, for 17.5). 17.6's repeatability test needs the synthetic test world ([task 18.9](18-world-builder.md)) and the tile loader ([task 16.6](16-geo-and-world-assets.md)). |
 
@@ -61,11 +61,31 @@ flowchart LR
 ## 17.2 The `ray_tracing` view and acceleration-structure handles
 19 §3.
 
-- [ ] `rhi/ray_tracing.h`: `acceleration_structure_handle` (generational, like `buffer_handle`), `build_flags`, `triangle_geometry`, `bottom_level_description`, `instance_description` (3×4 row-major transform, 24-bit instance id, 8-bit mask, bottom-level handle), `top_level_description`, `build_sizes`, and the `ray_tracing` view: `sizes(…)` (prebuild info), `create(result_size, name)` (a buffer in the acceleration-structure state on a default heap, plus its SRV in the bindless heap), `destroy` (deferred release, 09 §23.8), `shader_resource`, `address`, `compacted_size`.
-- [ ] `write_instances(std::span<const instance_description>, std::span<std::byte> destination)`: packs instances into the layout of `D3D12_RAYTRACING_INSTANCE_DESC` in a caller-owned upload or default buffer, resolving each bottom-level handle to its address, so callers never see the D3D12 struct.
+- [x] `rhi/ray_tracing.h`: `acceleration_structure_handle` (generational, like `buffer_handle`), `build_flags`, `triangle_geometry`, `bottom_level_description`, `instance_description` (3×4 row-major transform, 24-bit instance id, 8-bit mask, bottom-level handle), `top_level_description`, `build_sizes`, and the `ray_tracing` view: `sizes(…)` (prebuild info), `create(result_size, name)` (a buffer in the acceleration-structure state on a default heap, plus its SRV in the bindless heap), `destroy` (deferred release, 09 §23.8), `shader_resource`, `address`, `compacted_size`.
+
+  *As implemented:* the view forwards to a private `d3d12::acceleration_structure_manager` (`acceleration_structures.h`), which `device_state` creates after the resource manager and which owns its own slot map. 19 §3's `enum_flags` is the library's `avis::flags`.
+  - **Constants:** `acceleration_structure_alignment` (256), `instance_size` (64), `instance_alignment` (16) and `maximum_instance_id`, checked against D3D12's with `static_assert`s.
+  - **Descriptions:** `triangle_geometry` has defaults (stride 12, opaque) and is unindexed when `index_count` is 0. `instance_description` defaults to the identity transform and mask `0xFF`.
+  - **`sizes`:** prebuild info, rounded up to 256 bytes, because the AMD driver reports sizes that aren't multiples of it. So `sizes(…).result` is always a valid `create` size, and results and scratch can share one buffer. Addresses don't matter, only counts, formats and flags. WARP asks for no update scratch with `allow_update`, the AMD driver for some.
+  - **`create`:** a committed buffer with `RAYTRACING_ACCELERATION_STRUCTURE` and unordered access, created through the RHI's D3D12MA allocator with the initial layout undefined (enhanced barriers have no acceleration-structure state). Its SRV names the address and no resource, so `descriptor_heaps` gained `create_acceleration_structure_srv`. Fails with `invalid_argument` for 0 or a size that isn't a multiple of 256, and with `unsupported_hardware` without tier 1.1.
+  - **Lookups:** `shader_resource`, `address` and the added `size` assert on a stale handle and return 0. `compacted_size` is 0 until 17.3 resolves a post-build query; the record keeps it behind a pointer to an atomic, so the record stays movable.
+  - **`destroy`:** the record goes to the lifetime manager like a buffer's, so its memory and SRV index come back once the GPU is done.
+  - **Conversions** (`bottom_level_inputs`, `top_level_inputs`, `to_native` for flags and instances) are in the private header, for 17.3's builds.
+- [x] `write_instances(std::span<const instance_description>, std::span<std::byte> destination)`: packs instances into the layout of `D3D12_RAYTRACING_INSTANCE_DESC` in a caller-owned upload or default buffer, resolving each bottom-level handle to its address, so callers never see the D3D12 struct.
+
+  *As implemented:* a member of the view, returning `result<void>`. It checks everything before writing a byte: a destination too small or not 16-byte aligned, or an instance id above 24 bits, is `invalid_argument`, and a stale bottom level is `invalid_handle`. Instance flags and the hit-group contribution are 0, since no ray-tracing pipeline uses them; opacity comes from each geometry's `opaque`.
 - [ ] Scratch and instance buffers are ordinary buffers the caller owns (UAV usage); the view checks their usage and alignment in debug builds.
 
+  *Moved to 17.3:* builds take GPU addresses, not buffer handles (19 §3), so there's nothing to check until a build is recorded, and a buffer's usage can't be looked up from an address. 17.3's `build` checks the alignment of scratch (256) and instances (16) in debug builds; the usage stays the caller's, as 19 §3 says.
+
 **Tests** (`test_rhi_ray_tracing.cpp`): sizes are non-zero and aligned for a two-triangle BLAS; create and destroy release after the GPU is done (the lifetime manager's counters); a stale handle is caught by the generation check; `write_instances` produces the documented byte layout.
+
+*As implemented:* 5 more test cases in `test_rhi_ray_tracing.cpp`, passing on the RX 7800 XT and on WARP:
+- **Conversions** (`[rhi][unit]`): build flags, an unindexed and an indexed geometry with a transform and without `opaque`, and a top level's inputs.
+- **Sizes** (`[rhi][raytracing]`): a two-triangle BLAS and a two-instance TLAS give non-zero sizes in multiples of 256. The sizes are the same without addresses, and a larger TLAS needs more.
+- **Create:** two structures with distinct, aligned addresses and SRVs, their sizes, and a native buffer with both flags. Sizes of 0 and 1000 are refused.
+- **Release:** a structure destroyed while the compute queue is held by a gate is out of the slot map at once but stays tagged, and its SRV index isn't reused, until the GPU passes the gate. A stale handle then gives 0 from every lookup and asserts, even though its slot holds a new structure.
+- **`write_instances`:** two instances checked byte by byte, with a third slot left untouched. Each refusal leaves the destination unchanged.
 
 ## 17.3 Builds, compaction and barriers
 19 §3.
@@ -73,6 +93,7 @@ flowchart LR
 - [ ] `command_recorder<compute>` and `<graphics>` gain `build(target, bottom_level_description, scratch, update_source)`, `build(target, top_level_description, scratch, update_source)`, `compact(target, source)` and `write_compacted_size(source)` (resolved like timestamps, read with `compacted_size` once the list completed).
 - [ ] Barriers: `global_barrier { sync: BUILD_RAYTRACING_ACCELERATION_STRUCTURE → COMPUTE_SHADING (or the next build), access: RAYTRACING_ACCELERATION_STRUCTURE_WRITE → _READ }` with the enhanced-barrier enums the RHI exposes (09 §10); add the sync and access bits to `rhi/barriers.h` if they're missing.
 - [ ] An update build (`allow_update`, `update_source`) and a refit of the same handle in place are supported; a build into a structure in use by an earlier submission is the caller's business, as for any buffer.
+- [ ] Debug checks, moved from 17.2: the scratch address is a multiple of 256 and a top level's instances of 16, and the target is large enough for the sizes the description needs.
 
 **Tests:** build a BLAS of two triangles and a TLAS of two instances in one list, with the barrier in between, under the debug layer and GPU-based validation with no messages; an update build with moved instances; compaction to a smaller structure that traces the same hits (17.4's shader).
 
