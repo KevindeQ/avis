@@ -9,7 +9,7 @@
 | New sources | `lib/avis/geo/*.cpp`, `lib/avis/world_asset/*.cpp` (including `face_attributes.cpp`), `lib/avis/dataset/*.cpp` (with the private `little_endian.h` and `yaml_text.h`, 16.8), `lib/avis/detail/yaml_reader.h` (the YAML checks shared by `world_asset` and `dataset`, 16.8), `lib/avis/scene/assets/avis_extensions.cpp` |
 | Data | `tests/data/geo/golden_vectors.json` (written by [task 18.1](18-world-builder.md)), `data/world/class_table.yaml` (the class table, read by C++ and Python), `tests/data/world_asset/` (a hand-made two-tile pack until task 18.9's synthetic world exists), `tests/data/dataset/` (a tiny sequence pack from task 18.2's fixture) |
 | Changed | `lib/avis/scene/assets/gltf_import.cpp` (extension hook; the expected file hash, 16.6), `include/avis/scene/assets/asset_cache.h` and `gltf.h` (16.6), `lib/avis/world_asset/manifest.cpp` (its YAML checks in the private `yaml_reader.h`, shared with `routes.cpp`, 16.7; since 16.8 a wrapper of `lib/avis/detail/yaml_reader.h`), `include/avis/error.h` and `lib/avis/error.cpp` (`error_domain::dataset`, 16.8), `lib/avis/CMakeLists.txt`, `tests/CMakeLists.txt`, `external/CMakeLists.txt` and `external/README.md` (H3 removed, D-203), `tools/world-builder/pyproject.toml` (`xxhash`, 16.6) |
-| Tests | `tests/geo/test_geo_golden_vectors.cpp`, `test_geo_cell_id.cpp`, `test_geo_frames.cpp`; `tests/world_asset/test_world_asset_manifest.cpp`, `test_world_asset_index.cpp`, `test_world_asset_tiles.cpp`, `test_world_asset_payload.cpp`, `test_world_asset_actors_routes.cpp`, `test_world_asset_synthetic.cpp`; `tests/dataset/test_dataset_pack_file.cpp`, `test_dataset_blobs.cpp`, `test_dataset_boxes.cpp`, `test_dataset_manifest.cpp` (16.8); `tests/scene/test_gltf_avis_extensions.cpp` |
+| Tests | `tests/geo/test_geo_golden_vectors.cpp`, `test_geo_cell_id.cpp`, `test_geo_frames.cpp`; `tests/world_asset/test_world_asset_class_table.cpp` (16.3), `test_world_asset_manifest.cpp`, `test_world_asset_index.cpp`, `test_world_asset_tiles.cpp`, `test_world_asset_payload.cpp`, `test_world_asset_actors_routes.cpp`, `test_world_asset_synthetic.cpp` (waits for task 18.9); `tests/dataset/test_dataset_pack_file.cpp`, `test_dataset_blobs.cpp`, `test_dataset_boxes.cpp`, `test_dataset_manifest.cpp` (16.8); `tests/scene/test_gltf_avis_extensions.cpp` |
 | Prerequisites | [Task 1](01-foundations.md), [Task 5](05-io-layer.md) (`read_file`, `mapped_file`, `async_file`), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash), [Task 10](10-scene-management.md) (asset cache, glTF import, `mesh_data`). The golden vectors come from [task 18.1](18-world-builder.md); the pack readers' end-to-end tests read task 18's output. |
 
 This task is the run-time side of the mesh world: the maths every component shares (`avis::geo`), the reader of the world asset pack the World loads (`avis::world_asset`), the Avis glTF extension that carries per-face attributes, and the readers of sequence packs the World uses for recorded frames and sensor checks (`avis::dataset`). The Python twin of `avis::geo` and the pack writer are task 18; both sides are kept in step by the shared golden vectors and by C++ tests that read the tool's output.
@@ -56,7 +56,7 @@ flowchart LR
 - [x] `geo/cell_id.h`: `cell_id` over the Web Mercator quadtree (EPSG:3857 tiling, `z/x/y`): the level in the top 5 bits, then `x` and `y` interleaved in Morton order (04a §3.3); `from_xyz`, `containing(geodetic, level)`, `level`, `parent`, `children`, `to_string` (`"z/x/y"`), `from_string`, `value`, ordering. Levels: 14 catalogue, 16 anchor, 17–19 LODs, 20 leaf (04a §3.2), as named constants.
 
   *As implemented:* the level is in bits 59–63, with bit `i` of `x` at bit `2i + 1` and bit `i` of `y` at bit `2i`, so levels 0–29 (`maximum_level`).
-  - **Construction:** the default is the level-0 cell. `from_xyz`, `from_value` and `from_string` return `result<cell_id>`, since their input comes from files and people. 04a §4 has `from_xyz` returning a plain `cell_id`; 16.9 updates it.
+  - **Construction:** the default is the level-0 cell. `from_xyz`, `from_value` and `from_string` return `result<cell_id>`, since their input comes from files and people. 04a §4 had `from_xyz` returning a plain `cell_id`; 16.9 updated it.
   - **Errors:** a level or coordinate out of range is `generic_error_kind::invalid_configuration`. `from_string` fails with `error_domain::parse` and takes only `z/x/y` with decimal digits, ignoring whitespace around it.
   - **`containing`:** half-open like `floor`. Latitudes beyond the Mercator square are clamped to the edge rows, and longitude 180° maps to −180°, with Python's floored remainder so the two agree.
   - **Programming errors:** `parent` of the level-0 cell, `children` at level 29 and `ancestor` with a finer level are `AVIS_CHECK`s on the `geo` logger; in release they return the cell itself.
@@ -382,8 +382,42 @@ The generator was also run by hand on broken copies of the YAML, and refused eac
 
 ## 16.9 Round trip with the world builder, docs
 - [ ] `test_world_asset_synthetic.cpp` (`[world_asset]`): once task 18.9 has written `tests/data/worlds/synthetic/`, read it whole: manifest, every tile and LOD, face attributes, actors, routes, spawns; check the welded borders at every LOD and the classes the synthetic world was built with (road, kerb, wall, bridge deck, hole). This is the C++ side of 04b §11's "C++ tests reading the tool's output tiles".
-- [ ] Update [04a](../design/04a-mesh-world.md) with the `index.bin`, `actors.bin` and `AVIS_face_attributes` layouts, and [08 §5](../design/08-scene-management.md#5-assets-gltf) with the extension spike's outcome and the hook.
-- [ ] Add rows to the [README](README.md), and an **As implemented** section here.
+
+  *Not done yet:* tasks 18.4–18.9 haven't been implemented, so there's no synthetic world to read. Until then the readers are tested on the hand-made `tests/data/world_asset/two_tiles/` pack (16.5–16.7), which `make_world_asset_fixture.py` writes with the same `avis_world.geo`. It has no bridge deck, hole or kerb, and no LOD beyond one level-19 mesh. This item stays open for when 18.9 lands, and 18.7's and 18.9's tests point here.
+- [x] Update [04a](../design/04a-mesh-world.md) with the `index.bin`, `actors.bin` and `AVIS_face_attributes` layouts, and [08 §5](../design/08-scene-management.md#5-assets-gltf) with the extension spike's outcome and the hook.
+
+  *As implemented:* the layouts went in with the steps that fixed them: `AVIS_face_attributes` in §6.2 and appendix A (16.4), `index.bin` in §6.2 and appendix C (16.5), and `actors.bin` in §7 and appendix D (16.7), as did `manifest.yaml` (appendix B) and `routes.yaml` (appendix E). 08 §5.1 has had the spike's outcome and the hook since 16.4, and the expected file hash since 16.6. This step adds:
+  - **04a:** a status line, and §4's API block brought up to what 16.1 implemented (`result<cell_id>` from `from_xyz`, `from_value` and `from_string`, the level constants, `owning_tile`'s level, `run_frame`, the plate argument of `shift_epoch`), with an **As implemented** note on the id's bits, the ownership rule and the checks.
+  - **08 §5.1:** the spike's sentence is in the past tense, and says why the importer reads the extensions itself.
+- [x] Add rows to the [README](README.md), and an **As implemented** section here.
+
+  *As implemented:* the README's three open points for 16 were already marked resolved. This step adds the plate-motion point (settled) and four rows for what 16 found, and the task's row says what 16.9 is waiting for.
+
+## As implemented
+Each step's differences from the plan are recorded in its own section, and 04a, 04 §5 and 08 §5 were updated as the steps went, so those notes are the history and the design documents the reference. Across the steps:
+- **Done:** 16.1–16.8, and 16.9's documents. 16.9's synthetic-world test waits for task 18.9.
+- **The components** (`AVIS_LIB`):
+  - `avis::geo`: geodetic and ECEF, cell ids, anchor frames, tile corners, border planes and ownership, run frames, headings and plate motion, matching the Python twin through the golden vectors
+  - H3 removed
+  - the class table, generated at build time from `data/world/class_table.yaml` by `AVIS_CLASS_TABLE_GENERATOR`
+  - the importer's glTF extension hook, and the `AVIS_face_attributes` handler
+  - the world asset pack: manifest, index, `scan_roots`, tile loading, run-frame conversion and welding, tile payloads, world bounds, actors, routes and spawns
+  - `avis::dataset`: pack files and typed stream readers, blob readers and lidar sweeps, boxes, the sequence manifest, the rig and hash verification
+- **The data:** the hand-made world asset pack `tests/data/world_asset/two_tiles/` (written by `tools/world-builder/scripts/make_world_asset_fixture.py`); task 18.1's golden vectors and task 18.2's sequence fixture.
+- **Found on the way:**
+  - fastgltf keeps no JSON of extensions it doesn't know, so the importer reads Avis's extensions from the document itself (16.4).
+  - `cell_id`'s constructors from files and strings return `result`, unlike 04a §4's first draft (16.1).
+  - The class table is generated by a small C++ program, not by `dt` or a CMake script (16.3).
+  - The glTF importer checks an expected file hash before parsing, for the tile loader (16.6).
+  - Welding matches diagonal neighbours too, and doesn't join tiles of different levels (16.6).
+  - The world asset pack's YAML checks are shared with the dataset readers in `lib/avis/detail/yaml_reader.h`, and the dataset readers have their own error domain, with a `hash_mismatch` kind (16.7, 16.8).
+- **Tests:** 71 test cases: 19 `[geo]`, 32 `[world_asset]`, 16 `[dataset]` and 4 glTF extension tests. The full Debug suite passed in 16.8 (1,065 test cases). The Release and ASan runs are left to you.
+- **Open for later tasks:**
+  - the synthetic-world test (16.9, after 18.9)
+  - point-cloud tiles: verifying `tiles.avt` and a tile reader (when a component reads the fused points)
+  - `gps` and `orientation` stream types, once a pack writes them
+  - texture-level extension objects and `AVIS_texture_ktx2` (task 22), and camera frames from a sequence pack (task 22)
+  - tiles of different levels aren't welded to each other
 
 ## Acceptance criteria
 - `avis::geo` passes every shared golden vector; its tile corners and ownership rule make neighbouring tiles meet exactly.
@@ -397,4 +431,4 @@ The generator was also run by hand on broken copies of the YAML, and refused eac
 - *(Resolved in 16.3: as proposed, through a build-time generator.)* **One class table for C++ and Python.** Proposed: `data/world/class_table.yaml` as the only source, compiled into a C++ header at build time and read by the world builder; a test on each side checks the version. Alternative: a C++ table and a Python table checked against each other by a test.
 - *(Resolved: binary as proposed. `AVIS_face_attributes` in 16.4, `index.bin` in 16.5 and `actors.bin` in 16.7, in 04a §6.2, §7 and appendices A, C and D.)* **The binary layouts** of `index.bin`, `actors.bin` and `AVIS_face_attributes` aren't fixed by 04a; this task fixes them (16.4, 16.5, 16.7) and writes them back into 04a, so task 18 writes them. A YAML or JSON index would be simpler to write from Python but slower to search; the index is memory-mapped, so binary is proposed.
 - *(Resolved in 16.6: as proposed.)* **Where tile conversion lives.** 05 §5.1 puts the load-time conversion in the World's world store. Proposed: the pure parts (load, run-frame conversion, welding, payload derivation) in `avis::world_asset`, so the Workbench and tests share them; residency and BVHs stay in the World.
-- **Plate motion.** Implemented and tested now, used from milestone 5 (fusion of drives years apart). It can be left as a stub that returns the point unchanged if the pole table needs a source decision.
+- *(Settled in 16.1: implemented, with Eurasia's ITRF2020 rotation rate as the table's one row, tested against the golden vectors.)* **Plate motion.** Implemented and tested now, used from milestone 5 (fusion of drives years apart). It can be left as a stub that returns the point unchanged if the pole table needs a source decision.

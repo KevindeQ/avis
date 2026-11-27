@@ -2,6 +2,8 @@
 
 > This document fixes **what the world is** at run time: a geo-referenced triangle mesh built from a recording. It covers the reference frames and the axis convention every Avis component shares, the quadtree index that names and places every piece of the world, the `avis::geo` component, Avis's class table, and the **world asset pack** format that the conversion tool writes ([04b](04b-world-conversion.md)) and the World reads ([05](05-world.md)). Source: [`idea-world.md`](../idea-world.md) §1, §3, §5, §6; decisions D-202, D-203, D-251 to D-272 ([99](99-decisions-and-open-questions.md)).
 
+> **Status:** the run-time side is implemented in [task 16](../tasks/16-geo-and-world-assets.md) (2026-11-27): `avis::geo`, the class table, `AVIS_face_attributes` and the world asset pack reader. The binary layouts it fixed are in the appendices, and **As implemented** notes record where the code departs from the first draft. The writer is [task 18](../tasks/18-world-builder.md).
+
 ## Code placement
 
 | Feature | Namespace | CMake target | Location |
@@ -116,33 +118,57 @@ One small component with every conversion, used by the World, the Driver Host an
 namespace avis::geo
 {
     struct geodetic { double latitude_deg, longitude_deg, height_m; };        // ellipsoidal height
-    struct datum    { std::uint8_t realisation; double epoch; };              // ITRF2020 at 2020.0 by default
+    enum class realisation : std::uint8_t { itrf2020 = 1 };
+    struct datum    { geo::realisation realisation; double epoch; };          // ITRF2020 at 2020.0 by default
+
+    inline constexpr std::uint8_t catalogue_level = 14, anchor_level = 16;    // §3.2
+    inline constexpr std::uint8_t coarsest_lod_level = 17, finest_lod_level = 19, leaf_level = 20;
 
     class cell_id                                                             // §3.3
     {
     public:
-        static cell_id from_xyz(std::uint8_t level, std::uint32_t x, std::uint32_t y);
+        static result<cell_id> from_xyz(std::uint8_t level, std::uint32_t x, std::uint32_t y);
+        static result<cell_id> from_value(std::uint64_t value);
+        static result<cell_id> from_string(std::string_view text);            // "z/x/y"
         static cell_id containing(const geodetic& point, std::uint8_t level);
-        std::uint8_t level() const; cell_id parent() const; std::array<cell_id, 4> children() const;
+        std::uint8_t level() const; std::uint32_t x() const, y() const;
+        cell_id parent() const; cell_id ancestor(std::uint8_t level) const;
+        std::array<cell_id, 4> children() const; bool contains(cell_id other) const;
         std::string to_string() const;                                        // "z/x/y"
         std::uint64_t value() const;
+        auto operator<=>(const cell_id&) const = default;                     // by value
     };
 
     Eigen::Vector3d to_ecef(const geodetic& point);
     geodetic        to_geodetic(const Eigen::Vector3d& ecef);
+    Eigen::Matrix3d enu_basis(const geodetic& point);
 
-    struct rigid_transform { Eigen::Vector3d translation; Eigen::Quaterniond rotation; };
+    struct rigid_transform                                                    // apply, inverse, * to compose
+    { Eigen::Vector3d translation; Eigen::Quaterniond rotation; };
     rigid_transform anchor_frame(cell_id anchor);                             // ENU of the anchor → ECEF
     rigid_transform anchor_to_run(cell_id anchor, cell_id run_anchor);
-    std::array<Eigen::Vector3d, 4> tile_corners_ecef(cell_id tile);           // §3.5
-    cell_id         owning_tile(const Eigen::Vector3d& point_in_anchor, cell_id anchor);
+    std::array<Eigen::Vector3d, 4> tile_corners_ecef(cell_id tile);           // §3.5: SW, SE, NE, NW
+    std::array<border_plane, 4>    tile_border_planes(cell_id tile);
+    cell_id owning_tile(const Eigen::Vector3d& point_in_anchor, cell_id anchor, std::uint8_t level = leaf_level);
+    cell_id owning_tile_ecef(const Eigen::Vector3d& point_ecef, std::uint8_t level = leaf_level);
+
+    struct run_frame { cell_id anchor; geodetic origin_wgs84; geo::datum datum; };   // §2.3
+    result<run_frame> make_run_frame(cell_id cell, datum datum = default_datum);
+    double distance_from_run_anchor(const Eigen::Vector3d& point_in_run);
 
     double yaw_to_heading_deg(double yaw_rad);                                // §2.1 rule 4
-    geodetic shift_epoch(const geodetic& point, double from_epoch, double to_epoch);   // ITRF2020 plate motion
+    double heading_deg_to_yaw(double heading_deg);
+    geodetic shift_epoch(const geodetic& point, double from_epoch, double to_epoch,
+                         geo::plate plate = geo::plate::eurasia);             // ITRF2020 plate motion
 }
 ```
 
 - No dependency beyond Eigen. PROJ (through `pyproj`) is used only by the Python tools, for map projections at the boundary.
+- **As implemented** (task 16.1, `include/avis/geo/`): the block above is the API in short; the headers have the rest (`geodetic_to_anchor`, `border_plane`, `plate_velocity_ecef`, the WGS84 constants).
+  - **Fallible construction:** `from_xyz`, `from_value` and `from_string` return `result<cell_id>`, since their input comes from files and people: a level or coordinate out of range is `invalid_configuration`, and a malformed string a `parse` error. `containing` can't fail: latitudes beyond the Mercator square are clamped to the edge rows, and longitude 180° maps to −180°.
+  - **The id's bits:** the level in bits 59–63, then bit `i` of `x` at bit `2i + 1` and of `y` at bit `2i`, so levels 0–29.
+  - **Ownership:** a tile owns its west and north borders. The column is decided with the meridian planes first, then the row with that column's parallel planes.
+  - **Programming errors** (`parent` of the level-0 cell, an anchor frame of a cell that isn't at level 16) are `AVIS_CHECK`s.
 - The Python tools implement the same maths in `avis_world.geo`. Both are tested against **one shared set of golden test vectors** (points, cells, corners, anchors, transforms, epoch shifts) in `tests/data/geo/golden_vectors.json`, so C++ and Python can't drift apart.
 
 ## 5. Classes, ground and drivable
