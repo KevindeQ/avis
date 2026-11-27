@@ -94,6 +94,16 @@ namespace avis::rhi
         return "unknown";
     }
 
+    std::string driver_version_string(const std::uint64_t version)
+    {
+        if (version == 0)
+        {
+            return "unknown";
+        }
+        return std::format(
+            "{}.{}.{}.{}", version >> 48, (version >> 32) & 0xFFFF, (version >> 16) & 0xFFFF, version & 0xFFFF);
+    }
+
     render_hardware_interface::render_hardware_interface(std::unique_ptr<d3d12::device_state> state) noexcept :
         state_{ std::move(state) }
     {}

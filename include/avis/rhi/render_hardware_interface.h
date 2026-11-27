@@ -30,6 +30,9 @@ namespace avis::rhi
 
     std::string_view to_string(raytracing_tier tier) noexcept;
 
+    // "a.b.c.d", the four parts of hardware_capabilities::driver_version; "unknown" for 0
+    std::string driver_version_string(std::uint64_t version);
+
     struct hardware_capabilities
     {
         std::string adapter_name; // UTF-8, from DXGI_ADAPTER_DESC3
@@ -37,6 +40,9 @@ namespace avis::rhi
         std::uint32_t vendor_id = 0;
         std::uint32_t device_id = 0;
         std::uint64_t dedicated_video_memory = 0;
+        // The user-mode driver's version (IDXGIAdapter::CheckInterfaceSupport), four 16-bit parts from the most
+        // significant; 0 when the adapter doesn't report it. driver_version_string formats it.
+        std::uint64_t driver_version = 0;
         bool software_adapter = false; // WARP
         bool copy_queue_timestamps = false; // D3D12_OPTIONS3::CopyQueueTimestampQueriesSupported
         std::uint32_t minimum_wave_lane_count = 0; // D3D12_OPTIONS1

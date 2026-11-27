@@ -7,7 +7,7 @@
 | Namespace | `avis::rhi` (public), `avis::rhi::d3d12` (private), `avis::graphics` (the render-graph resource kind) |
 | New public headers | `include/avis/rhi/ray_tracing.h` |
 | New sources | `lib/avis/rhi/ray_tracing.cpp`, `lib/avis/rhi/d3d12/acceleration_structures.{h,cpp}` (the private `acceleration_structure_manager`, 17.2) |
-| Changed | `include/avis/rhi/render_hardware_interface.h` (`raytracing_tier`, `hardware_capabilities::raytracing`), `include/avis/rhi/configuration.h` (`require_raytracing`, `adapter_preference`), `lib/avis/rhi/d3d12/capability_gate.*`, `adapter_selector.*`, `device.*` and `device_state.*` (17.1, 17.2), `descriptor_heaps.*`, `memory_allocator.*`, `resource_manager.*` and `resource_records.h` (17.2, 17.3), `include/avis/rhi/barriers.h`, `lib/avis/rhi/command_list.cpp`, `lib/avis/rhi/d3d12/command_list_pool.h` and `conversions/barriers.cpp` (17.3), `tests/CMakeLists.txt` (17.4), `lib/avis/CMakeLists.txt`, `include/avis/rhi/command_list.h` (`build`, `compact`, `write_compacted_size` on compute and graphics recorders), the capability gate and adapter selection, `include/avis/graphics/render_pass_builder.h` and the render-graph compiler (acceleration structures as a resource kind; 17.5 also changed `resource.h`, `render_graph.h`, `resource_bag.h`, `graph_debug_information.h`, `detail/render_pass_storage.h` and the graph's tables, builder and executor) |
+| Changed | `include/avis/rhi/render_hardware_interface.h` (`raytracing_tier`, `hardware_capabilities::raytracing`; `driver_version` and `driver_version_string`, 17.6), `include/avis/rhi/configuration.h` (`require_raytracing`, `adapter_preference`), `lib/avis/rhi/d3d12/capability_gate.*`, `adapter_selector.*`, `device.*` and `device_state.*` (17.1, 17.2), `descriptor_heaps.*`, `memory_allocator.*`, `resource_manager.*` and `resource_records.h` (17.2, 17.3), `include/avis/rhi/barriers.h`, `lib/avis/rhi/command_list.cpp`, `lib/avis/rhi/d3d12/command_list_pool.h` and `conversions/barriers.cpp` (17.3), `tests/CMakeLists.txt` (17.4), `lib/avis/CMakeLists.txt`, `include/avis/rhi/command_list.h` (`build`, `compact`, `write_compacted_size` on compute and graphics recorders), the capability gate and adapter selection, `include/avis/graphics/render_pass_builder.h` and the render-graph compiler (acceleration structures as a resource kind; 17.5 also changed `resource.h`, `render_graph.h`, `resource_bag.h`, `graph_debug_information.h`, `detail/render_pass_storage.h` and the graph's tables, builder and executor) |
 | Tests | `tests/test_rhi_ray_tracing.cpp`, `test_rhi_ray_tracing_repeatability.cpp`, `test_render_graph_acceleration_structures.cpp`; test shaders `tests/shaders/ray_query_test.cs.hlsl`; the shared scene `tests/helpers/ray_tracing_scene.h` (17.5) |
 | Prerequisites | [Task 6](06-rhi.md) (the RHI: views, handles, bindless, recorders, deferred release, capability gate), [Task 8](08-graphics-shaders-and-pipelines.md) (`avis_add_shaders`, shader library, pipeline cache for the test shaders), [Task 9](09-render-graph.md) (the render graph, for 17.5). 17.6's repeatability test needs the synthetic test world ([task 18.9](18-world-builder.md)) and the tile loader ([task 16.6](16-geo-and-world-assets.md)). |
 
@@ -173,8 +173,26 @@ flowchart LR
 ## 17.6 Repeatability
 19 §5, §6, A-93.
 
-- [ ] `test_rhi_ray_tracing_repeatability.cpp` (`[rhi][raytracing]`): load the synthetic test world's tiles (task 16.6), build one BLAS per tile and a TLAS in id order, trace a fixed grid of rays (an HDL-64E-like pattern from three poses), hash `{t, instance id, primitive index}` per ray; then destroy the device, create a fresh one and do it again. The two hashes must match. A mismatch fails the test, and means GPU lidar isn't deterministic on that driver (19 §5).
-- [ ] Record the GPU, driver version and the hash in the test's log, so 13 §6's per-GPU reference hashes have a starting point (D-301).
+- [x] `test_rhi_ray_tracing_repeatability.cpp` (`[rhi][raytracing]`): load the synthetic test world's tiles (task 16.6), build one BLAS per tile and a TLAS in id order, trace a fixed grid of rays (an HDL-64E-like pattern from three poses), hash `{t, instance id, primitive index}` per ray; then destroy the device, create a fresh one and do it again. The two hashes must match. A mismatch fails the test, and means GPU lidar isn't deterministic on that driver (19 §5).
+
+  *As implemented:* the synthetic test world (task 18.9) doesn't exist yet. Until it's checked in, the test runs on the two-tile pack the 16.5–16.7 tests use (`tests/data/world_asset/two_tiles`). **Switch to the synthetic world once 18.9 is done**: only `load_world` changes.
+  - **The world:** the pack's leaf tiles are loaded through 16.6's `load_tile`, in index order (tile id), and carried into the first tile's run frame with `to_run_frame`. Each becomes a BLAS, and its position in that order is its instance id in the TLAS. All are built in one list.
+  - **The rays:** 64 channels, the upper 32 from +2° down in steps of 1/3°, the lower 32 from −8.83° down in steps of 1/2°. Every 1° in azimuth, with t max 120 m, from three poses 1.73 m above the world's top: its centre, and a quarter of its extent either side along x. That's 69,120 rays.
+  - **The hash:** XXH3-64 over `{t, instance id, primitive index}` per ray, in ray order.
+  - **Fresh devices:** the whole thing runs twice, each in its own `test_rhi`, so nothing is shared but the CPU-side tiles. The test checks the hashes and every ray's result, and that the world is hit (at least 1,000 hits, every instance at least once).
+  - **Shared code:** the ray-query kit (17.5's helper) takes its ray capacity as a parameter now.
+- [x] Record the GPU, driver version and the hash in the test's log, so 13 §6's per-GPU reference hashes have a starting point (D-301).
+
+  *As implemented:* the RHI didn't report the driver version, so `hardware_capabilities::driver_version` is added: the user-mode driver's version, from `IDXGIAdapter::CheckInterfaceSupport(IDXGIDevice)`, read in adapter selection. `driver_version_string` formats it as `a.b.c.d`. The test logs one line with `WARN`, which `avis_tests` prints. The first readings, 3 tiles, 69,120 rays and 1,745 hits on both:
+
+  | GPU | Driver | Hash |
+  |---|---|---|
+  | AMD Radeon RX 7800 XT | 32.0.32029.2010 | `bd80571ade22e5cb` |
+  | WARP (Microsoft Basic Render Driver, Windows 11 build 26300) | 10.0.26100.9818 | `bb12382b72ea9bd6` |
+
+  The two match within each adapter and differ between them, as 19 §5 expects (builds are driver-specific). The hashes are of the two-tile pack and change when the test moves to the synthetic world.
+
+**Tests:** `driver versions format as four parts` (`[rhi][unit]`), and the repeatability test, which passes on the RX 7800 XT and on WARP.
 
 ## 17.7 Docs
 - [ ] Update [19](../design/19-rhi-ray-tracing.md) and [09 §4](../design/09-rhi.md#4-device-and-capabilities) wherever the implementation differs: `write_instances`, the adapter preference, the render-graph accesses, WARP's lack of tier 1.1 for tests.

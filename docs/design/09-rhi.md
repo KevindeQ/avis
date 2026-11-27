@@ -368,6 +368,7 @@ namespace avis::rhi
         std::uint32_t vendor_id = 0;
         std::uint32_t device_id = 0;
         std::uint64_t dedicated_video_memory = 0;
+        std::uint64_t driver_version = 0;       // user-mode driver, IDXGIAdapter::CheckInterfaceSupport (task 17.6)
         bool software_adapter = false;          // WARP
         bool copy_queue_timestamps = false;     // D3D12_OPTIONS3::CopyQueueTimestampQueriesSupported
         std::uint32_t minimum_wave_lane_count = 0;   // D3D12_OPTIONS1

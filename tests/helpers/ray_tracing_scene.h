@@ -267,16 +267,22 @@ namespace avis::tests::ray_tracing_scene
     // buffer copied into readback memory
     struct ray_query_kit
     {
-        static constexpr std::uint32_t capacity = 64;
-
         resources& memory;
+        std::uint32_t capacity; // at most 65,535 groups of 64
         compute_pipeline_handle pipeline;
         buffer_handle rays;
         buffer_handle hits;
         buffer_handle readback;
 
-        ray_query_kit(avis::tests::test_rhi& hardware_interface, resources& resource_view) : memory{ resource_view }
+        ray_query_kit(
+            avis::tests::test_rhi& hardware_interface,
+            resources& resource_view,
+            const std::uint32_t ray_capacity = 64) :
+            memory{ resource_view },
+            capacity{ ray_capacity }
         {
+            REQUIRE(capacity > 0);
+            REQUIRE((capacity + 63) / 64 <= 65'535);
             pipelines pipeline_view{ *hardware_interface };
             const std::array parameters{ root_parameter{
                 .kind = root_parameter_kind::constants, .shader_register = 0, .constant_count = 4 } };

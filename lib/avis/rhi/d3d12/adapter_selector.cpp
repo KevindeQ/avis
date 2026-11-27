@@ -211,6 +211,12 @@ namespace avis::rhi::d3d12
         selected.capabilities.device_id = candidate.device_id;
         selected.capabilities.dedicated_video_memory = candidate.dedicated_video_memory;
         selected.capabilities.software_adapter = candidate.software;
+        // The user-mode driver's version: DXGI still answers this query for IDXGIDevice
+        if (LARGE_INTEGER version{};
+            SUCCEEDED(candidate.adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &version)))
+        {
+            selected.capabilities.driver_version = static_cast<std::uint64_t>(version.QuadPart);
+        }
 
         if (auto passed = check_capabilities(*selected.device.get(), selected.capabilities, require_raytracing_);
             !passed)

@@ -154,6 +154,8 @@ A compute pipeline binds a top-level structure through its bindless SRV index (`
 
 DXR specifies ray-triangle tests as watertight, not bit-exact, and **builds are driver-specific**, so which of two equidistant triangles a query commits, and the last bits of a hit distance, can differ between GPUs and drivers. GPU lidar samples are therefore deterministic for the **same GPU and driver** only ([03 §6](03-simulation-core.md#6-determinism-rules)). Even there, repeatability is an **assumption** (A-93), not a guarantee of the API: the World builds from the same inputs in the same order (id order) and expects the same structures and hits, and a test checks it (§6).
 
+**As implemented** (task 17.6): `test_rhi_ray_tracing_repeatability.cpp` passes on the RX 7800 XT (driver 32.0.32029.2010) and on WARP, two fresh devices each. Its log names the GPU, the driver (`hardware_capabilities::driver_version`) and the hash. The two adapters' hashes differ, with the same number of hits, which is the driver dependence this section describes. Until the synthetic test world exists (task 18.9), the test traces the two-tile test pack.
+
 ## 6. Testing
 
 - Unit tests (GPU, skipped without tier 1.1): build a BLAS of two triangles and a TLAS of two instances, trace known rays in a compute shader, check hit distances, instance ids and primitive indices; update and compaction round trips; deferred release under the debug layer.
