@@ -47,6 +47,10 @@ namespace avis::graphics::detail
                 }
                 return;
             }
+            if (access.kind == resource_kind::acceleration_structure)
+            {
+                return; // imported only, with the SRV the import looked up
+            }
             if (access.direction == access_direction::read)
             {
                 const auto usage = static_cast<buffer_read>(access.usage);
@@ -105,6 +109,12 @@ namespace avis::graphics::detail
                 if (source.kind == resource_kind::buffer && source.buffer_handle.is_valid())
                 {
                     entry.address = resources.buffer_address(source.buffer_handle);
+                }
+                if (source.kind == resource_kind::acceleration_structure)
+                {
+                    entry.physical_acceleration_structure = source.acceleration_structure_handle;
+                    entry.address = source.acceleration_structure_address;
+                    entry.srv = source.acceleration_structure_srv;
                 }
                 continue;
             }
@@ -400,16 +410,29 @@ namespace avis::graphics::detail
             }
         }
         const std::span<rhi::buffer_barrier> buffers = make_array<rhi::buffer_barrier>(arena, batch.buffers.size());
+        const std::span<rhi::global_barrier> globals = make_array<rhi::global_barrier>(arena, batch.buffers.size());
         std::size_t buffer_count = 0;
+        std::size_t global_count = 0;
         for (const buffer_transition& transition : batch.buffers)
         {
-            const rhi::buffer_handle handle = entries_[transition.resource].physical_buffer;
-            if (handle.is_valid())
+            const bag_entry& entry = entries_[transition.resource];
+            if (entry.kind == resource_kind::acceleration_structure)
             {
-                buffers[buffer_count++] = { .buffer = handle, .before = transition.before, .after = transition.after };
+                // Enhanced barriers have no acceleration-structure layout: a global barrier, as in 17.3
+                if (entry.physical_acceleration_structure.is_valid())
+                {
+                    globals[global_count++] = { .before = transition.before, .after = transition.after };
+                }
+                continue;
+            }
+            if (entry.physical_buffer.is_valid())
+            {
+                buffers[buffer_count++] = { .buffer = entry.physical_buffer,
+                                            .before = transition.before,
+                                            .after = transition.after };
             }
         }
-        return { textures.first(texture_count), buffers.first(buffer_count) };
+        return { textures.first(texture_count), buffers.first(buffer_count), globals.first(global_count) };
     }
 
     // Groups of about group_target_milliseconds of the passes' GPU times in frame N − F, or of
@@ -504,7 +527,7 @@ namespace avis::graphics::detail
         {
             return std::unexpected(std::move(list.error()));
         }
-        list->barrier({}, barriers.buffers, barriers.textures);
+        list->barrier(barriers.globals, barriers.buffers, barriers.textures);
         trailing<Queue>().emplace(std::move(*list));
         return {};
     }
@@ -554,7 +577,7 @@ namespace avis::graphics::detail
             const barrier_lists& barriers = batch_end_barriers_[group.batch];
             if (!barriers.empty())
             {
-                list->barrier({}, barriers.buffers, barriers.textures);
+                list->barrier(barriers.globals, barriers.buffers, barriers.textures);
             }
         }
         slots<Queue>()[group.slot].emplace(std::move(*list));
@@ -569,7 +592,7 @@ namespace avis::graphics::detail
         const barrier_lists& barriers = pass_barriers_[pass];
         if (!barriers.empty())
         {
-            list.barrier({}, barriers.buffers, barriers.textures);
+            list.barrier(barriers.globals, barriers.buffers, barriers.textures);
         }
         list.begin_event(node.name);
         gpu_profiler* const profiler = graph_.profiler_;

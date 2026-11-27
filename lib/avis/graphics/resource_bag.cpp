@@ -96,6 +96,22 @@ namespace avis::graphics
         return find(resource, detail::resource_kind::buffer).address;
     }
 
+    rhi::acceleration_structure_handle
+        resource_bag::acceleration_structure_handle(const acceleration_structure resource) const
+    {
+        return find(resource, detail::resource_kind::acceleration_structure).physical_acceleration_structure;
+    }
+
+    rhi::gpu_address resource_bag::gpu_address(const acceleration_structure resource) const
+    {
+        return find(resource, detail::resource_kind::acceleration_structure).address;
+    }
+
+    rhi::bindless_index resource_bag::srv(const acceleration_structure resource) const
+    {
+        return find(resource, detail::resource_kind::acceleration_structure).srv;
+    }
+
     rhi::bindless_index resource_bag::srv(const texture resource) const
     {
         const detail::bag_entry& entry = find(resource, detail::resource_kind::texture);

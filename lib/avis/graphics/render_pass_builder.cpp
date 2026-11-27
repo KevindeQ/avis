@@ -115,6 +115,38 @@ namespace avis::graphics
                        output.index(), graph_.tables_->versions[version].version, graph_.frame_serial_);
     }
 
+    acceleration_structure
+        render_pass_builder::read(const acceleration_structure input, const acceleration_structure_read usage)
+    {
+        const bool allowed = usage == acceleration_structure_read::compute_shader ? pass_.type == pass_type::compute :
+                                                                                    pass_.type != pass_type::copy;
+        if (AVIS_CHECK(
+                logger_name,
+                allowed,
+                "render_pass_builder::read: ray queries need a compute pass, a build input a compute or graphics pass"))
+        {
+            record_read(
+                input, resource_kind::acceleration_structure, static_cast<std::uint8_t>(usage), all_subresources);
+        }
+        return input;
+    }
+
+    acceleration_structure render_pass_builder::build(const acceleration_structure target)
+    {
+        if (!AVIS_CHECK(
+                logger_name,
+                pass_.type != pass_type::copy,
+                "render_pass_builder::build: acceleration structures build in compute or graphics passes"))
+        {
+            return target;
+        }
+        const std::uint32_t version = record_write(target, resource_kind::acceleration_structure, 0, all_subresources);
+        return version == no_index ?
+                   target :
+                   detail::resource_handles::make<acceleration_structure>(
+                       target.index(), graph_.tables_->versions[version].version, graph_.frame_serial_);
+    }
+
     texture render_pass_builder::read_for_debug(
         const texture input, const texture_read usage, const subresource_range range)
     {

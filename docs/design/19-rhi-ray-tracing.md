@@ -139,6 +139,8 @@ void write_compacted_size(acceleration_structure_handle source);   // resolved l
   - **Always:** a null or unaligned scratch address (256) or instance array (16); an update without `allow_update`; a compaction into its own source; a stale handle.
   - **Debug builds only:** a target smaller than the description's prebuild size.
 
+**In the render graph** (task 17.5, [10 §6.3](10-render-graph.md#63-barriers)): structures are imported, never transient. A pass declares a build or a read, and the compiler places the global barriers above between them, so callers don't record them inside the graph. The graph doesn't track a build's scratch and instance memory.
+
 ## 4. Use in shaders
 
 A compute pipeline binds a top-level structure through its bindless SRV index (`ResourceDescriptorHeap[index]` as `RaytracingAccelerationStructure`, SM 6.6) and traces with `RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES>`. The hit's `CommittedInstanceID()` and `CommittedPrimitiveIndex()` give the caller's id and triangle index, from which the shader reads per-face attributes (class, reflectivity) in a bindless buffer. Shaders are compiled offline with DXC to `cs_6_6` like every other shader ([18](18-graphics-shaders-and-pipelines.md)).

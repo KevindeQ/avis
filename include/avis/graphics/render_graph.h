@@ -19,6 +19,7 @@
 #include "avis/rhi/barriers.h"
 #include "avis/rhi/command_list.h"
 #include "avis/rhi/queue.h"
+#include "avis/rhi/ray_tracing.h"
 #include "avis/rhi/resources.h"
 #include "avis/rhi/types.h"
 
@@ -140,6 +141,15 @@ namespace avis::graphics
             rhi::access_state initial,
             rhi::access_state final,
             std::optional<rhi::synchronization_point> ready_after = {});
+        // An acceleration structure the caller (the World) created and owns; never transient or aliased. Its SRV and
+        // address are looked up once, here, through `tracing`. By default it starts and ends the frame in compute reads
+        // (access_states::acceleration_structure_compute_read), so a frame that only reads it gets no barrier.
+        acceleration_structure import_acceleration_structure(
+            std::string_view name,
+            const rhi::ray_tracing& tracing,
+            rhi::acceleration_structure_handle structure,
+            rhi::access_state initial = rhi::access_states::acceleration_structure_compute_read,
+            rhi::access_state final = rhi::access_states::acceleration_structure_compute_read);
 
         // Qualifies names with "<view_name>/" while the scope lives (§8). Debug checks: no scope open, a name not used
         // this frame, non-empty and without '/'. A refused scope qualifies nothing. View-relative textures created in

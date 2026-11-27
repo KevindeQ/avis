@@ -501,6 +501,10 @@ For each resource, walk its uses in execution order and compute `access_state` t
 - Barriers live in the compiled output on virtual resources; the executor fills in the physical handles from the resource bag before recording.
 - Imported resources start from their declared `initial` state and are transitioned to `final` after their last use.
 - Subresource ranges are tracked per mip and layer for resources accessed with partial ranges (depth mip chain generation).
+- **Acceleration structures** (task 17.5, [19 §3](19-rhi-ray-tracing.md#3-acceleration-structures)) are a third, imported-only kind. `render_graph::import_acceleration_structure` takes the `ray_tracing` view. On a pass, `render_pass_builder::build` writes a structure (`acceleration_structure_build`), and `read` reads it with ray queries in a compute pass (`acceleration_structure_compute_read`) or as a top-level build's input (`acceleration_structure_build_input`).
+  - **Tracking:** like buffers, and reads merge.
+  - **Recording:** the executor records their transitions as global barriers.
+  - **Lookup:** `resource_bag::srv` gives the SRV the RHI made at `create`.
 
 ### 6.4 Aliasing and transient memory
 1. **Lifetime:** for every transient resource, `[first_use, last_use]` in global execution order (pass index). For resources touched by async compute batches, the interval is widened to the span between the fences that bound those batches, because concurrently executing queues can't share memory safely.

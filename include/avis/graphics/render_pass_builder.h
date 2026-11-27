@@ -51,6 +51,16 @@ namespace avis::graphics
             write_flags flags = write_flags::none);
         buffer write(buffer output, buffer_write usage);
 
+        // Acceleration structures (docs/design/19-rhi-ray-tracing.md §3, render_graph::import_acceleration_structure).
+        // read: ray queries in a compute pass, or a bottom level a top-level build in this compute or graphics pass
+        // reads. build: this compute or graphics pass builds or updates the structure; a write like the ones above.
+        // The barriers between them are the graph's (global barriers, 19 §3); the build's scratch and instance memory
+        // stay the pass's own business. Debug checks: the pass types above.
+        acceleration_structure read(
+            acceleration_structure input,
+            acceleration_structure_read usage = acceleration_structure_read::compute_shader);
+        acceleration_structure build(acceleration_structure target);
+
         // Never cull this pass
         void set_side_effects();
         void set_render_area(std::uint32_t width, std::uint32_t height);

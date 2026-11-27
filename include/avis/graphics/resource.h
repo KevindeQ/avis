@@ -114,6 +114,25 @@ namespace avis::graphics
         using resource::resource;
     };
 
+    // An imported DXR acceleration structure (docs/design/19-rhi-ray-tracing.md §3): written by build passes, read by
+    // compute passes' ray queries or by a top-level build; never transient
+    class acceleration_structure : public resource
+    {
+    public:
+        constexpr acceleration_structure() noexcept = default;
+
+    private:
+        friend struct detail::resource_handles;
+        using resource::resource;
+    };
+
+    // How a pass reads an acceleration structure (render_pass_builder::read)
+    enum class acceleration_structure_read : std::uint8_t
+    {
+        compute_shader, // ray queries in a compute pass
+        build_input // a bottom level a top-level build in this pass reads
+    };
+
     namespace detail
     {
         // Makes handles: the graph and its builder, and tests of the compiler on hand-built tables. The frame serial

@@ -35,8 +35,9 @@ namespace avis::graphics
 
         std::string_view name; // qualified with its view
         bool is_texture = true;
+        bool is_acceleration_structure = false; // neither a texture nor a buffer; buffer.size is its size
         texture_description texture; // textures: the size resolved to absolute
-        buffer_description buffer; // buffers
+        buffer_description buffer; // buffers and acceleration structures
         bool imported = false;
         bool debug_selected = false; // read for the debug view: kept out of aliasing
         std::span<const std::uint32_t> producers; // passes writing it, in declaration order (culled ones included)

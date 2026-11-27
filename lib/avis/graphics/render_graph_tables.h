@@ -11,6 +11,7 @@
 #include "avis/graphics/texture.h"
 #include "avis/rhi/barriers.h"
 #include "avis/rhi/queue.h"
+#include "avis/rhi/ray_tracing.h"
 #include "avis/rhi/types.h"
 
 #include <cstddef>
@@ -56,6 +57,9 @@ namespace avis::graphics::detail
         // Imports
         rhi::texture_handle texture_handle;
         rhi::buffer_handle buffer_handle;
+        rhi::acceleration_structure_handle acceleration_structure_handle; // with its SRV and address, from the import
+        rhi::bindless_index acceleration_structure_srv;
+        rhi::gpu_address acceleration_structure_address;
         rhi::access_state initial_state;
         rhi::access_state final_state;
         std::optional<rhi::synchronization_point> ready_after;

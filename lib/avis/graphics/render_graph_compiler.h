@@ -35,6 +35,7 @@ namespace avis::graphics::detail
         bool discard = false; // the first use of a transient texture (§6.4 step 5)
     };
 
+    // Buffers, and acceleration structures, which the executor records as global barriers (19 §3)
     struct buffer_transition
     {
         std::uint32_t resource = no_index;

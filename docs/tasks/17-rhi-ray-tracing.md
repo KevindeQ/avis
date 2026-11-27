@@ -7,8 +7,8 @@
 | Namespace | `avis::rhi` (public), `avis::rhi::d3d12` (private), `avis::graphics` (the render-graph resource kind) |
 | New public headers | `include/avis/rhi/ray_tracing.h` |
 | New sources | `lib/avis/rhi/ray_tracing.cpp`, `lib/avis/rhi/d3d12/acceleration_structures.{h,cpp}` (the private `acceleration_structure_manager`, 17.2) |
-| Changed | `include/avis/rhi/render_hardware_interface.h` (`raytracing_tier`, `hardware_capabilities::raytracing`), `include/avis/rhi/configuration.h` (`require_raytracing`, `adapter_preference`), `lib/avis/rhi/d3d12/capability_gate.*`, `adapter_selector.*`, `device.*` and `device_state.*` (17.1, 17.2), `descriptor_heaps.*`, `memory_allocator.*`, `resource_manager.*` and `resource_records.h` (17.2, 17.3), `include/avis/rhi/barriers.h`, `lib/avis/rhi/command_list.cpp`, `lib/avis/rhi/d3d12/command_list_pool.h` and `conversions/barriers.cpp` (17.3), `tests/CMakeLists.txt` (17.4), `lib/avis/CMakeLists.txt`, `include/avis/rhi/command_list.h` (`build`, `compact`, `write_compacted_size` on compute and graphics recorders), the capability gate and adapter selection, `include/avis/graphics/render_pass_builder.h` and the render-graph compiler (acceleration structures as a resource kind) |
-| Tests | `tests/test_rhi_ray_tracing.cpp`, `test_rhi_ray_tracing_repeatability.cpp`, `test_render_graph_acceleration_structures.cpp`; test shaders `tests/shaders/ray_query_test.cs.hlsl` |
+| Changed | `include/avis/rhi/render_hardware_interface.h` (`raytracing_tier`, `hardware_capabilities::raytracing`), `include/avis/rhi/configuration.h` (`require_raytracing`, `adapter_preference`), `lib/avis/rhi/d3d12/capability_gate.*`, `adapter_selector.*`, `device.*` and `device_state.*` (17.1, 17.2), `descriptor_heaps.*`, `memory_allocator.*`, `resource_manager.*` and `resource_records.h` (17.2, 17.3), `include/avis/rhi/barriers.h`, `lib/avis/rhi/command_list.cpp`, `lib/avis/rhi/d3d12/command_list_pool.h` and `conversions/barriers.cpp` (17.3), `tests/CMakeLists.txt` (17.4), `lib/avis/CMakeLists.txt`, `include/avis/rhi/command_list.h` (`build`, `compact`, `write_compacted_size` on compute and graphics recorders), the capability gate and adapter selection, `include/avis/graphics/render_pass_builder.h` and the render-graph compiler (acceleration structures as a resource kind; 17.5 also changed `resource.h`, `render_graph.h`, `resource_bag.h`, `graph_debug_information.h`, `detail/render_pass_storage.h` and the graph's tables, builder and executor) |
+| Tests | `tests/test_rhi_ray_tracing.cpp`, `test_rhi_ray_tracing_repeatability.cpp`, `test_render_graph_acceleration_structures.cpp`; test shaders `tests/shaders/ray_query_test.cs.hlsl`; the shared scene `tests/helpers/ray_tracing_scene.h` (17.5) |
 | Prerequisites | [Task 6](06-rhi.md) (the RHI: views, handles, bindless, recorders, deferred release, capability gate), [Task 8](08-graphics-shaders-and-pipelines.md) (`avis_add_shaders`, shader library, pipeline cache for the test shaders), [Task 9](09-render-graph.md) (the render graph, for 17.5). 17.6's repeatability test needs the synthetic test world ([task 18.9](18-world-builder.md)) and the tile loader ([task 16.6](16-geo-and-world-assets.md)). |
 
 The World traces its lidar on the GPU with **DXR 1.1 inline ray queries** in a compute shader (D-262). This task adds what the RHI needs for that and nothing more: an optional capability, acceleration structures as a resource kind, their builds on a recorder, and binding a top-level structure to a compute shader through its bindless SRV. Ray-tracing pipelines (`DispatchRays`, shader tables) are out of scope (19 §1).
@@ -146,10 +146,29 @@ flowchart LR
 ## 17.5 Acceleration structures in the render graph
 19 §3, 10.
 
-- [ ] A new render-graph resource kind, **acceleration structure**: imported only (the World creates and owns its structures), with two accesses on a pass, `build_acceleration_structure` (write) and `read_acceleration_structure` (read in a compute shader), which the compiler turns into 17.3's barrier. No aliasing, no transients.
-- [ ] `render_pass_builder::import_acceleration_structure(handle, name)`, `build(handle)`, `read(handle)`; `pass_context` resolves the handle's bindless index.
+- [x] A new render-graph resource kind, **acceleration structure**: imported only (the World creates and owns its structures), with two accesses on a pass, `build_acceleration_structure` (write) and `read_acceleration_structure` (read in a compute shader), which the compiler turns into 17.3's barrier. No aliasing, no transients.
+
+  *As implemented:* a handle type `graphics::acceleration_structure` (`resource.h`) and `detail::resource_kind::acceleration_structure`.
+  - **The compiler** tracks a structure like a buffer: versions, culling (a build writes an import, so it's never culled), queues and cross-queue waits are unchanged. Its states are 17.3's: a build is `acceleration_structure_build`, and a read is `_compute_read`, or `_build_input` for a bottom level a top-level build reads. That third access is added so a graph can build a TLAS over a BLAS it built.
+  - **Reads merge:** acceleration-structure reads count as reads, so reads in a row need no barrier.
+  - **The executor** records a structure's transitions as global barriers, as in 17.3, since enhanced barriers have no acceleration-structure layout. Buffers and textures are unchanged.
+  - **Imports only:** there's no create on the builder, and nothing is placed or aliased.
+- [x] `render_pass_builder::import_acceleration_structure(handle, name)`, `build(handle)`, `read(handle)`; `pass_context` resolves the handle's bindless index.
+
+  *As implemented:* three differences from the plan.
+  - **Where the import lives:** `render_graph::import_acceleration_structure(name, ray_tracing, handle, initial, final)`, next to the graph's other imports, not on the builder. It takes the `ray_tracing` view to look up the SRV, address and size once. Both states default to `acceleration_structure_compute_read`, so a frame that only reads gets no barrier. A structure that was never built can start from `access_states::undefined`.
+  - **The builder:** `read(structure, usage = compute_shader)` and `build(structure)`, which returns the next version like any write. Debug checks: ray queries need a compute pass, a build input or a build a compute or graphics pass.
+  - **Resolving the handle:** through the `resource_bag`, like every other resource, not the pass context: `srv`, `acceleration_structure_handle` and `gpu_address`.
+  - **Not tracked:** a build's scratch and instance memory stay the pass's own business. The debug information marks structures with `is_acceleration_structure`.
 
 **Tests** (`test_render_graph_acceleration_structures.cpp`): a graph with a build pass and a compute pass that reads the TLAS compiles to one barrier with the right sync and access; a read without a preceding build in the frame gets no barrier (imported state); the GPU test of 17.4 runs through a graph with the same results.
+
+*As implemented:* 5 test cases (`[render_graph][raytracing]`), passing on the RX 7800 XT and on WARP. 17.4's scene and ray-query kit moved into `tests/helpers/ray_tracing_scene.h` to be shared.
+- **One barrier:** a build of a never-built TLAS, then a trace: the trace's pass gets the one barrier, build → compute read. Nothing else is placed, and the debug information marks the resource.
+- **No build, no barrier:** two traces of an import in its default state place nothing.
+- **A TLAS over a BLAS:** the BLAS's build, then the top-level build reading it as an input, then a trace give four barriers with the expected states.
+- **Pass types:** ray queries in a graphics pass and a build in a copy pass fail a debug check; a build input in a graphics pass doesn't.
+- **On the GPU:** under GPU-based validation, a graph builds the BLAS and the TLAS, traces 17.4's rays and copies the hits back. It gives 17.4's hits with the trace on the graphics queue, and on the compute queue after builds on the graphics queue.
 
 ## 17.6 Repeatability
 19 §5, §6, A-93.

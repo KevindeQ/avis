@@ -144,10 +144,11 @@ namespace avis::graphics::detail
         {
             std::span<const rhi::texture_barrier> textures;
             std::span<const rhi::buffer_barrier> buffers;
+            std::span<const rhi::global_barrier> globals; // acceleration structures (19 §3)
 
             bool empty() const noexcept
             {
-                return textures.empty() && buffers.empty();
+                return textures.empty() && buffers.empty() && globals.empty();
             }
         };
 

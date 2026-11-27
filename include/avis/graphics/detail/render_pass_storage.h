@@ -26,7 +26,8 @@ namespace avis::graphics
         enum class resource_kind : std::uint8_t
         {
             texture,
-            buffer
+            buffer,
+            acceleration_structure // imported only; tracked like a buffer, transitioned with global barriers
         };
 
         enum class access_direction : std::uint8_t
@@ -43,7 +44,9 @@ namespace avis::graphics
             std::uint32_t output = no_index; // writes: the version produced
             resource_kind kind = resource_kind::texture;
             access_direction direction = access_direction::read;
-            std::uint8_t usage = 0; // the texture_read, texture_write, buffer_read or buffer_write value
+            // The texture_read, texture_write, buffer_read or buffer_write value; acceleration_structure_read for
+            // reads of acceleration structures (their only write is a build)
+            std::uint8_t usage = 0;
             subresource_range range = all_subresources; // textures
             bool needs_clear = false; // texture writes declared with write_flags::needs_clear
         };

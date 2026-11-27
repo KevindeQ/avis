@@ -509,7 +509,7 @@ namespace avis::graphics::detail
             rhi::resource_access::shader_resource | rhi::resource_access::depth_read |
             rhi::resource_access::copy_source | rhi::resource_access::indirect_argument |
             rhi::resource_access::vertex_buffer | rhi::resource_access::constant_buffer |
-            rhi::resource_access::index_buffer;
+            rhi::resource_access::index_buffer | rhi::resource_access::raytracing_acceleration_structure_read;
 
         // Reads only; common (no bit) and no_access aren't
         constexpr bool read_only(const avis::flags<rhi::resource_access> access) noexcept
@@ -563,6 +563,18 @@ namespace avis::graphics::detail
                 return access.direction == access_direction::read ?
                            usage_access_state(static_cast<texture_read>(access.usage), type, queue) :
                            usage_access_state(static_cast<texture_write>(access.usage), type, queue);
+            }
+            if (access.kind == resource_kind::acceleration_structure)
+            {
+                // 17.3's states (19 §3); the same on every queue and pass type
+                if (access.direction == access_direction::write)
+                {
+                    return rhi::access_states::acceleration_structure_build;
+                }
+                return static_cast<acceleration_structure_read>(access.usage) ==
+                               acceleration_structure_read::build_input ?
+                           rhi::access_states::acceleration_structure_build_input :
+                           rhi::access_states::acceleration_structure_compute_read;
             }
             return access.direction == access_direction::read ?
                        usage_access_state(static_cast<buffer_read>(access.usage), type, queue) :
@@ -1133,7 +1145,7 @@ namespace avis::graphics::detail
                 {
                     resource.texture.usage |= texture_usage_of(access);
                 }
-                else
+                else if (access.kind == resource_kind::buffer)
                 {
                     resource.buffer.usage |= buffer_usage_of(access);
                 }

@@ -103,6 +103,7 @@ namespace avis::graphics
                 resource_debug_information& resource = resources[index];
                 resource.name = entry.name;
                 resource.is_texture = entry.kind == detail::resource_kind::texture;
+                resource.is_acceleration_structure = entry.kind == detail::resource_kind::acceleration_structure;
                 resource.texture = entry.texture;
                 resource.texture.size = absolute(entry.extent.width, entry.extent.height);
                 resource.buffer = entry.buffer;
@@ -224,6 +225,32 @@ namespace avis::graphics
         entry.versions.push_back(static_cast<std::uint32_t>(tables.versions.size()));
         tables.versions.push_back(detail::version_entry{ .resource = index, .version = 0 });
         return detail::resource_handles::make<buffer>(index, 0, frame_serial_);
+    }
+
+    acceleration_structure render_graph::import_acceleration_structure(
+        const std::string_view name,
+        const rhi::ray_tracing& tracing,
+        const rhi::acceleration_structure_handle structure,
+        const rhi::access_state initial,
+        const rhi::access_state final)
+    {
+        detail::render_graph_tables& tables = *tables_;
+        const auto index = static_cast<std::uint32_t>(tables.resources.size());
+        detail::resource_entry& entry = tables.resources.emplace_back(arena_);
+        entry.name = qualify(name);
+        entry.kind = detail::resource_kind::acceleration_structure;
+        entry.imported = true;
+        entry.aliasable = false;
+        entry.acceleration_structure_handle = structure;
+        // A stale handle asserts in the view and gives 0 for both
+        entry.acceleration_structure_srv = tracing.shader_resource(structure);
+        entry.acceleration_structure_address = tracing.address(structure);
+        entry.buffer = buffer_description{ .size = tracing.size(structure) };
+        entry.initial_state = initial;
+        entry.final_state = final;
+        entry.versions.push_back(static_cast<std::uint32_t>(tables.versions.size()));
+        tables.versions.push_back(detail::version_entry{ .resource = index, .version = 0 });
+        return detail::resource_handles::make<acceleration_structure>(index, 0, frame_serial_);
     }
 
     view_scope render_graph::begin_view(const std::string_view view_name)

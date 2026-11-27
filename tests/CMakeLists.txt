@@ -141,6 +141,7 @@ target_sources(AVIS_TESTS
 		test_observables.cpp
 		test_operation_registry.cpp
 		test_parallel_backend.cpp
+		test_render_graph_acceleration_structures.cpp
 		test_render_graph_aliasing.cpp
 		test_render_graph_barriers.cpp
 		test_render_graph_build.cpp
