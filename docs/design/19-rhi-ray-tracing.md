@@ -143,6 +143,11 @@ void write_compacted_size(acceleration_structure_handle source);   // resolved l
 
 A compute pipeline binds a top-level structure through its bindless SRV index (`ResourceDescriptorHeap[index]` as `RaytracingAccelerationStructure`, SM 6.6) and traces with `RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES>`. The hit's `CommittedInstanceID()` and `CommittedPrimitiveIndex()` give the caller's id and triangle index, from which the shader reads per-face attributes (class, reflectivity) in a bindless buffer. Shaders are compiled offline with DXC to `cs_6_6` like every other shader ([18](18-graphics-shaders-and-pipelines.md)).
 
+**As implemented** (task 17.4): the shader side needs nothing new in the RHI.
+- **Binding:** an ordinary root signature (09 §12.1) is directly indexed, so `ResourceDescriptorHeap[index]` reaches the TLAS through the SRV `create` made (`shader_resource`). Root constants carry the index, like any other bindless index.
+- **State:** the caller's global barrier into `access_states::acceleration_structure_compute_read` (§3) is all a query needs.
+- **The test shader:** `tests/shaders/ray_query_test.cs.hlsl` traces one ray per thread and writes t, instance id, primitive index and hit. Its results match the expected hits on the RX 7800 XT and on WARP (Windows 11 build 26300), masks included.
+
 ## 5. Determinism
 
 DXR specifies ray-triangle tests as watertight, not bit-exact, and **builds are driver-specific**, so which of two equidistant triangles a query commits, and the last bits of a hit distance, can differ between GPUs and drivers. GPU lidar samples are therefore deterministic for the **same GPU and driver** only ([03 §6](03-simulation-core.md#6-determinism-rules)). Even there, repeatability is an **assumption** (A-93), not a guarantee of the API: the World builds from the same inputs in the same order (id order) and expects the same structures and hits, and a test checks it (§6).

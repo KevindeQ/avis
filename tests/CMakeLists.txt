@@ -264,6 +264,8 @@ endfunction()
 avis_test_shader(rhi_test_triangle.hlsl vertex_main vs_6_6 rhi_test_vertex_shader)
 avis_test_shader(rhi_test_triangle.hlsl pixel_main ps_6_6 rhi_test_pixel_shader)
 avis_test_shader(rhi_test_fill.hlsl fill_main cs_6_6 rhi_test_compute_shader)
+# Inline ray queries (docs/tasks/17-rhi-ray-tracing.md §17.4)
+avis_test_shader(ray_query_test.cs.hlsl main cs_6_6 rhi_test_ray_query_shader)
 
 # Graphics-layer test shaders (docs/tasks/08-graphics-shaders-and-pipelines.md): bytecode headers until avis_add_shaders
 # builds them with a manifest (task 8.7)

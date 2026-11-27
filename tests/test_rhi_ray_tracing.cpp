@@ -1,6 +1,6 @@
 // Ray tracing in the RHI (docs/tasks/17-rhi-ray-tracing.md): the capability, require_raytracing and the adapter
 // preference (17.1); the ray_tracing view, acceleration-structure handles and write_instances (17.2); builds,
-// compaction and barriers (17.3).
+// compaction and barriers (17.3); inline ray queries in a compute shader (17.4).
 // The capability tests run on every adapter, WARP included; [raytracing] tests need tier 1.1.
 // The WARP of Windows 11 build 26300 reports tier 1.1 too, so a refusal is tested when an adapter lacks it and through
 // the gate's row otherwise.
@@ -9,6 +9,7 @@
 #include "helpers/recorded_assertions.h"
 #include "helpers/rhi_fixture.h"
 #include "helpers/rhi_waits.h"
+#include "rhi_test_ray_query_shader.h"
 
 #include "avis/rhi/command_list.h"
 #include "avis/rhi/completion_driver.h"
@@ -20,6 +21,7 @@
 #include "avis/rhi/d3d12/device_state.h"
 #include "avis/rhi/d3d12/lifetime_manager.h"
 #include "avis/rhi/error.h"
+#include "avis/rhi/pipeline.h"
 #include "avis/rhi/queue.h"
 #include "avis/rhi/ray_tracing.h"
 #include "avis/rhi/render_hardware_interface.h"
@@ -29,6 +31,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -1002,4 +1005,314 @@ TEST_CASE("post-build slots come back when a structure is released", "[rhi][rayt
     CHECK(offset(*third) == 0); // the lowest free slot
     tracing.destroy(*second);
     tracing.destroy(*third);
+}
+
+// --- 17.4: inline ray queries in a compute shader ---
+
+namespace
+{
+    // One ray as ray_query_test.cs.hlsl reads it
+    struct test_ray
+    {
+        std::array<float, 3> origin{};
+        std::uint32_t mask = 0xFF;
+        std::array<float, 3> direction{ 0, 0, -1 };
+        float t_max = 1000.0f;
+    };
+    static_assert(sizeof(test_ray) == 32);
+
+    // One result as the shader writes it
+    struct ray_hit
+    {
+        float t = 0;
+        std::uint32_t instance_id = 0;
+        std::uint32_t primitive_index = 0;
+        std::uint32_t hit = 0;
+    };
+    static_assert(sizeof(ray_hit) == 16);
+
+    constexpr std::uint32_t no_id = 0xFFFF'FFFF;
+    constexpr ray_hit miss{ -1.0f, no_id, no_id, 0 };
+
+    constexpr ray_hit hit_of(const float t, const std::uint32_t instance_id, const std::uint32_t primitive_index)
+    {
+        return { t, instance_id, primitive_index, 1 };
+    }
+
+    // The ray-query pipeline and buffers for up to `capacity` rays: the rays in upload memory, the hits in a UAV
+    // buffer copied into readback memory
+    struct ray_query_kit
+    {
+        static constexpr std::uint32_t capacity = 64;
+
+        resources& memory;
+        compute_pipeline_handle pipeline;
+        buffer_handle rays;
+        buffer_handle hits;
+        buffer_handle readback;
+
+        ray_query_kit(avis::tests::test_rhi& hardware_interface, resources& resource_view) : memory{ resource_view }
+        {
+            pipelines pipeline_view{ *hardware_interface };
+            const std::array parameters{ root_parameter{
+                .kind = root_parameter_kind::constants, .shader_register = 0, .constant_count = 4 } };
+            const auto signature =
+                pipeline_view.create_root_signature({ .parameters = parameters, .debug_name = "ray query" });
+            REQUIRE(signature.has_value());
+            const auto created = pipeline_view.create_pipeline(
+                compute_pipeline_description{ .root_signature = *signature,
+                                              .compute_shader = std::as_bytes(std::span{ rhi_test_ray_query_shader }),
+                                              .debug_name = "ray query" });
+            REQUIRE(created.has_value());
+            pipeline = *created;
+
+            const auto created_rays = memory.create_buffer(
+                { .size = capacity * sizeof(test_ray),
+                  .usage = buffer_usage::shader_resource,
+                  .memory = memory_type::upload,
+                  .debug_name = "rays" });
+            const auto created_hits = memory.create_buffer(
+                { .size = capacity * sizeof(ray_hit),
+                  .usage = buffer_usage::unordered_access | buffer_usage::copy_source,
+                  .debug_name = "hits" });
+            const auto created_readback = memory.create_buffer(
+                { .size = capacity * sizeof(ray_hit),
+                  .usage = buffer_usage::copy_destination,
+                  .memory = memory_type::readback,
+                  .debug_name = "hits readback" });
+            REQUIRE(created_rays.has_value());
+            REQUIRE(created_hits.has_value());
+            REQUIRE(created_readback.has_value());
+            rays = *created_rays;
+            hits = *created_hits;
+            readback = *created_readback;
+        }
+
+        ~ray_query_kit()
+        {
+            memory.destroy(rays);
+            memory.destroy(hits);
+            memory.destroy(readback);
+        }
+
+        ray_query_kit(const ray_query_kit&) = delete;
+        ray_query_kit& operator=(const ray_query_kit&) = delete;
+
+        // Traces `traced` against `top_level`, which a finished list built and left in compute reads
+        std::vector<ray_hit> trace(
+            avis::tests::test_rhi& hardware_interface,
+            const ray_tracing& tracing,
+            const acceleration_structure_handle top_level,
+            const std::span<const test_ray> traced)
+        {
+            REQUIRE(traced.size() <= capacity);
+            const auto count = static_cast<std::uint32_t>(traced.size());
+            std::memcpy(memory.mapped_bytes(rays).data(), traced.data(), traced.size_bytes());
+
+            compute_command_list list = acquire_compute(hardware_interface, "ray queries");
+            list.set_pipeline(pipeline);
+            const std::array<std::uint32_t, 4> constants{
+                tracing.shader_resource(top_level).value, memory.srv(rays).value, memory.uav(hits).value, count
+            };
+            list.set_root_constants(0, constants);
+            list.dispatch((count + 63) / 64, 1, 1);
+            const std::array barriers{ buffer_barrier{
+                .buffer = hits,
+                .before = { pipeline_synchronization::compute_shading, resource_access::unordered_access },
+                .after = { pipeline_synchronization::copy, resource_access::copy_source } } };
+            list.barrier({}, barriers, {});
+            list.copy_buffer(readback, 0, hits, 0, count * sizeof(ray_hit));
+            submit_and_wait(hardware_interface, list);
+
+            std::vector<ray_hit> results(count);
+            std::memcpy(results.data(), memory.mapped_bytes(readback).data(), count * sizeof(ray_hit));
+            return results;
+        }
+    };
+
+    void check_hits(const std::span<const ray_hit> actual, const std::span<const ray_hit> expected)
+    {
+        REQUIRE(actual.size() == expected.size());
+        for (std::size_t index = 0; index < actual.size(); ++index)
+        {
+            INFO(std::format("ray {}", index));
+            CHECK(actual[index].hit == expected[index].hit);
+            CHECK(actual[index].instance_id == expected[index].instance_id);
+            CHECK(actual[index].primitive_index == expected[index].primitive_index);
+            CHECK(std::abs(actual[index].t - expected[index].t) <= 1e-5f);
+        }
+    }
+
+    // A ray from `origin` to `target`, ending 1 m past it
+    test_ray ray_towards(const std::array<float, 3> origin, const std::array<float, 3> target, const std::uint32_t mask)
+    {
+        const std::array<float, 3> delta{ target[0] - origin[0], target[1] - origin[1], target[2] - origin[2] };
+        const float length = std::sqrt(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
+        return { .origin = origin,
+                 .mask = mask,
+                 .direction = { delta[0] / length, delta[1] / length, delta[2] / length },
+                 .t_max = length + 1.0f };
+    }
+
+    // The two-level scene (17.3): instance 10 is the unit quad at x 0…1 (mask 1), instance 11 the same at x 2…3
+    // (mask 2), both in z = 0. Triangle 0 is below the quad's diagonal (y < x), triangle 1 above it.
+    std::vector<test_ray> known_rays(const std::uint32_t mask = 0xFF)
+    {
+        return {
+            { .origin = { 0.75f, 0.25f, 5 }, .mask = mask },
+            { .origin = { 0.25f, 0.75f, 3 }, .mask = mask },
+            { .origin = { 2.75f, 0.25f, 4 }, .mask = mask },
+            { .origin = { 2.25f, 0.75f, 2.5f }, .mask = mask },
+            { .origin = { 0.75f, 0.25f, -2 }, .mask = mask, .direction = { 0, 0, 1 } }, // from below
+            ray_towards({ 0.25f, 0.25f, 2 }, { 2.75f, 0.25f, 0 }, mask), // slanted, over the first instance
+        };
+    }
+
+    // What known_rays hit: rays 0, 1 and 4 the first instance, rays 2, 3 and 5 the second
+    std::vector<ray_hit> known_hits()
+    {
+        return { hit_of(5, 10, 0),    hit_of(3, 10, 1), hit_of(4, 11, 0),
+                 hit_of(2.5f, 11, 1), hit_of(2, 10, 0), hit_of(std::sqrt(2.5f * 2.5f + 2.0f * 2.0f), 11, 0) };
+    }
+
+    // Rays that hit nothing whatever the mask
+    std::vector<test_ray> missing_rays()
+    {
+        return {
+            { .origin = { 1.5f, 0.5f, 5 } }, // between the instances
+            { .origin = { 3.5f, 0.5f, 5 } }, // past the second
+            { .origin = { 0.75f, 0.25f, 5 }, .direction = { 0, 0, 1 } }, // away from the first
+            { .origin = { 0.75f, 0.25f, 5 }, .t_max = 4.0f }, // stops short of it
+        };
+    }
+
+    // Builds the scene's BLAS and TLAS in one list, which leaves the TLAS in compute reads
+    void build_scene(avis::tests::test_rhi& hardware_interface, const two_level_scene& scene)
+    {
+        compute_command_list list = acquire_compute(hardware_interface, "scene build");
+        scene.record_builds(list);
+        submit_and_wait(hardware_interface, list);
+    }
+} // namespace
+
+TEST_CASE("inline ray queries hit the two-instance TLAS where expected", "[rhi][raytracing]")
+{
+    avis::tests::test_rhi hardware_interface{ with_gpu_validation() };
+    require_tier_1_1(hardware_interface);
+    resources resources{ *hardware_interface };
+    ray_tracing tracing{ *hardware_interface };
+    two_level_scene scene{ resources, tracing, build_flags::prefer_fast_trace, build_flags::prefer_fast_trace };
+    ray_query_kit kit{ hardware_interface, resources };
+    build_scene(hardware_interface, scene);
+
+    SECTION("known rays hit at the expected distances, instances and triangles")
+    {
+        check_hits(kit.trace(hardware_interface, tracing, scene.top_level, known_rays()), known_hits());
+    }
+    SECTION("rays that miss report no hit")
+    {
+        const std::vector<test_ray> rays = missing_rays();
+        const std::vector<ray_hit> expected(rays.size(), miss);
+        check_hits(kit.trace(hardware_interface, tracing, scene.top_level, rays), expected);
+    }
+    SECTION("a mask that excludes an instance never hits it")
+    {
+        const auto masked = [](const std::uint32_t kept_instance)
+        {
+            std::vector<ray_hit> expected = known_hits();
+            for (ray_hit& hit : expected)
+            {
+                if (hit.instance_id != kept_instance)
+                {
+                    hit = miss;
+                }
+            }
+            return expected;
+        };
+        check_hits(kit.trace(hardware_interface, tracing, scene.top_level, known_rays(0x01)), masked(10));
+        check_hits(kit.trace(hardware_interface, tracing, scene.top_level, known_rays(0x02)), masked(11));
+        check_hits(kit.trace(hardware_interface, tracing, scene.top_level, known_rays(0x04)), masked(no_id));
+        check_hits(kit.trace(hardware_interface, tracing, scene.top_level, known_rays(0x00)), masked(no_id));
+    }
+    check_no_debug_layer_warnings(hardware_interface);
+}
+
+TEST_CASE("inline ray queries see a TLAS updated in place", "[rhi][raytracing]")
+{
+    avis::tests::test_rhi hardware_interface{ with_gpu_validation() };
+    require_tier_1_1(hardware_interface);
+    resources resources{ *hardware_interface };
+    ray_tracing tracing{ *hardware_interface };
+    two_level_scene scene{ resources, tracing, build_flags::allow_update, build_flags::allow_update };
+    ray_query_kit kit{ hardware_interface, resources };
+    build_scene(hardware_interface, scene);
+
+    // The second instance moved 3 m further along x
+    scene.write(3.0f);
+    compute_command_list update = acquire_compute(hardware_interface, "update");
+    barrier(update, access_states::acceleration_structure_compute_read, access_states::acceleration_structure_build);
+    update.build(scene.top_level, scene.top_description(), scene.top_scratch(), scene.top_level);
+    barrier(update, access_states::acceleration_structure_build, access_states::acceleration_structure_compute_read);
+    submit_and_wait(hardware_interface, update);
+
+    const std::array<test_ray, 3> rays{
+        test_ray{ .origin = { 0.75f, 0.25f, 5 } }, // the first instance stayed
+        test_ray{ .origin = { 2.75f, 0.25f, 4 } }, // where the second was
+        test_ray{ .origin = { 5.75f, 0.25f, 4 } }, // where it is now
+    };
+    const std::array<ray_hit, 3> expected{ hit_of(5, 10, 0), miss, hit_of(4, 11, 0) };
+    check_hits(kit.trace(hardware_interface, tracing, scene.top_level, rays), expected);
+    check_no_debug_layer_warnings(hardware_interface);
+}
+
+TEST_CASE("a TLAS over a compacted BLAS traces the same hits", "[rhi][raytracing]")
+{
+    avis::tests::test_rhi hardware_interface{ with_gpu_validation() };
+    require_tier_1_1(hardware_interface);
+    resources resources{ *hardware_interface };
+    ray_tracing tracing{ *hardware_interface };
+    two_level_scene scene{ resources,
+                           tracing,
+                           build_flags::prefer_fast_trace | build_flags::allow_compaction,
+                           build_flags::prefer_fast_trace };
+    ray_query_kit kit{ hardware_interface, resources };
+
+    std::vector<test_ray> rays = known_rays();
+    const std::vector<test_ray> misses = missing_rays();
+    rays.insert(rays.end(), misses.begin(), misses.end());
+    std::vector<ray_hit> expected = known_hits();
+    expected.resize(rays.size(), miss);
+
+    compute_command_list first = acquire_compute(hardware_interface, "build and size");
+    scene.record_builds(first);
+    barrier(first, access_states::acceleration_structure_build, access_states::acceleration_structure_postbuild_source);
+    first.write_compacted_size(scene.bottom_level);
+    submit_and_wait(hardware_interface, first);
+    const std::vector<ray_hit> original = kit.trace(hardware_interface, tracing, scene.top_level, rays);
+    check_hits(original, expected);
+
+    const std::uint64_t compacted_size = tracing.compacted_size(scene.bottom_level);
+    REQUIRE(compacted_size > 0);
+    const auto compacted = tracing.create(round_up(compacted_size), "compacted BLAS");
+    REQUIRE(compacted.has_value());
+
+    // Compact, then build the TLAS again with both instances over the compacted BLAS
+    compute_command_list second = acquire_compute(hardware_interface, "compact and rebuild");
+    barrier(
+        second,
+        access_states::acceleration_structure_postbuild_source,
+        access_states::acceleration_structure_copy_source);
+    second.compact(*compacted, scene.bottom_level);
+    barrier(
+        second,
+        access_states::acceleration_structure_copy_destination,
+        access_states::acceleration_structure_build_input);
+    scene.write(0.0f, *compacted);
+    second.build(scene.top_level, scene.top_description(), scene.top_scratch());
+    barrier(second, access_states::acceleration_structure_build, access_states::acceleration_structure_compute_read);
+    submit_and_wait(hardware_interface, second);
+
+    check_hits(kit.trace(hardware_interface, tracing, scene.top_level, rays), original);
+    tracing.destroy(*compacted);
+    check_no_debug_layer_warnings(hardware_interface);
 }

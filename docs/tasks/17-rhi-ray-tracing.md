@@ -7,7 +7,7 @@
 | Namespace | `avis::rhi` (public), `avis::rhi::d3d12` (private), `avis::graphics` (the render-graph resource kind) |
 | New public headers | `include/avis/rhi/ray_tracing.h` |
 | New sources | `lib/avis/rhi/ray_tracing.cpp`, `lib/avis/rhi/d3d12/acceleration_structures.{h,cpp}` (the private `acceleration_structure_manager`, 17.2) |
-| Changed | `include/avis/rhi/render_hardware_interface.h` (`raytracing_tier`, `hardware_capabilities::raytracing`), `include/avis/rhi/configuration.h` (`require_raytracing`, `adapter_preference`), `lib/avis/rhi/d3d12/capability_gate.*`, `adapter_selector.*`, `device.*` and `device_state.*` (17.1, 17.2), `descriptor_heaps.*`, `memory_allocator.*`, `resource_manager.*` and `resource_records.h` (17.2, 17.3), `include/avis/rhi/barriers.h`, `lib/avis/rhi/command_list.cpp`, `lib/avis/rhi/d3d12/command_list_pool.h` and `conversions/barriers.cpp` (17.3), `lib/avis/CMakeLists.txt`, `include/avis/rhi/command_list.h` (`build`, `compact`, `write_compacted_size` on compute and graphics recorders), the capability gate and adapter selection, `include/avis/graphics/render_pass_builder.h` and the render-graph compiler (acceleration structures as a resource kind) |
+| Changed | `include/avis/rhi/render_hardware_interface.h` (`raytracing_tier`, `hardware_capabilities::raytracing`), `include/avis/rhi/configuration.h` (`require_raytracing`, `adapter_preference`), `lib/avis/rhi/d3d12/capability_gate.*`, `adapter_selector.*`, `device.*` and `device_state.*` (17.1, 17.2), `descriptor_heaps.*`, `memory_allocator.*`, `resource_manager.*` and `resource_records.h` (17.2, 17.3), `include/avis/rhi/barriers.h`, `lib/avis/rhi/command_list.cpp`, `lib/avis/rhi/d3d12/command_list_pool.h` and `conversions/barriers.cpp` (17.3), `tests/CMakeLists.txt` (17.4), `lib/avis/CMakeLists.txt`, `include/avis/rhi/command_list.h` (`build`, `compact`, `write_compacted_size` on compute and graphics recorders), the capability gate and adapter selection, `include/avis/graphics/render_pass_builder.h` and the render-graph compiler (acceleration structures as a resource kind) |
 | Tests | `tests/test_rhi_ray_tracing.cpp`, `test_rhi_ray_tracing_repeatability.cpp`, `test_render_graph_acceleration_structures.cpp`; test shaders `tests/shaders/ray_query_test.cs.hlsl` |
 | Prerequisites | [Task 6](06-rhi.md) (the RHI: views, handles, bindless, recorders, deferred release, capability gate), [Task 8](08-graphics-shaders-and-pipelines.md) (`avis_add_shaders`, shader library, pipeline cache for the test shaders), [Task 9](09-render-graph.md) (the render graph, for 17.5). 17.6's repeatability test needs the synthetic test world ([task 18.9](18-world-builder.md)) and the tile loader ([task 16.6](16-geo-and-world-assets.md)). |
 
@@ -126,10 +126,22 @@ flowchart LR
 ## 17.4 Inline ray queries in a compute shader
 19 §4.
 
-- [ ] `tests/shaders/ray_query_test.cs.hlsl`: binds the TLAS by its bindless index (`ResourceDescriptorHeap[index]` as `RaytracingAccelerationStructure`, SM 6.6), traces one ray per thread with `RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES>` and an instance mask, and writes `{t, instance id, primitive index, hit}` per ray to a UAV. Compiled with DXC to `cs_6_6` through `avis_add_shaders` like the other test shaders (13 §3).
-- [ ] The root signature and bindless conventions are the RHI's existing ones (09 §7); nothing new in the RHI is needed for the shader side. Document that in 19 §4 if it holds.
+- [x] `tests/shaders/ray_query_test.cs.hlsl`: binds the TLAS by its bindless index (`ResourceDescriptorHeap[index]` as `RaytracingAccelerationStructure`, SM 6.6), traces one ray per thread with `RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES>` and an instance mask, and writes `{t, instance id, primitive index, hit}` per ray to a UAV. Compiled with DXC to `cs_6_6` through `avis_add_shaders` like the other test shaders (13 §3).
+
+  *As implemented:* four root constants: the TLAS's SRV index, a raw buffer of rays (origin, mask, direction, t max; 32 bytes), a raw UAV of hits (16 bytes), and the count. A miss writes t = -1 and ids of `0xFFFFFFFF`.
+  - **How it's compiled:** with `avis_test_shader`, the bytecode-header rule the other RHI tests use (`rhi_test_ray_query_shader.h`), not `avis_add_shaders`. `avis_add_shaders` gives `.cso` files and a manifest for the graphics layer's shader library, which the RHI tests don't load. DXC is the same, and so are the profile (`cs_6_6`), HLSL 2021 and warnings as errors.
+- [x] The root signature and bindless conventions are the RHI's existing ones (09 §7); nothing new in the RHI is needed for the shader side. Document that in 19 §4 if it holds.
+
+  *As implemented:* it holds. The test's root signature is one constants parameter created with `pipelines::create_root_signature`, directly indexed like every RHI root signature, and the SRV is the one `ray_tracing::create` made. No RHI code changed for 17.4; 19 §4 says so.
 
 **Tests:** known rays against the two-instance TLAS hit at the expected distances (within 1e-5 m), with the expected instance ids and primitive indices; a mask that excludes one instance never hits it; rays that miss report no hit. *From 17.3:* a TLAS over a compacted BLAS traces the same hits as over the original.
+
+*As implemented:* 3 more test cases in `test_rhi_ray_tracing.cpp`, on 17.3's two-instance scene (instance 10 at x 0…1 with mask 1, instance 11 at x 2…3 with mask 2). They pass on the RX 7800 XT and on WARP, under GPU-based validation with no debug-layer warnings:
+- **Known rays:** six rays hit both triangles of both instances, from above, from below and at a slant, at the expected t (within 1e-5 m), instance id and primitive index.
+- **Misses:** four rays: between the instances, past the second, pointing away, and stopping short (t max) report no hit.
+- **Masks:** with mask 1 only instance 10 is hit, with mask 2 only instance 11, and masks 4 and 0 hit nothing.
+- **An update:** after an instance moved and the TLAS was refitted in place, rays hit it where it is now and miss where it was.
+- **Compaction:** the same rays, traced over the original BLAS and then over a TLAS rebuilt on the compacted copy, give the same hits.
 
 ## 17.5 Acceleration structures in the render graph
 19 §3, 10.
@@ -157,6 +169,6 @@ flowchart LR
 - The repeatability test passes on the development GPU and driver.
 
 ## Open points
-- **CI without DXR.** WARP doesn't support tier 1.1, so `[raytracing]` tests skip on hosted CI and run on the developer's machine (D-303), like the World's GPU tests. *Found in 17.1:* the WARP of Windows 11 build 26300 reports tier 1.1. If 17.4's queries give the expected hits on WARP, the `[raytracing]` tests can run in CI after all, on a runner whose Windows has that WARP.
+- **CI without DXR.** WARP doesn't support tier 1.1, so `[raytracing]` tests skip on hosted CI and run on the developer's machine (D-303), like the World's GPU tests. *Found in 17.1:* the WARP of Windows 11 build 26300 reports tier 1.1. If 17.4's queries give the expected hits on WARP, the `[raytracing]` tests can run in CI after all, on a runner whose Windows has that WARP. *Found in 17.4:* they do; every `[raytracing]` test passes on that WARP.
 - **Compaction policy.** The RHI offers compaction; whether the World compacts tile BLASes (built once at load) is task 19's choice. Recommended: compact tile BLASes, not the per-step TLAS.
 - **Graphics-queue builds.** 19 §3 puts builds on compute and graphics recorders. The World uses the compute queue; the graphics recorder is for a later camera path that may build on the same queue it renders on.
