@@ -212,10 +212,12 @@ target_sources(AVIS_LIB
 		threading/thread_pool.cpp
 		threading/thread_priority.cpp
 		threading/thread_state.cpp
+		world_asset/actors.cpp
 		world_asset/class_table.cpp
 		world_asset/error.cpp
 		world_asset/face_attributes.cpp
 		world_asset/manifest.cpp
+		world_asset/routes.cpp
 		world_asset/tile_index.cpp
 		world_asset/tile_mesh.cpp
 		world_asset/tile_payload.cpp

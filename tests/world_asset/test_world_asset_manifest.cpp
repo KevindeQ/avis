@@ -50,6 +50,7 @@ namespace
         const std::filesystem::path directory = root / world_id;
         std::filesystem::create_directories(directory);
         std::filesystem::copy_file(fixture::fixture_directory() / "index.bin", directory / "index.bin");
+        std::filesystem::copy_file(fixture::fixture_directory() / "routes.yaml", directory / "routes.yaml");
         const std::vector<std::byte> bytes = avis::tests::read_file(fixture::fixture_directory() / "manifest.yaml");
         const std::string text{ reinterpret_cast<const char*>(bytes.data()), bytes.size() };
         write_text(directory / "manifest.yaml", replaced(text, "world_id: two_tiles", "world_id: " + world_id));
@@ -99,7 +100,10 @@ TEST_CASE("world_asset manifest: the fixture parses field by field", "[world_ass
 
     CHECK(
         m.capabilities ==
-        std::vector{ pack_capability::recorded_actors, pack_capability::semantics, pack_capability::reflectivity });
+        std::vector{ pack_capability::recorded_actors,
+                     pack_capability::stationary_actors,
+                     pack_capability::semantics,
+                     pack_capability::reflectivity });
     CHECK(m.unknown_capabilities == std::vector<std::string>{ "some_future_capability" });
     CHECK(m.has(pack_capability::semantics));
     CHECK_FALSE(m.has(pack_capability::textures));
@@ -132,7 +136,7 @@ TEST_CASE("world_asset manifest: the manifest hash is xxh3 over the file's bytes
     const std::vector<std::byte> bytes = avis::tests::read_file(fixture::fixture_directory() / "manifest.yaml");
 
     // Pinned: the script writes the same bytes on every run, and git keeps them (.gitattributes)
-    constexpr std::uint64_t fixture_hash = 0x5b4b'17cb'e12e'c764ULL;
+    constexpr std::uint64_t fixture_hash = 0xafad'7202'f3fb'8308ULL;
     CHECK(manifest_hash(bytes) == fixture_hash);
     CHECK(parse_manifest(bytes)->manifest_hash == fixture_hash);
     CHECK(parse_manifest(bytes)->manifest_hash == parse_manifest(bytes)->manifest_hash);
@@ -317,6 +321,8 @@ TEST_CASE("world_asset pack: a scan lists every pack, unusable ones with the rea
     write_text(first.path() / "loose_file.yaml", "x: 1\n");
     const std::filesystem::path broken = copy_fixture(first.path(), "gamma");
     avis::tests::write_file(broken / "index.bin", std::as_bytes(std::span{ "XXXX", 4 }));
+    const std::filesystem::path bad_routes = copy_fixture(first.path(), "zz_routes");
+    write_text(bad_routes / "routes.yaml", "format_version: { major: 1, minor: 0 }\nroutes: 3\nspawns: []\n");
     copy_fixture(second.path(), "alpha"); // served from the first root already
 
     const std::array roots{ first.path(), second.path(), first.path() / "missing_root" };
@@ -325,9 +331,9 @@ TEST_CASE("world_asset pack: a scan lists every pack, unusable ones with the rea
     REQUIRE(scan.root_errors.size() == 1);
     CHECK(is_error(scan.root_errors[0], world_asset_error_kind::pack_not_found));
 
-    REQUIRE(scan.packs.size() == 5);
-    const auto& [alpha, beta, gamma, zeta, shadowed] =
-        std::tie(scan.packs[0], scan.packs[1], scan.packs[2], scan.packs[3], scan.packs[4]);
+    REQUIRE(scan.packs.size() == 6);
+    const auto& [alpha, beta, gamma, zeta, routes, shadowed] =
+        std::tie(scan.packs[0], scan.packs[1], scan.packs[2], scan.packs[3], scan.packs[4], scan.packs[5]);
     CHECK(alpha.directory == first.path() / "alpha");
     CHECK(beta.directory == first.path() / "beta");
     CHECK(gamma.directory == first.path() / "gamma");
@@ -342,8 +348,10 @@ TEST_CASE("world_asset pack: a scan lists every pack, unusable ones with the rea
     CHECK(alpha.summary->main_drive == "drive_2024");
     CHECK(alpha.summary->recorded_time == time_window{ 0, 45'500'000'000 });
     CHECK(alpha.summary->anchors == std::vector{ fixture::fixture_anchor_p(), fixture::fixture_anchor_q() });
-    CHECK(alpha.summary->capabilities.size() == 3);
+    CHECK(alpha.summary->capabilities.size() == 4);
     CHECK(alpha.summary->manifest_hash != 0);
+    CHECK(alpha.summary->routes == std::vector<std::string>{ "detour", "recorded_drive" });
+    CHECK(alpha.summary->spawns == std::vector<std::string>{ "junction", "middle", "start" });
 
     // The box covers both anchors, around the fixture's point (49.0069° N, 8.4037° E)
     CHECK(alpha.summary->wgs84_min.latitude_deg < 49.0069);
@@ -364,6 +372,13 @@ TEST_CASE("world_asset pack: a scan lists every pack, unusable ones with the rea
     REQUIRE(zeta.problem);
     CHECK(is_error(*zeta.problem, world_asset_error_kind::unsupported_format_version));
     CHECK_THAT(zeta.problem->message, Catch::Matchers::ContainsSubstring("format version 9.1"));
+
+    CHECK_FALSE(routes.usable());
+    CHECK(routes.directory == first.path() / "zz_routes");
+    REQUIRE(routes.summary); // without routes and spawns
+    CHECK(routes.summary->routes.empty());
+    REQUIRE(routes.problem);
+    CHECK(is_error(*routes.problem, world_asset_error_kind::routes_invalid));
 
     CHECK_FALSE(shadowed.usable());
     REQUIRE(shadowed.problem);

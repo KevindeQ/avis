@@ -1,0 +1,21 @@
+# The routes and spawns of the two-tile test pack (task 16.7), written by
+# tools/world-builder/scripts/make_world_asset_fixture.py.
+format_version: { major: 1, minor: 0 }
+routes:
+  - name: recorded_drive
+    anchor: "16/34297/22504"
+    points: [[-30.0, 12.0, 115.6], [-20.0, 12.0, 115.6], [-10.0, 13.0, 115.6], [0.0, 15.0, 115.7], [10.0, 18.0, 115.7]]
+    speed_hints_mps: [8.0, 9.0, 10.0, 10.0, 8.5]
+    timed:
+      - { time_ns: 0, position: [-30.0, 12.0, 115.6], orientation: [1.0, 0.0, 0.0, 0.0] }
+      - { time_ns: 1000000000, position: [-20.0, 12.0, 115.6], orientation: [0.998758526924799, 0.0, 0.0, 0.04981370188015976] }
+      - { time_ns: 2000000000, position: [-10.0, 13.0, 115.6], orientation: [0.9951333266680702, 0.0, 0.0, 0.09853761796664216] }
+      - { time_ns: 3000000000, position: [0.0, 15.0, 115.7], orientation: [0.9894003954974829, 0.0, 0.0, 0.14521314468540478] }
+      - { time_ns: 4000000000, position: [10.0, 18.0, 115.7], orientation: [0.9894003954974829, 0.0, 0.0, 0.14521314468540478] }
+  - name: detour
+    anchor: "16/34298/22504"
+    points: [[-195.0, 0.0, 116.0], [-185.0, 0.0, 116.0], [-185.0, 10.0, 116.0]]
+spawns:
+  - { name: start, on_route: recorded_drive, at_m: 0.0 }
+  - { name: middle, on_route: recorded_drive, at_m: 25.0, speed_mps: 6.5 }
+  - { name: junction, anchor: "16/34298/22504", position: [-185.0, 10.0, 116.0], orientation: [0.7071067811865476, 0.0, 0.0, 0.7071067811865476] }

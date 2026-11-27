@@ -26,6 +26,10 @@ namespace avis::world_asset
             return "tile_invalid";
         case world_asset_error_kind::face_attributes_invalid:
             return "face_attributes_invalid";
+        case world_asset_error_kind::actors_invalid:
+            return "actors_invalid";
+        case world_asset_error_kind::routes_invalid:
+            return "routes_invalid";
         }
         return "unknown";
     }

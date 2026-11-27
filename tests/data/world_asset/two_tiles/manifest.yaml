@@ -1,4 +1,4 @@
-# The hand-made two-tile pack of the C++ reader tests (tasks 16.5 and 16.6), written by
+# The hand-made two-tile pack of the C++ reader tests (tasks 16.5 to 16.7), written by
 # tools/world-builder/scripts/make_world_asset_fixture.py; the texture hashes are placeholders.
 format_version: { major: 1, minor: 0 }
 world_id: two_tiles
@@ -20,7 +20,7 @@ drives:
 cell_versions:
   "16/34298/22504": 1
   "16/34297/22504": 2
-capabilities: [semantics, reflectivity, recorded_actors, some_future_capability]
+capabilities: [semantics, reflectivity, recorded_actors, stationary_actors, some_future_capability]
 class_table_version: 1
 reconstruction:
   voxel_size_m: 0.05

@@ -218,6 +218,16 @@ As implemented (task 16.6, `world_asset::derive_tile_payload`): the bytes are th
 - **Spawns**: named start poses, either a pose on the drivable surface or a distance along a route.
 - All of them belong to the world's **main drive** for a fused world.
 
+As implemented (task 16.7, `world_asset/actors.h` and `routes.h`):
+- **`actors.bin`** ([appendix D](#appendix-d-actorsbin)): a 48-byte header (`"AVWA"`, format version, sizes, counts), the recorded actors, the stationary actors, then the track samples, which each recorded actor refers to by range. Little-endian, every field naturally aligned.
+  - **Poses** are the box's centre and orientation (body x forward, z up), box frame → the anchor frame of the cell where the actor starts; rotations are unit quaternions `(w, x, y, z)`, as in `avis_world.geo`. The extent is the box's full length, width and height.
+  - **Order:** recorded actors by track id; stationary actors by track id and source drive, since they're kept per drive.
+  - **`height_offset`** is the box's bottom above the ground below, in metres; `height_offset_large` is the 10 cm flag (D-225).
+- **`routes.yaml`** ([appendix E](#appendix-e-routesyaml)): a route has an anchor cell, its points in that cell's frame, optional speed hints, and optional timed poses (`recorded_drive`); a spawn is either a pose in an anchor frame or `on_route` with `at_m`, and may give a speed.
+- **Reading:** `read_actors` and `parse_routes`, or `world_asset_pack::read_actors` and `read_routes`. A pack without `actors.bin` has no actors, unless its manifest lists `recorded_actors` or `stationary_actors`; one without `routes.yaml` has no routes. The catalogue's summary lists the route and spawn names.
+- **Interpolation** (05 §6.1): `pose_at(track, t)` returns a sample's own pose at its time, and between two samples the position linear in `f64` and the rotation by slerp; nothing before the first sample or after the last. `route_point_at(route, distance)` gives the point, the unit tangent of its segment and the interpolated speed hint, the first point exactly at 0 and the last at the route's length.
+- **Run frame:** `to_run_frame` carries actors, routes and spawns through `anchor_to_run` into the run frame, which is the run anchor's anchor frame.
+
 ## 8. Appearance
 
 - **Textures** come from camera images, **one drive per tile**: the most recent drive that saw the tile well enough, which is also the one that wins geometry conflicts, so no tile mixes lighting from different days. Each tile's index entry names its source drive, whose sun position is in the manifest (§6.2).
@@ -320,3 +330,88 @@ As the world builder writes it (task 18.7) and `avis::world_asset::tile_index` r
 **Texture-hash table:** `u64` xxh3 hashes, `textures/<hash>.ktx2`; an entry's textures are a range of it.
 
 - **Errors:** another major version is `unsupported_format_version`. Anything else that doesn't fit (sizes, the magic, the order, a cell that doesn't parse, an anchor that isn't the tile's or isn't pinned, a texture range past the table, a source drive the manifest doesn't list, bounds that aren't finite or are inside out) is `index_invalid`, naming the entry.
+
+## Appendix D. `actors.bin`
+
+As the world builder writes it (task 18.7) and `avis::world_asset::read_actors` reads it (task 16.7). Little-endian, no padding beyond what's listed.
+
+**Header** (48 bytes in version 1.0):
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | `char[4]` | `"AVWA"` |
+| 4 | `u16`, `u16` | format version major, minor (1, 0); another major is refused |
+| 8 | `u32` | header size: 48, or more in a newer minor version (a multiple of 8) |
+| 12 | `u32` | recorded actor size: 48, or more (a multiple of 8) |
+| 16 | `u32` | stationary actor size: 96, or more (a multiple of 8) |
+| 20 | `u32` | sample size: 64, or more (a multiple of 8) |
+| 24 | `u32` | recorded actor count |
+| 28 | `u32` | stationary actor count |
+| 32 | `u64` | sample count |
+| 40 | `u64` | sample table offset: 8-aligned, at or after the end of the stationary actors |
+
+The recorded actors start at the header's end, and the stationary actors right after them.
+
+**Recorded actor** (48 bytes), sorted by `track_id`, each once:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | `u64` | `anchor_cell`: the level-16 cell where the track starts, whose frame its samples are in |
+| 8 | `u64` | first sample in the table |
+| 16 | `f32x3` | `extent`: the box's length, width and height, in metres, all positive |
+| 28 | `f32` | `height_offset`: the box's bottom above the ground below, in metres (negative below it) |
+| 32 | `u32` | `track_id`: the source's object id |
+| 36 | `u32` | sample count, at least 1 |
+| 40 | `u8` | `class`: an id of the class table (§5) |
+| 41 | `u8` | `flags`: bit 0 `height_offset_large` (above 10 cm, D-225); bits 1–7 reserved, written 0 and ignored |
+| 42 | `u8[6]` | reserved, written 0 |
+
+**Stationary actor** (96 bytes), sorted by `(track_id, source_drive)`, each pair once:
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | `u64` | `anchor_cell` |
+| 8 | `f64x3` | pose position, in the anchor frame |
+| 32 | `f64x4` | pose rotation, a unit quaternion `(w, x, y, z)` |
+| 64 | `f32x3` | `extent` |
+| 76 | `f32` | `height_offset` |
+| 80 | `u32` | `track_id` |
+| 84 | `u16` | `source_drive`: an index into the manifest's `drives` |
+| 86 | `u8` | `class` |
+| 87 | `u8` | `flags`, as for recorded actors |
+| 88 | `u8[8]` | reserved, written 0 |
+
+**Track sample** (64 bytes):
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | `i64` | `time_ns`, on the recording's clock |
+| 8 | `f64x3` | position: the box's centre in the anchor frame |
+| 32 | `f64x4` | rotation, a unit quaternion `(w, x, y, z)`: box frame (x forward, z up) → anchor frame |
+
+- **Sample ranges:** each recorded actor's samples are the next ones in the table, in actor order, and together they're the whole table. Within a track, times strictly increase.
+- **Errors:** another major version is `unsupported_format_version`. Anything else that doesn't fit (sizes, the magic, the order, a range, a cell that isn't a level-16 cell, a class the table doesn't have, a source drive the manifest doesn't list, values that aren't finite, an extent that isn't positive, a rotation whose norm differs from 1 by more than 1e-6, times that don't increase) is `actors_invalid`, naming the actor.
+
+## Appendix E. `routes.yaml`
+
+As the world builder writes it (task 18.7) and `avis::world_asset::parse_routes` reads it (task 16.7). Keys this version doesn't list are ignored, so a minor version can add them.
+
+```yaml
+format_version: { major: 1, minor: 0 }     # another major is refused (unsupported_format_version)
+routes:                                     # may be empty; sorted by name when read
+  - name: recorded_drive                    # letters, digits, '_', '-', '.'; unique
+    anchor: "16/34297/22504"                # the level-16 cell whose frame the points and poses are in
+    points: [[-30.0, 12.0, 115.6], [-20.0, 12.0, 115.6], [-10.0, 13.0, 115.6]]   # f64, at least two, no repeats in a row
+    speed_hints_mps: [8.0, 9.0, 10.0]       # optional, one per point, ≥ 0
+    timed:                                  # optional: the recorded timing, at least two poses, times increasing
+      - { time_ns: 0, position: [-30.0, 12.0, 115.6], orientation: [1.0, 0.0, 0.0, 0.0] }   # (w, x, y, z)
+      - { time_ns: 100000000, position: [-29.0, 12.0, 115.6], orientation: [1.0, 0.0, 0.0, 0.0] }
+spawns:                                     # may be empty; sorted by name when read
+  - { name: start, on_route: recorded_drive, at_m: 0.0 }                 # 0 … the route's length (+1 mm)
+  - { name: middle, on_route: recorded_drive, at_m: 12.5, speed_mps: 6.5 }   # speed_mps optional, ≥ 0
+  - { name: junction, anchor: "16/34298/22504", position: [-185.0, 10.0, 116.0], orientation: [0.7071067811865476, 0.0, 0.0, 0.7071067811865476] }
+```
+
+- **Numbers** are written with Python's `repr`, and read as the nearest `f64`, so they round-trip exactly.
+- **A spawn** has either `on_route` and `at_m`, or `anchor`, `position` and `orientation`, not both.
+- **Errors:** YAML that doesn't parse, a missing or mistyped key, a value out of range or not finite, a name listed twice, a route with fewer than two points or two equal ones in a row, speed hints that aren't one per point, timed poses that don't increase in time, a rotation that isn't a unit quaternion (within 1e-6), or a spawn on a route the file doesn't have or past its end is `routes_invalid`, with the line, column and key path.

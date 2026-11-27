@@ -1,9 +1,10 @@
 """Writes ``tests/data/world_asset/two_tiles/``: the hand-made world asset pack of the C++ reader tests.
 
-It stands in until task 18.9's synthetic world exists (docs/tasks/16-geo-and-world-assets.md §16.5,
-§16.6). It has the manifest, the tile index (04a §6.2, appendices B and C) and one glTF tile per
-entry content (04a §6.1, with the AVIS_face_attributes of appendix A). The textures come with task
-22, so their hashes are placeholders.
+It stands in until task 18.9's synthetic world exists (docs/tasks/16-geo-and-world-assets.md §16.5
+to §16.7). It has the manifest, the tile index (04a §6.2, appendices B and C), one glTF tile per
+entry content (04a §6.1, with the AVIS_face_attributes of appendix A), the actors (04a §7, appendix
+D) and the routes and spawns (appendix E). The textures come with task 22, so their hashes are
+placeholders.
 
 The pack, around Karlsruhe:
 - anchor P, pinned at version 2: leaf tiles A and B (B east of A), each at versions 1 and 2 (B's two
@@ -18,6 +19,11 @@ to the tile origin (its centre at 115 m) in the anchor frame, in glTF's y-up axe
 vertices' area-weighted face normals. The faces are road, with a sidewalk row along the north edge, a
 vegetation quad in the south-east corner, one unknown face and one filled face (and one changed face
 in A's version 2). Tile C's bump is steep enough that some faces are above the 30° slope limit.
+
+The actors: a person (track 3) walking north in Q and a car (track 7) driving east and turning left in
+P, both recorded; a van (track 5) parked in Q, and a car (track 12) parked in P that both drives saw,
+so it's listed once per drive. The routes: recorded_drive in P, with speed hints and its timed poses,
+and detour in Q; the spawns: start and middle on recorded_drive, and junction at a pose in Q.
 
 Usage (from ``tools/world-builder``)::
 
@@ -50,6 +56,16 @@ HEADER = struct.Struct("<4sHHIIIIQ")  # 32 bytes (04a appendix C)
 ENTRY = struct.Struct("<QQdddQQffffffIIIHBBQ")  # 104 bytes
 assert HEADER.size == 32 and ENTRY.size == 104
 
+ACTORS_MAGIC = b"AVWA"
+ACTORS_VERSION = (1, 0)
+ACTORS_HEADER = struct.Struct("<4sHHIIIIIIQQ")  # 48 bytes (04a appendix D)
+RECORDED_ACTOR = struct.Struct("<QQffffIIBB6x")  # 48 bytes
+STATIONARY_ACTOR = struct.Struct("<QdddddddffffIHBB8x")  # 96 bytes
+TRACK_SAMPLE = struct.Struct("<qddddddd")  # 64 bytes
+assert ACTORS_HEADER.size == 48 and RECORDED_ACTOR.size == 48
+assert STATIONARY_ACTOR.size == 96 and TRACK_SAMPLE.size == 64
+HEIGHT_OFFSET_LARGE = 1
+
 GROUND_HEIGHT_M = 115.0  # the tile origins' ellipsoidal height
 GRID = 4  # quads along a tile edge
 
@@ -58,6 +74,7 @@ GRID = 4  # quads along a tile edge
 AMPLITUDE_M = {"a1": 0.2, "a2": 0.3, "b": 0.3, "a2-lod19": 0.3, "c1": 6.0, "c2": 1.0}
 
 UNKNOWN, ROAD, SIDEWALK, VEGETATION = 0, 1, 3, 30
+CAR, VAN, PERSON = 40, 43, 48
 FACE_FILLED, FACE_CHANGED = 1, 2
 
 
@@ -220,6 +237,88 @@ def file_name(cell: geo.CellId) -> str:
     return f"{cell.level}_{cell.x}_{cell.y}"
 
 
+def yaw_quaternion(yaw_rad: float) -> tuple[float, float, float, float]:
+    """A rotation about z as (w, x, y, z)."""
+    return (math.cos(yaw_rad / 2.0), 0.0, 0.0, math.sin(yaw_rad / 2.0))
+
+
+def flags_of(height_offset_m: float) -> int:
+    return HEIGHT_OFFSET_LARGE if abs(height_offset_m) > 0.10 else 0
+
+
+def build_actors(anchor_p: geo.CellId, anchor_q: geo.CellId) -> bytes:
+    """actors.bin (04a appendix D): poses in the anchor frame of the cell where each actor starts."""
+    second = 1_000_000_000
+    # (track, class, extent, anchor, height offset, samples (time, position, yaw)), sorted by track
+    recorded = [
+        (3, PERSON, (0.6, 0.6, 1.8), anchor_q, 0.15,
+         [(2 * second + i * second // 2, (-190.0, 10.0 + 0.7 * i, 116.05), math.pi / 2) for i in range(3)]),
+        (7, CAR, (4.4, 1.8, 1.5), anchor_p, 0.02,
+         [(second + i * second // 2, (-20.0 + 5.0 * i, 12.0 + 0.25 * i * i, 115.8), 0.1 * i) for i in range(5)]),
+    ]
+    # (track, class, extent, anchor, position, yaw, height offset, source drive), sorted by (track, drive)
+    stationary = [
+        (5, VAN, (5.0, 2.0, 2.2), anchor_q, (-180.0, 20.0, 116.2), math.radians(-30.0), -0.03, 0),
+        (12, CAR, (4.5, 1.8, 1.45), anchor_p, (5.0, 8.0, 115.8), math.pi, 0.04, 0),
+        (12, CAR, (4.5, 1.8, 1.45), anchor_p, (5.2, 8.1, 115.92), math.radians(179.0), 0.12, 1),
+    ]
+    actors, samples = [], []
+    for track, actor_class, extent, anchor, offset, track_samples in recorded:
+        actors.append(RECORDED_ACTOR.pack(
+            anchor.value, len(samples), *extent, offset, track, len(track_samples), actor_class, flags_of(offset)))
+        samples.extend(TRACK_SAMPLE.pack(t, *position, *yaw_quaternion(yaw)) for t, position, yaw in track_samples)
+    parked = [
+        STATIONARY_ACTOR.pack(
+            anchor.value, *position, *yaw_quaternion(yaw), *extent, offset, track, drive, actor_class,
+            flags_of(offset))
+        for track, actor_class, extent, anchor, position, yaw, offset, drive in stationary
+    ]
+    samples_offset = ACTORS_HEADER.size + RECORDED_ACTOR.size * len(actors) + STATIONARY_ACTOR.size * len(parked)
+    header = ACTORS_HEADER.pack(
+        ACTORS_MAGIC, *ACTORS_VERSION, ACTORS_HEADER.size, RECORDED_ACTOR.size, STATIONARY_ACTOR.size,
+        TRACK_SAMPLE.size, len(actors), len(parked), len(samples), samples_offset)
+    return header + b"".join(actors) + b"".join(parked) + b"".join(samples)
+
+
+def build_routes(anchor_p: geo.CellId, anchor_q: geo.CellId) -> bytes:
+    """routes.yaml (04a appendix E)."""
+    def numbers(values) -> str:
+        return "[" + ", ".join(repr(float(v)) for v in values) + "]"
+
+    drive_points = [(-30.0, 12.0, 115.6), (-20.0, 12.0, 115.6), (-10.0, 13.0, 115.6), (0.0, 15.0, 115.7),
+                    (10.0, 18.0, 115.7)]
+    lines = [
+        "# The routes and spawns of the two-tile test pack (task 16.7), written by",
+        "# tools/world-builder/scripts/make_world_asset_fixture.py.",
+        "format_version: { major: 1, minor: 0 }",
+        "routes:",
+        "  - name: recorded_drive",
+        f"    anchor: \"{anchor_p}\"",
+        "    points: [" + ", ".join(numbers(p) for p in drive_points) + "]",
+        "    speed_hints_mps: " + numbers([8.0, 9.0, 10.0, 10.0, 8.5]),
+        "    timed:",
+    ]
+    for i, point in enumerate(drive_points):
+        following = drive_points[min(i + 1, len(drive_points) - 1)]
+        previous = drive_points[min(i, len(drive_points) - 2)]
+        yaw = math.atan2(following[1] - previous[1], following[0] - previous[0])
+        lines.append(
+            f"      - {{ time_ns: {i * 1_000_000_000}, position: {numbers(point)}, "
+            f"orientation: {numbers(yaw_quaternion(yaw))} }}")
+    lines += [
+        "  - name: detour",
+        f"    anchor: \"{anchor_q}\"",
+        "    points: [[-195.0, 0.0, 116.0], [-185.0, 0.0, 116.0], [-185.0, 10.0, 116.0]]",
+        "spawns:",
+        "  - { name: start, on_route: recorded_drive, at_m: 0.0 }",
+        "  - { name: middle, on_route: recorded_drive, at_m: 25.0, speed_mps: 6.5 }",
+        f"  - {{ name: junction, anchor: \"{anchor_q}\", position: [-185.0, 10.0, 116.0], "
+        f"orientation: {numbers(yaw_quaternion(math.pi / 2))} }}",
+        "",
+    ]
+    return "\n".join(lines).encode()
+
+
 def build() -> dict[str, bytes]:
     point = geo.Geodetic(49.0069, 8.4037, GROUND_HEIGHT_M)
     anchor_p = geo.CellId.containing(point, geo.ANCHOR_LEVEL)
@@ -281,7 +380,7 @@ def build() -> dict[str, bytes]:
     index += b"".join(packed) + b"".join(struct.pack("<Q", t) for t in textures)
 
     manifest = f"""\
-# The hand-made two-tile pack of the C++ reader tests (tasks 16.5 and 16.6), written by
+# The hand-made two-tile pack of the C++ reader tests (tasks 16.5 to 16.7), written by
 # tools/world-builder/scripts/make_world_asset_fixture.py; the texture hashes are placeholders.
 format_version: {{ major: 1, minor: 0 }}
 world_id: two_tiles
@@ -303,7 +402,7 @@ drives:
 cell_versions:
   "{anchor_q}": 1
   "{anchor_p}": 2
-capabilities: [semantics, reflectivity, recorded_actors, some_future_capability]
+capabilities: [semantics, reflectivity, recorded_actors, stationary_actors, some_future_capability]
 class_table_version: 1
 reconstruction:
   voxel_size_m: 0.05
@@ -319,7 +418,13 @@ tool:
   configuration_hash: 00112233445566ff
   lock_hash: 8899aabbccddeeff
 """
-    return {"manifest.yaml": manifest.encode(), "index.bin": index, **files}
+    return {
+        "manifest.yaml": manifest.encode(),
+        "index.bin": index,
+        "actors.bin": build_actors(anchor_p, anchor_q),
+        "routes.yaml": build_routes(anchor_p, anchor_q),
+        **files,
+    }
 
 
 def main() -> int:

@@ -24,7 +24,9 @@ namespace avis::world_asset
         tile_missing, // the index names a tile whose file isn't there
         hash_mismatch, // a file's xxh3 differs from the one recorded for it
         tile_invalid,
-        face_attributes_invalid // AVIS_face_attributes: a count, an accessor or a class id that doesn't fit
+        face_attributes_invalid, // AVIS_face_attributes: a count, an accessor or a class id that doesn't fit
+        actors_invalid, // actors.bin: a layout, a range, a class or a sample that doesn't fit (04a appendix D)
+        routes_invalid // routes.yaml: a missing or mistyped key, a value out of range, a name that doesn't resolve
     };
 
     std::string_view to_string(world_asset_error_kind kind) noexcept;

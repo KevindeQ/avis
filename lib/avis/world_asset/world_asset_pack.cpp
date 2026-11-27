@@ -77,6 +77,22 @@ namespace avis::world_asset
             return tile_index::open(path, manifest);
         }
 
+        // routes.yaml of the pack in directory; no routes when there's no file
+        result<route_set> read_routes_of(const std::filesystem::path& directory)
+        {
+            const std::filesystem::path path = directory / "routes.yaml";
+            if (!is_file(path))
+            {
+                return route_set{};
+            }
+            result<io::mapped_file> file = io::mapped_file::open(path);
+            if (!file)
+            {
+                return std::unexpected(std::move(file.error()));
+            }
+            return parse_routes(file->bytes(), path.string());
+        }
+
         std::string file_name_of(const geo::cell_id cell)
         {
             return std::format("{}_{}_{}", cell.level(), cell.x(), cell.y());
@@ -126,7 +142,40 @@ namespace avis::world_asset
         return directory_ / "textures" / std::format("{:016x}.ktx2", hash);
     }
 
-    pack_summary summarize(const manifest& manifest)
+    std::filesystem::path world_asset_pack::actors_path() const
+    {
+        return directory_ / "actors.bin";
+    }
+
+    std::filesystem::path world_asset_pack::routes_path() const
+    {
+        return directory_ / "routes.yaml";
+    }
+
+    result<actor_set> world_asset_pack::read_actors() const
+    {
+        const std::filesystem::path path = actors_path();
+        if (!is_file(path))
+        {
+            if (manifest_.has(pack_capability::recorded_actors) || manifest_.has(pack_capability::stationary_actors))
+            {
+                return std::unexpected(make_error(
+                    world_asset_error_kind::actors_invalid,
+                    std::format(
+                        "the pack at '{}' lists actors in its capabilities but has no actors.bin",
+                        directory_.string())));
+            }
+            return actor_set{};
+        }
+        return world_asset::read_actors(path, manifest_);
+    }
+
+    result<route_set> world_asset_pack::read_routes() const
+    {
+        return read_routes_of(directory_);
+    }
+
+    pack_summary summarize(const manifest& manifest, const route_set* const routes)
     {
         pack_summary summary{
             .world_id = manifest.world_id,
@@ -156,6 +205,17 @@ namespace avis::world_asset
             summary.wgs84_min.longitude_deg = std::min(summary.wgs84_min.longitude_deg, north_west.longitude_deg);
             summary.wgs84_max.latitude_deg = std::max(summary.wgs84_max.latitude_deg, north_west.latitude_deg);
             summary.wgs84_max.longitude_deg = std::max(summary.wgs84_max.longitude_deg, south_east.longitude_deg);
+        }
+        if (routes != nullptr)
+        {
+            for (const route& route : routes->routes)
+            {
+                summary.routes.push_back(route.name);
+            }
+            for (const spawn& spawn : routes->spawns)
+            {
+                summary.spawns.push_back(spawn.name);
+            }
         }
         return summary;
     }
@@ -201,7 +261,8 @@ namespace avis::world_asset
                     scan.packs.push_back(std::move(listing));
                     continue;
                 }
-                listing.summary = summarize(*manifest);
+                result<route_set> routes = read_routes_of(listing.directory);
+                listing.summary = summarize(*manifest, routes ? &*routes : nullptr);
                 const auto served = std::ranges::find_if(
                     scan.packs,
                     [&](const pack_listing& other)
@@ -216,6 +277,10 @@ namespace avis::world_asset
                 else if (result<tile_index> index = read_index(listing.directory, *manifest); !index)
                 {
                     listing.problem = std::move(index.error());
+                }
+                else if (!routes)
+                {
+                    listing.problem = std::move(routes.error());
                 }
                 scan.packs.push_back(std::move(listing));
             }

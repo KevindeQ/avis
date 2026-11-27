@@ -8,7 +8,7 @@
 | New public headers | `include/avis/geo/`: `geodetic.h`, `cell_id.h`, `frames.h`, `plate_motion.h`<br>`include/avis/world_asset/`: `error.h`, `class_table.h`, `manifest.h`, `tile_index.h`, `world_asset_pack.h`, `face_attributes.h`, `tile_mesh.h`, `tile_payload.h`, `actors.h`, `routes.h`<br>`include/avis/dataset/`: `error.h`, `pack_file.h`, `stream_reader.h`, `blob_reader.h`, `box_reader.h`, `sequence_manifest.h`, `rig.h`<br>`include/avis/scene/assets/gltf_extensions.h` |
 | New sources | `lib/avis/geo/*.cpp`, `lib/avis/world_asset/*.cpp` (including `face_attributes.cpp`), `lib/avis/dataset/*.cpp`, `lib/avis/scene/assets/avis_extensions.cpp` |
 | Data | `tests/data/geo/golden_vectors.json` (written by [task 18.1](18-world-builder.md)), `data/world/class_table.yaml` (the class table, read by C++ and Python), `tests/data/world_asset/` (a hand-made two-tile pack until task 18.9's synthetic world exists), `tests/data/dataset/` (a tiny sequence pack from task 18.2's fixture) |
-| Changed | `lib/avis/scene/assets/gltf_import.cpp` (extension hook; the expected file hash, 16.6), `include/avis/scene/assets/asset_cache.h` and `gltf.h` (16.6), `lib/avis/CMakeLists.txt`, `tests/CMakeLists.txt`, `external/CMakeLists.txt` and `external/README.md` (H3 removed, D-203), `tools/world-builder/pyproject.toml` (`xxhash`, 16.6) |
+| Changed | `lib/avis/scene/assets/gltf_import.cpp` (extension hook; the expected file hash, 16.6), `include/avis/scene/assets/asset_cache.h` and `gltf.h` (16.6), `lib/avis/world_asset/manifest.cpp` (its YAML checks in the private `yaml_reader.h`, shared with `routes.cpp`, 16.7), `lib/avis/CMakeLists.txt`, `tests/CMakeLists.txt`, `external/CMakeLists.txt` and `external/README.md` (H3 removed, D-203), `tools/world-builder/pyproject.toml` (`xxhash`, 16.6) |
 | Tests | `tests/geo/test_geo_golden_vectors.cpp`, `test_geo_cell_id.cpp`, `test_geo_frames.cpp`; `tests/world_asset/test_world_asset_manifest.cpp`, `test_world_asset_index.cpp`, `test_world_asset_tiles.cpp`, `test_world_asset_payload.cpp`, `test_world_asset_actors_routes.cpp`, `test_world_asset_synthetic.cpp`; `tests/dataset/test_dataset_pack_file.cpp`, `test_dataset_blobs.cpp`, `test_dataset_boxes.cpp`; `tests/scene/test_gltf_avis_extensions.cpp` |
 | Prerequisites | [Task 1](01-foundations.md), [Task 5](05-io-layer.md) (`read_file`, `mapped_file`, `async_file`), [Task 8.1](08-graphics-shaders-and-pipelines.md) (xxHash), [Task 10](10-scene-management.md) (asset cache, glTF import, `mesh_data`). The golden vectors come from [task 18.1](18-world-builder.md); the pack readers' end-to-end tests read task 18's output. |
 
@@ -41,7 +41,7 @@ flowchart LR
 - **Precision** (04a §2.4): `f64` for motion and tile origins, `f32` for vertices; the load-time conversion to `f32` run-frame vertices is the only coordinate conversion between storage and simulation.
 - **Pure and deterministic.** Readers and conversions have no global state and give the same bytes for the same input on any thread count; anything iterated is in id order.
 - **Binary formats are little-endian and versioned**; a reader refuses an unknown major version (04a §6.4).
-- **Errors** are `error_domain::world` (`world_asset_error_kind`: `pack_not_found`, `unsupported_format_version`, `manifest_invalid`, `index_invalid`, `tile_missing`, `hash_mismatch`, `tile_invalid`, `face_attributes_invalid`) and `error_domain::io` / `parse` from the layers below; `avis::dataset` has its own kinds (`pack_invalid`, `stream_layout_mismatch`, `record_out_of_range`, `blob_invalid`).
+- **Errors** are `error_domain::world` (`world_asset_error_kind`: `pack_not_found`, `unsupported_format_version`, `manifest_invalid`, `index_invalid`, `tile_missing`, `hash_mismatch`, `tile_invalid`, `face_attributes_invalid`, and since 16.7 `actors_invalid` and `routes_invalid`) and `error_domain::io` / `parse` from the layers below; `avis::dataset` has its own kinds (`pack_invalid`, `stream_layout_mismatch`, `record_out_of_range`, `blob_invalid`).
 - **Tags.** `[geo][unit]`, `[world_asset][unit]` (in memory), `[world_asset]` (files, on the runtime fixture), `[dataset]`.
 
 ## 16.1 `avis::geo`
@@ -206,13 +206,13 @@ The generator was also run by hand on broken copies of the YAML, and refused eac
   - **Refused:** `world_id` must be the directory's name (`manifest_invalid`), and a class table version newer than the built-in one is `unsupported_format_version`. A missing directory or manifest is `pack_not_found`; a missing `index.bin` is `index_invalid`.
   - **Paths:** `tile_path(entry)` and `texture_path(hash)` give 04a §6.1's file names.
   - **`scan_roots(roots)`:** returns `pack_scan {packs, root_errors}`. It lists each root's directories that have a `manifest.yaml`, by name.
-    - **Summary:** each listing carries its `pack_summary` when the manifest parsed: id, name, manifest hash, version, capabilities, the main drive and its window, the anchors and their WGS84 box. Routes and spawns come with 16.7.
+    - **Summary:** each listing carries its `pack_summary` when the manifest parsed: id, name, manifest hash, version, capabilities, the main drive and its window, the anchors and their WGS84 box. Since 16.7 it also has the route and spawn names, from `routes.yaml`.
     - **Problems:** an unusable pack also carries the reason. A world id an earlier pack already serves is `already_exists`. A root that doesn't exist is a `root_errors` entry.
 
 **Tests** (`test_world_asset_manifest.cpp`, `test_world_asset_index.cpp`): the hand-made fixture's manifest parses field by field; an unknown major version is refused; the manifest hash is stable; the index finds every tile, honours the pinned cell version when two versions of a tile exist, and `tiles_near` returns exactly the tiles whose AABB intersects the circle.
 
 *As implemented:*
-- **The fixture:** `tests/data/world_asset/two_tiles/` has a manifest and an index, and since 16.6 its tiles (the texture hashes stay placeholders until task 22). It's written by `tools/world-builder/scripts/make_world_asset_fixture.py` with `avis_world.geo`, and `--check` tells whether it's current. `.gitattributes` keeps its bytes, since the test pins the manifest hash.
+- **The fixture:** `tests/data/world_asset/two_tiles/` has a manifest and an index, since 16.6 its tiles (the texture hashes stay placeholders until task 22), and since 16.7 its actors and routes. It's written by `tools/world-builder/scripts/make_world_asset_fixture.py` with `avis_world.geo`, and `--check` tells whether it's current. `.gitattributes` keeps its bytes, since the test pins the manifest hash.
   - **Anchor P**, pinned at version 2: leaf tiles A and B at versions 1 and 2, and A's level-19 LOD.
   - **Anchor Q**, pinned at version 1: tile C at version 1 and an unpinned version 2.
 - **Manifest tests:** 6 cases, shared helpers in `world_asset_test_support.h`.
@@ -289,12 +289,45 @@ The generator was also run by hand on broken copies of the YAML, and refused eac
 ## 16.7 Actors, routes and spawns
 04a §7, 05 §6.
 
-- [ ] Fix the layout of `actors.bin` and write it into 04a §7: a header (`"AVWA"`, version, counts), recorded actors (`track_id u32`, `class u8`, `extent f32x3`, `anchor_cell u64`, `height_offset f32`, `flags u8` with `height_offset_large`, sample range), stationary actors (`track_id`, class, extent, anchor, pose `f64x3` + `f64x4`, height offset, flags, drive), and the track samples (`time_ns i64`, position `f64x3`, orientation `f64x4`) in the anchor frame of the cell where the track starts.
-- [ ] `world_asset/actors.h`: read `actors.bin` into `recorded_actor` and `stationary_actor` lists, sorted by track id.
-- [ ] `world_asset/routes.h`: read `routes.yaml`: named routes (`f64` anchor-frame points, optional speed hints per vertex, and for `recorded_drive` its timed poses at the recorded rate), named spawns (a pose on the drivable surface, or a distance along a route). Conversion helpers to the run frame.
-- [ ] Interpolation helpers used by the World (05 §6.1) and the world builder's tests: `pose_at(track, t)` (position `lerp` in `f64`, orientation `slerp`), `route_point_at(route, distance)` with the tangent.
+- [x] Fix the layout of `actors.bin` and write it into 04a §7: a header (`"AVWA"`, version, counts), recorded actors (`track_id u32`, `class u8`, `extent f32x3`, `anchor_cell u64`, `height_offset f32`, `flags u8` with `height_offset_large`, sample range), stationary actors (`track_id`, class, extent, anchor, pose `f64x3` + `f64x4`, height offset, flags, drive), and the track samples (`time_ns i64`, position `f64x3`, orientation `f64x4`) in the anchor frame of the cell where the track starts.
+
+  *As implemented:* 04a appendix D, summarised in §7.
+  - **Header:** 48 bytes, with the header's, each actor's and the sample's sizes, so a minor version can make any of them longer, and the sample table's offset.
+  - **Records:** recorded actors 48 bytes, stationary actors 96, samples 64, the fields ordered by size so every one is naturally aligned, with reserved bytes.
+  - **Ranges:** each recorded actor's samples are the next ones in the table, so the ranges cover it in actor order.
+  - **Poses:** the box's centre, its rotation a unit quaternion `(w, x, y, z)` as in `avis_world.geo`; the extent is the full box.
+- [x] `world_asset/actors.h`: read `actors.bin` into `recorded_actor` and `stationary_actor` lists, sorted by track id.
+
+  *As implemented:* `read_actors(bytes or path, manifest, …)` → `actor_set {recorded, stationary}`, with `find_recorded(track_id)`. Both share `actor_box`: track id, class, extent, anchor, height offset and its flag.
+  - **Order:** stationary actors are sorted by track id and then source drive, since one parked car can be listed by each drive that saw it.
+  - **Refused:** another major is `unsupported_format_version`; anything else that doesn't fit is the new `actors_invalid` (sizes, order, ranges, cells, classes, drives, values that aren't finite, a rotation's norm off by more than 1e-6, times that don't increase).
+  - **The pack:** `world_asset_pack::read_actors()` (and `actors_path()`). Without `actors.bin` a pack has no actors, unless its manifest lists `recorded_actors` or `stationary_actors`.
+- [x] `world_asset/routes.h`: read `routes.yaml`: named routes (`f64` anchor-frame points, optional speed hints per vertex, and for `recorded_drive` its timed poses at the recorded rate), named spawns (a pose on the drivable surface, or a distance along a route). Conversion helpers to the run frame.
+
+  *As implemented:* `parse_routes(text or bytes)` → `route_set {routes, spawns}`, both sorted by name, with `find_route` and `find_spawn`; the schema is in 04a appendix E.
+  - **A route** has its own anchor cell, at least two points with no repeats in a row, speed hints one per point or none, and its timed poses as `track_sample`s.
+  - **A spawn** is a `spawn_pose {anchor, pose}` or a `spawn_on_route {route, at_m}`, checked against the route's length, with an optional `speed_mps`.
+  - **Refused:** another major is `unsupported_format_version`; anything else is the new `routes_invalid`, with the line, column and key path. The manifest's YAML checks moved into a private `yaml_reader.h` that both parsers share; numbers are read with `std::from_chars`, so Python's `repr` round-trips exactly.
+  - **The pack:** `world_asset_pack::read_routes()`; a pack without `routes.yaml` has none. `scan_roots` reads each pack's routes for the summary's names, and lists a pack whose routes don't parse with the reason.
+  - **Run frame:** `to_run_frame(route or spawn, run_frame)`, and for actors too: poses are carried through `anchor_to_run`, and the anchor becomes the run frame's. Something already in that frame is returned as it is.
+- [x] Interpolation helpers used by the World (05 §6.1) and the world builder's tests: `pose_at(track, t)` (position `lerp` in `f64`, orientation `slerp`), `route_point_at(route, distance)` with the tangent.
+
+  *As implemented:* in `actors.h` and `routes.h`.
+  - **`pose_at(track or actor, time_ns)`** returns `std::optional<rigid_transform>`: a sample's own pose at its time, the interpolated one between samples (Eigen's slerp, the shorter way round), and nothing outside the track.
+  - **`route_point_at(route, distance)`** returns `route_point {position, tangent, segment, speed_hint_mps}`, the distance clamped to the route. A vertex belongs to the segment after it. `route_length` sums the segments in the same order, so the length gives the last point exactly.
 
 **Tests** (`test_world_asset_actors_routes.cpp`): the fixture's actors and routes read back; `pose_at` at a sample time returns the sample exactly and halfway the interpolated pose; `route_point_at(0)` is the first point and `route_point_at(length)` the last.
+
+*As implemented:*
+- **The fixture:** `make_world_asset_fixture.py` writes `actors.bin` and `routes.yaml` too, and the manifest lists `stationary_actors`, so its pinned hash changed again.
+  - **Actors:** a person walking in Q and a car driving and turning in P, recorded; a parked van in Q, and a car parked in P that both drives list.
+  - **Routes:** `recorded_drive` in P, with speed hints and timed poses, and `detour` in Q. **Spawns:** `start` and `middle` on `recorded_drive`, and `junction` at a pose.
+- **Tests:** 9 cases.
+  - **Actors:** the fixture's field by field. `pose_at`: every sample exactly, a half and a quarter between two samples, nothing outside, one sample, and the short way across 180°. The run frame against `anchor_to_run`, unchanged in its own frame, and a round trip.
+  - **`actors.bin` in memory** (`[unit]`): a writer of its own, a newer minor with longer records and a reserved flag, another major, 24 malformed files and truncations.
+  - **Routes:** the fixture's routes and spawns. `route_point_at` at 0, at the length, beyond both ends, inside a segment, on a vertex and at the middle spawn; a vertical segment. The run frame for routes, timed poses and spawns.
+  - **`routes.yaml` in memory** (`[unit]`): an empty file, a newer minor with unknown keys, another major, and 27 invalid files naming their key.
+  - **The pack:** the paths, missing `actors.bin` with and without actor capabilities, missing and broken `routes.yaml`. The scan test now checks the summary's names and a pack whose routes don't parse.
 
 ## 16.8 Sequence-pack readers
 04 §4, §4.2, §4.3, §4.7, §4.8.
@@ -325,6 +358,6 @@ The generator was also run by hand on broken copies of the YAML, and refused eac
 
 ## Open points
 - *(Resolved in 16.3: as proposed, through a build-time generator.)* **One class table for C++ and Python.** Proposed: `data/world/class_table.yaml` as the only source, compiled into a C++ header at build time and read by the world builder; a test on each side checks the version. Alternative: a C++ table and a Python table checked against each other by a test.
-- *(`AVIS_face_attributes` in 16.4 and `index.bin` in 16.5, both binary as proposed, in 04a §6.2 and appendices A and C; `actors.bin` follows in 16.7.)* **The binary layouts** of `index.bin`, `actors.bin` and `AVIS_face_attributes` aren't fixed by 04a; this task fixes them (16.4, 16.5, 16.7) and writes them back into 04a, so task 18 writes them. A YAML or JSON index would be simpler to write from Python but slower to search; the index is memory-mapped, so binary is proposed.
+- *(Resolved: binary as proposed. `AVIS_face_attributes` in 16.4, `index.bin` in 16.5 and `actors.bin` in 16.7, in 04a §6.2, §7 and appendices A, C and D.)* **The binary layouts** of `index.bin`, `actors.bin` and `AVIS_face_attributes` aren't fixed by 04a; this task fixes them (16.4, 16.5, 16.7) and writes them back into 04a, so task 18 writes them. A YAML or JSON index would be simpler to write from Python but slower to search; the index is memory-mapped, so binary is proposed.
 - *(Resolved in 16.6: as proposed.)* **Where tile conversion lives.** 05 §5.1 puts the load-time conversion in the World's world store. Proposed: the pure parts (load, run-frame conversion, welding, payload derivation) in `avis::world_asset`, so the Workbench and tests share them; residency and BVHs stay in the World.
 - **Plate motion.** Implemented and tested now, used from milestone 5 (fusion of drives years apart). It can be left as a stub that returns the point unchanged if the pole table needs a source decision.

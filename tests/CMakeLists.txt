@@ -228,6 +228,7 @@ target_sources(AVIS_TESTS
 		workbench/test_representation_shapes.cpp
 		workbench/test_simulation_thread.cpp
 		workbench/test_workbench_configuration.cpp
+		world_asset/test_world_asset_actors_routes.cpp
 		world_asset/test_world_asset_class_table.cpp
 		world_asset/test_world_asset_index.cpp
 		world_asset/test_world_asset_manifest.cpp
