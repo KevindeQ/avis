@@ -327,3 +327,11 @@ sensors:
 ## 5. Packer and ingest: `tools/data-trace`
 
 A Python package managed with `uv`. `dt ingest <configuration>` runs an adapter (`resources/kitti360_ingest.yaml`: source, sequence, output, `products: provided | none`, an optional frame window, cameras); the `pack` command maps source files through an `input_format` adapter and a `type_declaration` into pack streams (`resources/kitti_360.yaml`); iteration 2 adds the rig, the provided products, the blob files and the manifest fields above, and the adapters of [04b §2.3](04b-world-conversion.md#23-adapters). It's idempotent (it skips files whose hashes already match), and tests use a tiny synthetic sequence fixture. The C++ readers in `avis::dataset` are built on the IO layer ([07](07-io-layer.md)), with memory mapping for indices and async reads for records; the World uses them for recorded frames.
+
+*As implemented (task 16.8):*
+- **Pack files:** `pack_file` maps a `.avs` file and checks all of it when it opens it: the layout above, page links, full pages and increasing timestamps. `stream_reader<Record>` reads one stream as a record type that declares its field types.
+- **Blob files:** `blob_reader` checks the index against the `.avd` file when it opens them and reads payloads through `async_file`. `decode_lidar_sweep` decodes a sweep.
+- **Boxes, manifest and rig:** `read_boxes` reads the box file. `parse_sequence_manifest` and `parse_rig` read the YAML files and ignore unknown keys.
+- **Hashes:** `verify_hashes` checks every file the manifest names and the content hash on a parallel worker.
+- **Errors** are in `error_domain::dataset`: `pack_invalid`, `stream_layout_mismatch`, `record_out_of_range`, `blob_invalid` and `hash_mismatch`.
+- **Not yet:** the point-cloud and ground tile reader (`tile_reader`), which the World doesn't need.

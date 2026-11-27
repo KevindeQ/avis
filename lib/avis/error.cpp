@@ -29,6 +29,8 @@ namespace avis
             return "graphics";
         case error_domain::world:
             return "world";
+        case error_domain::dataset:
+            return "dataset";
         }
         return "unknown";
     }

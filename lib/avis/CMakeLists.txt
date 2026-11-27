@@ -77,6 +77,13 @@ target_sources(AVIS_LIB
 		runtime.cpp
 		runtime_configuration.cpp
 
+		dataset/blob_reader.cpp
+		dataset/box_reader.cpp
+		dataset/error.cpp
+		dataset/pack_file.cpp
+		dataset/rig.cpp
+		dataset/sequence_manifest.cpp
+		dataset/stream_reader.cpp
 		geo/cell_id.cpp
 		geo/frames.cpp
 		geo/geodetic.cpp

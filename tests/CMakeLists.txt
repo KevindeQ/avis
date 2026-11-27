@@ -104,6 +104,10 @@ target_sources(AVIS_TESTS
 		test_io_public_headers.cpp
 		test_log.cpp
 		test_mapped_file.cpp
+		dataset/test_dataset_blobs.cpp
+		dataset/test_dataset_boxes.cpp
+		dataset/test_dataset_manifest.cpp
+		dataset/test_dataset_pack_file.cpp
 		geo/test_geo_cell_id.cpp
 		geo/test_geo_frames.cpp
 		geo/test_geo_golden_vectors.cpp
@@ -307,6 +311,11 @@ target_compile_definitions(AVIS_TESTS
 target_compile_definitions(AVIS_TESTS
 	PRIVATE
 		AVIS_TEST_GEO_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/data/geo")
+
+# The sequence-pack reader tests read task 18.2's tiny synthetic sequence (docs/tasks/16-geo-and-world-assets.md §16.8)
+target_compile_definitions(AVIS_TESTS
+	PRIVATE
+		AVIS_TEST_DATASET_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/data/dataset")
 
 # The world asset pack tests read the hand-made two-tile pack (docs/tasks/16-geo-and-world-assets.md §16.5)
 target_compile_definitions(AVIS_TESTS

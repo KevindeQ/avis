@@ -23,7 +23,8 @@ namespace avis
         model, // a driving model in the Driver Host (iteration 1 called it plugin)
         protocol,
         graphics,
-        world
+        world,
+        dataset // sequence packs (avis::dataset)
     };
 
     // Codes of errors in error_domain::generic
