@@ -112,11 +112,11 @@ def test_height_offsets_are_measured_on_the_ground_below(fixture_context):
     actors = fixture_context.results["actors"]
     stationary = actors.stationary[0]
     bottom = stationary.position[2] - 0.8
-    measure_height_offsets(actors, lambda anchor, x, y: bottom - 0.05)
+    measure_height_offsets(actors, lambda anchor, point: bottom - 0.05)
     assert stationary.height_offset == pytest.approx(0.05, abs=1e-6) and not stationary.height_offset_large
-    measure_height_offsets(actors, lambda anchor, x, y: bottom + 0.2)
+    measure_height_offsets(actors, lambda anchor, point: bottom + 0.2)
     assert stationary.height_offset == pytest.approx(-0.2, abs=1e-6) and stationary.height_offset_large
-    measure_height_offsets(actors, lambda anchor, x, y: None)
+    measure_height_offsets(actors, lambda anchor, point: None)
     assert stationary.height_offset == 0.0
 
 

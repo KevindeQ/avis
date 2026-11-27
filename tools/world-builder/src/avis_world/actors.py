@@ -130,7 +130,7 @@ def actors_from_boxes(boxes, movable: set[int], geo_to_working: RigidTransform, 
     return actors
 
 
-GroundHeight = Callable[[CellId, float, float], float | None]  # anchor, x, y in its frame → the ground's z there
+GroundHeight = Callable[[CellId, np.ndarray], float | None]  # anchor, a point in its frame → the ground's z below it, same frame
 
 
 def _bottom(position, rotation_wxyz, height: float) -> np.ndarray:
@@ -142,7 +142,7 @@ def measure_height_offsets(actors: Actors, ground_height: GroundHeight) -> None:
     over its samples), and the flag when it's more than 10 cm either way (D-225). Without ground below, 0."""
     def offset(anchor: CellId, bottoms: list[np.ndarray]) -> float:
         values = [bottom[2] - ground for bottom in bottoms
-                  if (ground := ground_height(anchor, float(bottom[0]), float(bottom[1]))) is not None]
+                  if (ground := ground_height(anchor, bottom)) is not None]
         return float(np.median(values)) if values else 0.0
 
     for actor in actors.recorded:

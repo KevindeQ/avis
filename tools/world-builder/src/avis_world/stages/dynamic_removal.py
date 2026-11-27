@@ -30,6 +30,8 @@ class SweepPoints:
     origin: np.ndarray  # the sensor's position
     points: np.ndarray  # m × 3, working frame
     removed: np.ndarray  # m u8
+    intensity: np.ndarray | None = None  # m f32, as recorded
+    ring: np.ndarray | None = None  # m u8
 
 
 @dataclass
@@ -70,7 +72,7 @@ def place_sweeps(context: BuildContext, sensors: list[str]) -> tuple[list[SweepP
             sensor_to_working = pose @ sensor.extrinsics
             points = sensor_to_working.apply(np.asarray(sweep.positions, dtype=np.float64))
             placed.append(SweepPoints(sensor_id, int(time_ns), sensor_to_working.translation.copy(), points,
-                                      np.zeros(len(points), dtype=np.uint8)))
+                                      np.zeros(len(points), dtype=np.uint8), sweep.intensity, sweep.ring))
     placed.sort(key=lambda sweep: (sweep.time_ns, sweep.sensor))
     return placed, skipped
 

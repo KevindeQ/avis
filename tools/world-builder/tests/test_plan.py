@@ -75,10 +75,10 @@ def test_kitti360_provided_uses_every_provided_product(kitti360_provided, tmp_pa
     assert [str(i) for i in plan.stage("dynamic_removal").inputs] == ["boxes", "velodyne", "trajectory"]
     assert [sensor.id for sensor in plan.lidars] == ["velodyne"] and plan.ins.id == "oxts"
     assert not plan.warnings
-    assert sorted({stage.comes_with for stage in plan.pending}) == ["18.7"]
+    assert plan.pending == []
     text = format_plan(plan)
     assert "a caveat of poses" in text and "not used: sick" in text
-    assert "The plan is valid; building needs the stages of task 18.7" in text
+    assert "The plan is valid\n" in text
 
 
 def test_kitti360_provided_without_boxes_takes_the_fallbacks(kitti360_provided, tmp_path):
@@ -304,8 +304,7 @@ def test_ready_stages_run(tmp_path):
     assert context.results["time_sync"] == {"velodyne": 0.0, "sick": 0.0, "oxts": 0.0}
     assert set(context.results["calibration"]) == {"velodyne", "sick", "oxts"}
     assert context.results["deskew"] == "instantaneous"
-    with pytest.raises(NotImplementedError, match="comes with task 18.7"):
-        plan.stage("semantics").make().run(context)
+    assert plan.pending == []  # every milestone-1 stage is there (18.7)
 
 
 # --- the command line
@@ -324,9 +323,11 @@ def test_plan_command(tmp_path, capsys):
     assert cli.main(["plan", str(tmp_path / "missing.yaml")]) == 1
 
 
-def test_build_runs_the_same_plan_and_stops_before_running_a_pending_stage(tmp_path, capsys):
+def test_build_runs_the_same_plan(tmp_path, capsys):
+    # The recording here has a manifest and a rig but no data: the plan is valid, the build fails reading it
+    # (test_pack.py builds a whole world)
     pack = write_recording(tmp_path / "recording")
-    assert cli.main(["build", str(KITTI360_PROVIDED), "--pack", str(pack), "--output", str(tmp_path / "world")]) == 2
+    assert cli.main(["build", str(KITTI360_PROVIDED), "--pack", str(pack), "--output", str(tmp_path / "world")]) == 1
     assert "The plan is valid" in capsys.readouterr().out
     assert not (tmp_path / "world").exists()
 

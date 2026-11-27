@@ -8,6 +8,23 @@ from avis_world.stages.base import BuildContext, Mode, Stage
 from avis_world.surface import SurfaceSettings, build_surface, oriented_weights
 
 
+def static_points(context: BuildContext, settings: SurfaceSettings = SurfaceSettings()):
+    """The provided fused points removal kept (working frame): positions, oriented normals, TSDF weights, classes.
+
+    Normals are turned towards the nearest sensor position, which also gives each point's weight; without
+    sweeps the vehicle's positions stand in for the sensor's.
+    """
+    removal = context.results["dynamic_removal"]
+    if removal.fused is None:
+        raise RuntimeError("the surface needs the provided fused points, and the recording has none")
+    kept = removal.fused_removed == 0
+    origins = (np.array([sweep.origin for sweep in removal.sweeps]) if removal.sweeps
+               else context.results["trajectory"].positions)
+    points = removal.fused.positions[kept]
+    normals, weights = oriented_weights(points, removal.fused.normals[kept], origins, settings)
+    return points, normals, weights, removal.fused.classes[kept]
+
+
 class TsdfFromFusedPoints(Stage):
     """TSDF fusion per tile, then marching cubes (D-252), on the provided fused points that removal kept.
 
@@ -24,17 +41,11 @@ class TsdfFromFusedPoints(Stage):
         removal = context.results["dynamic_removal"]
         trajectory = context.results["trajectory"]
         settings = SurfaceSettings(voxel=dict(self.parameters.get("voxel") or SurfaceSettings().voxel))
-        if removal.fused is None:
-            raise RuntimeError("the surface needs the provided fused points, and the recording has none")
-        kept = removal.fused_removed == 0
-        points = removal.fused.positions[kept]
-        sweeps = [sweep.points[sweep.removed == 0] for sweep in removal.sweeps]
-        origins = (np.array([sweep.origin for sweep in removal.sweeps]) if removal.sweeps
-                   else trajectory.positions)
         if not removal.sweeps:
             context.warn(self.stage, "no sweeps: weights are measured from the vehicle's positions and the "
                                      f"rule that faces are seen in {settings.min_sweeps} sweeps isn't applied")
-        normals, weights = oriented_weights(points, removal.fused.normals[kept], origins, settings)
+        points, normals, weights, _ = static_points(context, settings)
+        sweeps = [sweep.points[sweep.removed == 0] for sweep in removal.sweeps]
         surface = build_surface(points, normals, weights, sweeps, trajectory.positions, trajectory.anchor, settings)
         context.results[self.stage] = surface
 

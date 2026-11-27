@@ -51,7 +51,7 @@ class Scene:
     sweeps: dict[int, np.ndarray] = field(default_factory=dict)  # frame → returns in the geo frame
     objects: list[BoxObject] = field(default_factory=list)
     tracks: dict[int, dict[int, BoxPose]] = field(default_factory=dict)  # object id → frame → pose
-    fused: tuple[np.ndarray, np.ndarray] | None = None  # positions (geo frame), class ids
+    fused: tuple | None = None  # positions (geo frame), class ids, and optionally normals (default up)
 
     def vehicle(self, frame: int) -> tuple[np.ndarray, float]:
         position = np.asarray(self.positions[frame] if self.positions else (0.0, 0.0, 0.0), dtype=np.float64)
@@ -93,12 +93,13 @@ def write_scene(directory: Path, scene: Scene) -> Path:
         writer.write_boxes(BoxFile(objects=list(scene.objects), frames=frames))
         products["boxes"] = Product(source="scene")
     if scene.fused is not None:
-        positions, classes = scene.fused
+        positions, classes = scene.fused[:2]
+        all_normals = scene.fused[2] if len(scene.fused) > 2 else np.tile([0.0, 0.0, 1.0], (len(positions), 1))
         cells = np.floor(positions[:, :2] / TILE_SIZE_M).astype(int)
         tiles = []
         for tile_x, tile_y in sorted({tuple(cell) for cell in cells}, key=lambda cell: (cell[1], cell[0])):
             members = np.flatnonzero((cells[:, 0] == tile_x) & (cells[:, 1] == tile_y))
-            normals = np.tile([0.0, 0.0, 1.0], (len(members), 1))
+            normals = all_normals[members]
             tiles.append(PointTile(tile_x=tile_x, tile_y=tile_y, positions=positions[members],
                                    colours=np.full((len(members), 3), 100, dtype=np.uint8),
                                    labels=classes[members].astype(np.uint8), normals=normals))

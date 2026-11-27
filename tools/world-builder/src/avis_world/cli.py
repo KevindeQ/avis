@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 from avis_world import __version__
+from avis_world.pack import PackError, write_pack
 from avis_world.plan import ConfigurationError, Plan, PlanError, check_plan, format_plan, load_configuration, make_plan
 from avis_world.recording import RecordingError
 from avis_world.stages import BuildContext
@@ -42,7 +43,12 @@ def _build(arguments) -> int:
         if not stage.skipped:
             logger.info("%s: %s", stage.stage, stage.method)
             stage.make().run(context)
-    raise NotImplementedYet("writing the world asset pack comes with task 18.7")
+    summary = write_pack(context, arguments.output)
+    for warning in context.warnings:
+        logger.warning("build: %s", warning)
+    sys.stdout.write(f"Wrote {summary['world_id']} to {arguments.output}: {summary['tiles']} tiles, "
+                     f"{summary['lods']} LOD cells; manifest hash {summary['manifest_hash']}\n")
+    return 0
 
 
 def _inspect(arguments) -> int:
@@ -88,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
         for message in error.plan.errors:
             logger.error("%s: %s", arguments.command, message)
         return 1
-    except (ConfigurationError, RecordingError, OSError) as error:
+    except (ConfigurationError, RecordingError, PackError, OSError) as error:
         logger.error("%s: %s", arguments.command, error)
         return 1
     except NotImplementedYet as error:

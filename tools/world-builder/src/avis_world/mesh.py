@@ -41,6 +41,8 @@ class TileMesh:
     triangles: np.ndarray  # m × 3 i64, counter-clockwise seen from outside
     flags: np.ndarray  # m u8: FILLED, CHANGED
     statistics: dict = field(default_factory=dict)
+    classes: np.ndarray | None = None  # m u8, class table ids (the semantics stage, 18.7)
+    reflectivity: np.ndarray | None = None  # m u8, round(rho * 255) (the reflectivity stage, 18.7)
 
     @property
     def tile(self):

@@ -20,8 +20,10 @@ The rules:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 from pathlib import Path
 
+import xxhash
 import yaml
 
 from avis_world.class_table import load_class_table
@@ -93,6 +95,8 @@ class PipelineConfiguration:
     stages: dict[str, StageConfiguration]
     textures: bool
     references: dict
+    world: dict = field(default_factory=dict)  # optional id, name, licence of the pack (04a appendix B)
+    digest: str = "0" * 16  # xxh3 of the configuration as parsed (the manifest's configuration_hash)
 
     def stage(self, name: str) -> StageConfiguration:
         return self.stages.get(name, StageConfiguration())
@@ -109,7 +113,7 @@ def parse_configuration(document, base: Path, name: str, path: Path | None = Non
     where = str(path) if path else name
     if not isinstance(document, dict):
         raise ConfigurationError(f"{where}: expected a mapping at the top level")
-    _check_keys(document, ("avis_pipeline", "name", "source", "rig", "references", "stages"), where)
+    _check_keys(document, ("avis_pipeline", "name", "source", "rig", "references", "stages", "world"), where)
     if document.get("avis_pipeline") != CONFIGURATION_VERSION:
         raise ConfigurationError(f"{where}: expected avis_pipeline: {CONFIGURATION_VERSION}")
 
@@ -154,9 +158,15 @@ def parse_configuration(document, base: Path, name: str, path: Path | None = Non
     references = document.get("references") or {}
     if not isinstance(references, dict):
         raise ConfigurationError(f"{where}: references must be a mapping")
+    world = document.get("world") or {}
+    if not isinstance(world, dict):
+        raise ConfigurationError(f"{where}: world must be a mapping (id, name, licence)")
+    _check_keys(world, ("id", "name", "licence"), f"{where}: world")
+    world = {key: str(value) for key, value in world.items()}
+    digest = xxhash.xxh3_64_hexdigest(json.dumps(document, sort_keys=True, default=str).encode())
     return PipelineConfiguration(
         name=str(document.get("name", name)), path=path, adapter=source.get("adapter"), pack=pack, rig=mapping,
-        stages=stages, textures=textures, references=dict(references))
+        stages=stages, textures=textures, references=dict(references), world=world, digest=digest)
 
 
 def _stage_configuration(stage: str, entry: dict, where: str) -> StageConfiguration:

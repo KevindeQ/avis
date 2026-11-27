@@ -90,8 +90,8 @@ class TileFrame:
 
 @lru_cache(maxsize=4096)
 def tile_frame(tile: CellId) -> TileFrame:
-    if tile.level != LEAF_LEVEL:
-        raise ValueError(f"{tile} is not a leaf tile (level {LEAF_LEVEL})")
+    if not ANCHOR_LEVEL <= tile.level <= LEAF_LEVEL:
+        raise ValueError(f"{tile} is not a tile of levels {ANCHOR_LEVEL} to {LEAF_LEVEL}")
     anchor = tile.ancestor(ANCHOR_LEVEL)
     to_anchor = ecef_to_anchor(anchor)
     planes = tuple(_plane_in(plane, to_anchor) for plane in tile_border_planes(tile))
