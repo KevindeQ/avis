@@ -29,7 +29,7 @@ flowchart LR
 ## Conventions for this task
 - **The stepper reuses the Workbench's coordinator and scene stream** (`AVIS_WORKBENCH_SIMULATION`, Qt-free), so what it tests is what the Workbench runs; it adds no protocol logic of its own (see Open points).
 - **System tests start real processes** (World, Driver Host, stepper) on loopback with explicit endpoints and per-test ports, and fail with the processes' logs attached.
-- **GPU-dependent tests** (`[gpu]`) need DXR 1.1 and run on the developer's machine (D-303); hosted CI runs the CPU-only parts and the stepper against a World on WARP refusing loads with `gpu_unsupported`.
+- **GPU-dependent tests** (`[gpu]`) need DXR 1.1 and run on the developer's machine (D-303); hosted CI runs the CPU-only parts and the stepper against a World on WARP refusing loads with `gpu_unsupported`. *From task 17:* a WARP with tier 1.1 (Windows 11 build 26300) doesn't refuse; on such a runner the World's GPU tests could run in CI instead.
 
 ## 21.1 Headless stepper
 13 §6, 02 §7.

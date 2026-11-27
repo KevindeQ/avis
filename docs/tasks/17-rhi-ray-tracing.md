@@ -30,7 +30,7 @@ flowchart LR
 ## Conventions for this task
 - **The RHI's rules hold** (09): no D3D12 types in public headers, handles with generational indices, subsystem views, deferred release, `AVIS_RHI_CHECK` for misuse.
 - **Optional for the Workbench.** Nothing changes for an application that doesn't set `require_raytracing` and doesn't create the view: the capability gate, the adapter choice and the Workbench's tests stay as they are.
-- **Tags.** `[rhi][raytracing]`, skipped with a message on a device without tier 1.1 (WARP has no DXR 1.1; see Open points). Under ASan where the D3D12 runtime allows it, like the other `[rhi]` tests.
+- **Tags.** `[rhi][raytracing]`, skipped with a message on a device without tier 1.1. *Found in 17.1:* the WARP of Windows 11 build 26300 has tier 1.1, so they run on WARP too (see Open points). Under ASan where the D3D12 runtime allows it, like the other `[rhi]` tests.
 
 ## 17.1 Capability and adapter preference
 19 §1, §2.
@@ -195,8 +195,36 @@ flowchart LR
 **Tests:** `driver versions format as four parts` (`[rhi][unit]`), and the repeatability test, which passes on the RX 7800 XT and on WARP.
 
 ## 17.7 Docs
-- [ ] Update [19](../design/19-rhi-ray-tracing.md) and [09 §4](../design/09-rhi.md#4-device-and-capabilities) wherever the implementation differs: `write_instances`, the adapter preference, the render-graph accesses, WARP's lack of tier 1.1 for tests.
-- [ ] Add rows to the [README](README.md), and an **As implemented** section here.
+- [x] Update [19](../design/19-rhi-ray-tracing.md) and [09 §4](../design/09-rhi.md#4-device-and-capabilities) wherever the implementation differs: `write_instances`, the adapter preference, the render-graph accesses, WARP's lack of tier 1.1 for tests.
+
+  *As implemented:* the steps had added **As implemented** notes to 19 and 09 as they went. 17.7 brings the main text in line:
+  - **19:** a status line; the code-placement table gains the render graph and the test shader; §2's block has `adapter_preference` and a WARP note; §3's block has the constants, `size` and `write_instances`, and its barrier bullets the named states and the render graph's accesses; §6 the render-graph tests and what ran.
+  - **09 §4:** `hardware_capabilities` lists `raytracing` and `driver_version`, with `driver_version_string`; §4.4 and the WARP row of the test-adapter table say that WARP reports tier 1.1 on build 26300. §4.5 had the preference since 17.1.
+  - **WARP's lack of tier 1.1** turned out not to hold on this machine. The docs that assumed it now say what was found: this task's conventions and open point, the README's open-points row, and notes in tasks 19 and 21, whose WARP tests assumed a World that refuses loads.
+- [x] Add rows to the [README](README.md), and an **As implemented** section here.
+
+  *As implemented:* the README's task row says what 17 delivered and that 17.6 runs on the test pack until 18.9. Its open-points table resolves the CI point and adds what 17 found.
+
+## As implemented
+Each step's differences from the plan are recorded in its own section, and 19, 09 and 10 were updated as the steps went; 17.7 brought their main text in line. Across the steps:
+- **Done:** 17.1–17.7. 17.6 runs on the two-tile test pack until the synthetic test world (task 18.9) exists.
+- **The components** (`AVIS_LIB`):
+  - `rhi`: `raytracing_tier` and `hardware_capabilities::raytracing`, `require_raytracing`, `adapter_preference::prefer_raytracing`, and `hardware_capabilities::driver_version`
+  - the `ray_tracing` view over a private `acceleration_structure_manager`: sizes, create and deferred destroy, SRVs, addresses, `write_instances`, compacted sizes through 64 Ki post-build slots
+  - on compute and graphics recorders: `build` (bottom and top level, with updates), `compact` and `write_compacted_size`
+  - the ray-tracing sync and access bits and six named `access_states`
+  - in `avis::graphics`: acceleration structures as an imported-only render-graph resource kind, with global barriers
+- **Found on the way:**
+  - **WARP has tier 1.1** on Windows 11 build 26300 and gives the expected hits, so the tests run there too (17.1, 17.4).
+  - **The AMD driver's prebuild sizes** aren't multiples of 256, so `sizes` rounds them up (17.2).
+  - **Compacted sizes** can't use a query heap: D3D12 writes post-build info only to GPU memory with unordered access (17.3).
+  - **Repeatability holds** on both adapters, in two fresh devices; their hashes differ from each other, as 19 §5 expects (17.6).
+  - **The driver version** wasn't in the RHI; the repeatability log needed it (17.6).
+- **Tests:** 26 test cases: 19 in `test_rhi_ray_tracing.cpp`, 5 in `test_render_graph_acceleration_structures.cpp`, 2 in `test_rhi_ray_tracing_repeatability.cpp`, with the test shader `tests/shaders/ray_query_test.cs.hlsl` and the shared scene `tests/helpers/ray_tracing_scene.h`. The full Debug suite passed in 17.6 (1,091 test cases). The Release and ASan runs are left to you.
+- **Open for later tasks:**
+  - the repeatability test on the synthetic test world, and its hashes as 13 §6's per-GPU references (after 18.9)
+  - compaction policy and the acceleration scene (task 19)
+  - graphics-queue builds stay available for a later camera path
 
 ## Acceptance criteria
 - Ray tracing is an optional capability; the Workbench and every existing `[rhi]` test are unaffected.
@@ -206,6 +234,6 @@ flowchart LR
 - The repeatability test passes on the development GPU and driver.
 
 ## Open points
-- **CI without DXR.** WARP doesn't support tier 1.1, so `[raytracing]` tests skip on hosted CI and run on the developer's machine (D-303), like the World's GPU tests. *Found in 17.1:* the WARP of Windows 11 build 26300 reports tier 1.1. If 17.4's queries give the expected hits on WARP, the `[raytracing]` tests can run in CI after all, on a runner whose Windows has that WARP. *Found in 17.4:* they do; every `[raytracing]` test passes on that WARP.
+- *(Resolved in 17.1 and 17.4: WARP has tier 1.1 on Windows 11 build 26300 and passes every `[raytracing]` test, so they can run on a hosted runner with that WARP; the World's GPU tests still follow D-303.)* **CI without DXR.** WARP doesn't support tier 1.1, so `[raytracing]` tests skip on hosted CI and run on the developer's machine (D-303), like the World's GPU tests. *Found in 17.1:* the WARP of Windows 11 build 26300 reports tier 1.1. If 17.4's queries give the expected hits on WARP, the `[raytracing]` tests can run in CI after all, on a runner whose Windows has that WARP. *Found in 17.4:* they do; every `[raytracing]` test passes on that WARP.
 - **Compaction policy.** The RHI offers compaction; whether the World compacts tile BLASes (built once at load) is task 19's choice. Recommended: compact tile BLASes, not the per-step TLAS.
 - **Graphics-queue builds.** 19 §3 puts builds on compute and graphics recorders. The World uses the compute queue; the graphics recorder is for a later camera path that may build on the same queue it renders on.

@@ -374,7 +374,10 @@ namespace avis::rhi
         std::uint32_t minimum_wave_lane_count = 0;   // D3D12_OPTIONS1
         std::uint32_t maximum_wave_lane_count = 0;
         std::uint64_t timestamp_frequency = 0;  // graphics queue ticks per second; per queue: queue::timestamp_frequency
+        raytracing_tier raytracing = raytracing_tier::none;   // D3D12_OPTIONS5::RaytracingTier (19 §2)
     };
+
+    std::string driver_version_string(std::uint64_t version);   // "a.b.c.d", "unknown" for 0
 
     // Local (dedicated) video memory, from IDXGIAdapter3::QueryVideoMemoryInfo
     struct memory_budget
@@ -634,7 +637,7 @@ namespace avis::rhi::detail
 | Typed UAV loads | `D3D12_OPTIONS::TypedUAVLoadAdditionalFormats` | `TRUE` (R16G16B16A16_FLOAT / R11G11B10 UAV loads in TAA and lighting) |
 | Interfaces | `QueryInterface` | `ID3D12Device10`, `ID3D12GraphicsCommandList7` |
 
-**Ray tracing** (DXR 1.1 inline ray queries) is an optional capability that an application can make required with `require_raytracing`: the gate then adds the row `D3D12_OPTIONS5::RaytracingTier` ≥ `TIER_1_1`. Neither the World nor the Workbench sets it: the World reads the tier after `create` and refuses loads without it ([19 §1](19-rhi-ray-tracing.md#1-principles)). Acceleration structures and their builds are a separate view, `rhi::ray_tracing` ([19](19-rhi-ray-tracing.md)).
+**Ray tracing** (DXR 1.1 inline ray queries) is an optional capability that an application can make required with `require_raytracing`: the gate then adds the row `D3D12_OPTIONS5::RaytracingTier` ≥ `TIER_1_1`. Neither the World nor the Workbench sets it: the World reads the tier after `create` and refuses loads without it ([19 §1](19-rhi-ray-tracing.md#1-principles)). Acceleration structures and their builds are a separate view, `rhi::ray_tracing` ([19](19-rhi-ray-tracing.md)). The WARP of Windows 11 build 26300 reports tier 1.1, so `require_raytracing` doesn't exclude it there, and the `[raytracing]` tests run on WARP too (task 17).
 
 Optional capabilities are recorded in `hardware_capabilities` (§4.2): `raytracing` ([19 §2](19-rhi-ray-tracing.md#2-feature-check)), copy-queue timestamps (`D3D12_OPTIONS3::CopyQueueTimestampQueriesSupported`), wave lane counts and the timestamp frequency. The VRAM budget is queried with `local_memory_budget()` (§4.2). The checks are a free function, `check_capabilities`, run for each adapter candidate (§20.3.2).
 
@@ -1913,7 +1916,7 @@ Without frames, every piece of GPU-visible state is reused or freed by one of tw
 |---|---|
 | `native_access.h` ([§20.2.4](#2024-d3d12native_accessh)) | Inspect native objects (heap flags of shared textures, resource states in tests that use the debug layer) |
 | `ID3D12Device5::RemoveDevice` through `rhi.state().device().native()` | Device-lost tests ([§20.4](#204-device-removal)) |
-| WARP (`allow_software_adapter`) | GPU tests on machines without a capable GPU, including CI. The inbox WARP passes every check of the capability gate (§4.4) on Windows build 26200: SM 6.8, binding tier 3, heap tier 2, enhanced barriers, typed UAV loads, `ID3D12Device10` and `ID3D12GraphicsCommandList7`, plus copy-queue timestamps. A device test on WARP checks this on every machine the tests run on |
+| WARP (`allow_software_adapter`) | GPU tests on machines without a capable GPU, including CI. The inbox WARP passes every check of the capability gate (§4.4) on Windows build 26200: SM 6.8, binding tier 3, heap tier 2, enhanced barriers, typed UAV loads, `ID3D12Device10` and `ID3D12GraphicsCommandList7`, plus copy-queue timestamps. On build 26300 it also reports ray tracing tier 1.1, and passes every `[raytracing]` test (task 17). A device test on WARP checks this on every machine the tests run on |
 | `debug_configuration::debug_layer` + an info-queue capture sink | Tests fail on any D3D12 error message (`tests/helpers/log_capture.h` on the "rhi" logger). A missing debug layer (`debug_layer_unavailable`) fails the device tests rather than skipping them, with a message naming the "Graphics Tools" install command |
 | `deferred_release` sizes, `open_list_epochs::current()` | White-box checks that a release waits for every list open at `destroy`, then for its tag |
 | Allocator pool counters (§24.2) | Steady-state submissions reuse allocators and create none |

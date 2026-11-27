@@ -68,7 +68,7 @@ flowchart LR
 - [ ] Shader loading: the lidar shaders' library from `<exe>/data/shaders/world/` through `AVIS_SHADER_LOADING` (12 §10), at startup. A missing or broken manifest is a startup error that ends the process with the message (05 §12).
 - [ ] Shutdown: components stop their threads in 05 §2.1's order, then the GPU goes idle, then the completion thread stops, then the device.
 
-**Tests** (`test_world_service.cpp` start-up cases): `world_root` starts and stops cleanly on the development GPU and on WARP (where `gpu_report` says DXR 1.1 is missing), with no live GPU objects at exit.
+**Tests** (`test_world_service.cpp` start-up cases): `world_root` starts and stops cleanly on the development GPU and on WARP (where `gpu_report` says DXR 1.1 is missing), with no live GPU objects at exit. *From task 17:* the WARP of Windows 11 build 26300 reports tier 1.1, so the missing-DXR case needs an adapter without it, or a test seam.
 
 ## 19.3 Service and state machine
 02 §2, §5.2, §5.4, §5.11, §7.1, 05 §2.1, §10.
