@@ -152,13 +152,40 @@ flowchart LR
 ## 19.4 World store
 05 §5.1, §5.2, §3 (prefetch).
 
-- [ ] `world_store.*` implements `tile_source` (read a tile, loading a missing one for the read, used by `ground` outside the active set) and `tile_residency` (make the active set resident); consumers get only `tile_source` (05 §2.2).
-- [ ] Residency: tiles loaded with task 16.6 (load, run-frame conversion, welding against resident neighbours), each with its CPU BVH (19.5) and, when a sensor needs it, its BLAS (19.12). LRU eviction over tiles outside every active set, within `world_store.memory_budget`.
-- [ ] **Active set** (D-221): every tile within `R` of each hosted vehicle and of each `world`-bound sensor; `R` = the largest subscribed lidar range or camera `max_distance` capped at 200 m, plus 25 m, or the setup's `active_radius`; fixed once every host has subscribed. A world that lies within `R` everywhere is loaded whole. Only active tiles, at full detail, take part in lidar, contacts and occlusion.
-- [ ] **Prefetch** on IO threads and parallel workers: tiles around each vehicle's pose extrapolated by its velocity over `prefetch_horizon` (2 s); `ensure_active(poses) → sender` completes when every active tile is resident, so a step waits only for a missing active tile and results never depend on load timing. A restart of the same world keeps resident tiles (05 §4).
-- [ ] Telemetry counters: resident tiles and bytes, prefetch hits and misses, waits.
+- [x] `world_store.*` implements `tile_source` (read a tile, loading a missing one for the read, used by `ground` outside the active set) and `tile_residency` (make the active set resident); consumers get only `tile_source` (05 §2.2).
+  - *As implemented:* both interfaces are in `tile_source.h`.
+    - `tile_source` has `active()` (the last active set, a snapshot sorted by tile id), `tiles_near(point, radius)` (where `ground` looks), `read(tile, done)` and `read_now`.
+    - `tile_residency` has `open(pack, frame)`, `set_active_radius`, `ensure_active(centres, done)` and `close`.
+    - A resident tile is an immutable `resident_tile` (the welded `run_tile` and its bytes) behind a `shared_ptr`, so a reader keeps it alive past its eviction.
+  - *Callbacks, not senders:* the codebase has no type-erased sender (`sender_of.h`), so the interfaces complete through callbacks, as `run_executor` does.
+  - *Not wired into `world_root` yet:* the step executor (19.6) is its first consumer and creates it there.
+- [x] Residency: tiles loaded with task 16.6 (load, run-frame conversion, welding against resident neighbours), each with its CPU BVH (19.5) and, when a sensor needs it, its BLAS (19.12). LRU eviction over tiles outside every active set, within `world_store.memory_budget`.
+  - *As implemented:* loads run on the store's loader threads (2 long-running pool threads, 05 §2.1's IO threads). Each one waits on `load_tile` through the store's asset cache, then runs `to_run_frame` and `weld_borders`. Active tiles and reads are queued before prefetch.
+  - *Welding doesn't depend on residency:* "against resident neighbours" would make a tile's vertices depend on load order. Instead, a tile is welded against the borders of **every** neighbour the world has, as loaded. A neighbour that isn't resident is loaded for its borders only, and every tile's raw borders are kept for the world (they're small). Since `weld_borders` snaps to the lowest tile id's copy and its groups never reach beyond a tile's 8 neighbours, the result is the same bit for bit whatever is resident. 05 §5.1 says so now.
+  - *Eviction:* least recently used over resident tiles outside the active set, whenever the resident bytes are over the budget. Active tiles stay even when they alone are over it; that's warned once per world.
+  - *What's resident:* only full-detail tiles (`leaf_level`). The far ring's coarse LODs come with the cameras (task 22). The BVH (19.5) and BLAS (19.12) go into `resident_tile` with their tasks.
+- [x] **Active set** (D-221): every tile within `R` of each hosted vehicle and of each `world`-bound sensor; `R` = the largest subscribed lidar range or camera `max_distance` capped at 200 m, plus 25 m, or the setup's `active_radius`; fixed once every host has subscribed. A world that lies within `R` everywhere is loaded whole. Only active tiles, at full detail, take part in lidar, contacts and occlusion.
+  - *As implemented:* `active_radius(lidar_ranges, camera_max_distances, setup)` computes `R`. A setup's `active_radius` makes it larger, never smaller (05 §5.2's "or larger"). 19.6 calls it once every host has subscribed.
+  - *The selection:* at `open`, the store computes each full-detail tile's run-frame box once, from the index entry's eight corners, as `tile_index::tiles_near` does. The set is every tile whose box meets a centre's circle of radius `R`, in x and y.
+  - *"Within `R` everywhere":* the world's horizontal diagonal is at most `R`. Every tile is then active, wherever the centres are, and the set says `whole_world`.
+- [x] **Prefetch** on IO threads and parallel workers: tiles around each vehicle's pose extrapolated by its velocity over `prefetch_horizon` (2 s); `ensure_active(poses) → sender` completes when every active tile is resident, so a step waits only for a missing active tile and results never depend on load timing. A restart of the same world keeps resident tiles (05 §4).
+  - *As implemented:* `ensure_active` completes once every active tile is resident, then publishes the set. Then it queues the prefetch: the tiles within `R` of each centre's position extrapolated along its velocity, sampled at most every `R/2` up to `prefetch_horizon`. Prefetch never loads past the budget.
+  - *On the loader threads only:* the conversion and the weld are short, so they don't go to the parallel workers. The BVH builds (19.5) will.
+  - *A restart:* `open` with the same pack directory and manifest hash in the same run frame keeps every resident tile and starts with an empty active set. Another world or frame drops them.
+- [x] Telemetry counters: resident tiles and bytes, prefetch hits and misses, waits.
+  - *As implemented:* `world_store::telemetry()` also counts loads, border-only loads, load failures, evictions and the total wait time. Reporting them (the heartbeat's progress, the log) comes with the step executor (19.6, 19.9).
 
 **Tests** (`test_world_store.cpp`, `[world]`, synthetic test world): the active set for a pose equals a brute-force selection; a step whose active tile isn't resident waits for it and the composed set is the same as with everything preloaded; eviction never evicts an active tile and keeps the budget; a restart keeps tiles.
+
+*As implemented: 6 test cases on the synthetic world in its anchor's run frame, with a runtime that has room for the loader threads.*
+- *`active_radius`* (`[world][unit]`): the margin, the camera cap, and a setup's radius.
+- *Brute force:* a grid of poses at three radii against the test's own selection, with `tiles_near` too. Two centres select the union; a world within `R` is whole wherever the centre is.
+- *Waiting and determinism:* a drive across the four tiles and over the corner where they meet, against a store that preloaded the whole world. Every active tile is bit-for-bit the same (positions, normals, indices, bounds, borders). The lazy store waited four times and loaded neighbours for their borders.
+- *Eviction:* within a two-tile budget, each step's tile stays resident and the budget holds, over two laps. With a 1-byte budget, the two active tiles stay, and go once they leave the set.
+- *Restart:* the same world in the same frame keeps its four tiles, with no loads and no waits. Another frame and `close` drop them.
+- *Reads and prefetch:* a read loads a tile outside the active set without changing the set, and a second read finds it resident. A tile the world doesn't have is `tile_missing`. A moving vehicle's tile ahead is prefetched, and the next step there doesn't wait.
+
+*The store tests passed six runs in a row.*
 
 ## 19.5 CPU two-level BVH and the `ground` rule
 05 §5.3, 02a §6.2, D-220, D-222, A-88.

@@ -247,7 +247,8 @@ target_sources(AVIS_TESTS
 		world_asset/test_world_asset_payload.cpp
 		world_asset/test_world_asset_tiles.cpp
 		world/test_world_configuration.cpp
-		world/test_world_service.cpp)
+		world/test_world_service.cpp
+		world/test_world_store.cpp)
 
 # RHI test shaders (docs/tasks/06-rhi.md §6.8): compiled at build time into headers with the bytecode as byte arrays,
 # so the tests need no shader library. Generated, never checked in, rebuilt when the HLSL changes.
@@ -339,6 +340,11 @@ target_compile_definitions(AVIS_TESTS
 target_compile_definitions(AVIS_TESTS
 	PRIVATE
 		AVIS_TEST_WORLD_ASSET_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/data/world_asset")
+
+# The World's store tests read the synthetic test world (docs/tasks/19-world.md §19.4)
+target_compile_definitions(AVIS_TESTS
+	PRIVATE
+		AVIS_TEST_WORLDS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/data/worlds")
 
 # test_scene_gltf.cpp loads its fixtures (Khronos sample models, hand-written invalid files) from the source tree
 target_compile_definitions(AVIS_TESTS

@@ -145,7 +145,7 @@ A load can take long; the heartbeat reports `phase = loading`. A restart (`load`
 ## 5. The world in memory
 
 ### 5.1 Tiles and residency
-The world store reads the pack index once per world, then loads tiles on demand: glTF parse, y-up to z-up, anchor-to-run transform into `f32` run-frame vertices ([04a §2.4](04a-mesh-world.md#24-precision)), border welding, and the per-face attributes. Each resident tile has a CPU BVH and, when a sensor needs it, a bottom-level acceleration structure. Eviction is least recently used over tiles outside every active set and far ring, within `world_store.memory_budget`.
+The world store reads the pack index once per world, then loads tiles on demand: glTF parse, y-up to z-up, anchor-to-run transform into `f32` run-frame vertices ([04a §2.4](04a-mesh-world.md#24-precision)), border welding, and the per-face attributes. A tile is welded against the borders of every neighbour the world has, as loaded, not only the resident ones: a neighbour that isn't resident is loaded for its borders, which the store keeps, so a tile's vertices never depend on load order or on what was prefetched (§3). Each resident tile has a CPU BVH and, when a sensor needs it, a bottom-level acceleration structure. Eviction is least recently used over tiles outside every active set and far ring, within `world_store.memory_budget`.
 
 ### 5.2 Active set and far ring
 One deterministic rule decides which tiles take part in a step (D-221):

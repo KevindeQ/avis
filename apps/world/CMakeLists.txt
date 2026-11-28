@@ -17,7 +17,9 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	world_root.cpp
 	world_root.h
 	world_service.cpp
-	world_service.h)
+	world_service.h
+	world_store.cpp
+	world_store.h)
 
 target_compile_features(AVIS_WORLD_COMPONENTS PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
 set_target_properties(AVIS_WORLD_COMPONENTS
