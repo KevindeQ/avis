@@ -168,7 +168,8 @@ def extract_mesh(tsdf: SparseTsdf, settings: TsdfSettings = TsdfSettings()) -> t
     starts = np.flatnonzero(np.r_[True, block_keys[1:] != block_keys[:-1]])
     ends = np.r_[starts[1:], len(block_keys)]
 
-    triangle_edges = []  # per block: m × 3 × 4 (global low corner x, y, z; axis 0–2, or 3 for a corner)
+    triangle_edges = []  # per block: m × 3 × 4 (global low corner x, y, z; axis 0–2, 3 for a corner, 4 inside a cube)
+    inside_rows, inside_points = [], []  # vertices inside a cube: their key row and grid position
     for start, end in zip(starts, ends):
         volume = np.full((size + 1,) * 3, np.nan)
         local = locals_[start:end]
@@ -195,9 +196,16 @@ def extract_mesh(tsdf: SparseTsdf, settings: TsdfSettings = TsdfSettings()) -> t
         low = np.floor(vertices).astype(np.int64)
         fractional = (vertices - low) > 1e-9
         axis = np.where(fractional.any(axis=1), np.argmax(fractional, axis=1), 3)
-        if np.any(fractional.sum(axis=1) > 1):
-            raise RuntimeError("marching cubes placed a vertex off the grid edges")
+        # Lewiner's method adds a vertex inside the cube in some ambiguous cases: it's keyed by its cube (each
+        # cube is in one block only) and keeps scikit-image's position, float32 within the block. Blocks are
+        # fixed on the anchor's grid, so the same cube always gets the same position.
+        inside = fractional.sum(axis=1) > 1
+        axis[inside] = 4
+        low[inside] = np.clip(low[inside], 0, size - 1)
         edge = np.column_stack([low + blocks[start] * size, axis])
+        if inside.any():
+            inside_rows.append(edge[inside])
+            inside_points.append(vertices[inside].astype(np.float64) + blocks[start] * size)
         triangle_edges.append(edge[faces])
 
     if not triangle_edges:
@@ -219,6 +227,14 @@ def extract_mesh(tsdf: SparseTsdf, settings: TsdfSettings = TsdfSettings()) -> t
         first, second = tsdf.sdf[index_low], tsdf.sdf[index_high]
         fraction = first / (first - second)
         positions[on_edge] = (low[on_edge] + 0.5 + fraction[:, None] * step) * tsdf.voxel
+    if inside_rows:
+        rows, points = np.concatenate(inside_rows), np.concatenate(inside_points)
+        keys, first = np.unique(rows, axis=0, return_index=True)
+        if len(keys) != len(np.unique(np.column_stack([rows, points]), axis=0)):
+            raise RuntimeError("marching cubes placed two vertices inside one cube")
+        point_of = {tuple(key): points[i] for key, i in zip(keys.tolist(), first)}
+        for index in np.flatnonzero(axis == 4):
+            positions[index] = (point_of[tuple(unique[index].tolist())] + 0.5) * tsdf.voxel
 
     degenerate = ((triangles[:, 0] == triangles[:, 1]) | (triangles[:, 1] == triangles[:, 2])
                   | (triangles[:, 0] == triangles[:, 2]))

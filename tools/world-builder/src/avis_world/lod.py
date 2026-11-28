@@ -17,6 +17,20 @@ What stays:
 - **Faces** keep their class, reflectivity and flags; a collapse is refused if it would turn a face over
   or break the mesh's manifold neighbourhood (the link condition).
 
+**Relaxing the features** (found on KITTI-360, task 18.10): on a reconstructed mesh at 5 cm, marching cubes'
+noise makes most edges "sharp", ``unknown`` faces interleave with classed ones and vegetation leaves ragged
+boundaries, so most vertices are feature corners and the budget can't be met. When a stage stalls (a pass
+collapses nothing, or less than ``stall_share`` of the triangles), the next stage keeps fewer features:
+
+0. ``all``: as above;
+1. ``no_sharp``: sharp edges aren't kept (the quadrics keep a real crease) and filled outlines aren't either;
+2. ``groups``: classes are kept apart only between ground, obstacle and ``unknown``;
+3. ``boundaries``: only the mesh's boundaries and the cell's border;
+4. ``border``: only the cell's border; the boundary quadrics still hold the outlines (found at level 17, where a quarter
+   of the edges are boundaries of ragged vegetation and small holes).
+
+The cell's border vertices are kept at every stage. The stage each cell reached is in the statistics.
+
 Every order (candidates by cost, then by vertex) is fixed, so the result repeats.
 """
 
@@ -42,12 +56,17 @@ class LodSettings:
     sharp_deg: float = 30.0
     boundary_weight: float = 1.0  # boundary quadrics, relative to the faces'
     min_normal_dot: float = 0.2  # a collapse may turn a face by less than about 78°
-    max_passes: int = 200
+    max_passes: int = 400
+    stall_share: float = 0.002  # a pass collapsing fewer triangles than this share of the mesh has stalled
 
     def as_dict(self) -> dict:
         return {"levels": list(LOD_LEVELS), "budgets": {str(level): LOD_BUDGETS[level] for level in LOD_LEVELS},
                 "method": "quadric error edge collapse", "sharp_deg": self.sharp_deg,
-                "kept": ["cell border vertices", "boundary edges", "sharp edges", "class boundaries", "filled outlines"]}
+                "kept": ["cell border vertices", "boundary edges", "sharp edges", "class boundaries", "filled outlines"],
+                "relaxed_when_stalled": list(RELAXATION), "stall_share": self.stall_share}
+
+
+RELAXATION = ("all", "no_sharp", "groups", "boundaries", "border")  # the stages of features kept, from most to fewest
 
 
 @dataclass
@@ -192,45 +211,69 @@ def _cost(quadric: np.ndarray, point: np.ndarray) -> np.ndarray:
     return np.einsum("ni,nij,nj->n", homogeneous, quadric, homogeneous)
 
 
-def simplify(mesh: LodMesh, target: int, settings: LodSettings = LodSettings()) -> dict:
-    """Simplifies ``mesh`` in place towards ``target`` triangles; returns statistics."""
+def class_groups(table) -> np.ndarray:
+    """Per class id: 1 ground, 2 ``unknown`` (or not in the table), 0 obstacle; for the ``groups`` stage."""
+    groups = np.full(256, 2, dtype=np.uint8)
+    for info in table.classes:
+        if info.name != "unknown":
+            groups[info.id] = 1 if info.ground else 0
+    return groups
+
+
+def simplify(mesh: LodMesh, target: int, settings: LodSettings = LodSettings(), groups: np.ndarray | None = None) -> dict:
+    """Simplifies ``mesh`` in place towards ``target`` triangles, relaxing the features kept when a stage stalls
+    (``groups`` from ``class_groups``; without it the ``groups`` stage is skipped); returns statistics."""
     positions = mesh.positions.copy()
     triangles = mesh.triangles.copy()
     classes, reflectivity, flags = mesh.classes.copy(), mesh.reflectivity.copy(), mesh.flags.copy()
     quadrics = initial_quadrics(positions, triangles, settings)
     cos_sharp = np.cos(np.radians(settings.sharp_deg))
-    passes = 0
+    passes = stage = 0
+    stages = [i for i, name in enumerate(RELAXATION) if name != "groups" or groups is not None]
     while len(triangles) > target and passes < settings.max_passes:
         passes += 1
         collapses = _one_pass(positions, triangles, classes, flags, mesh.sides, quadrics, cos_sharp,
-                              len(triangles) - target, settings)
-        if not collapses:
-            break
-        keep = np.array([c[0] for c in collapses], dtype=np.int64)
-        remove = np.array([c[1] for c in collapses], dtype=np.int64)
-        positions[keep] = np.array([c[2] for c in collapses])
-        quadrics[keep] += quadrics[remove]
-        remap = np.arange(len(positions))
-        remap[remove] = keep
-        triangles = remap[triangles]
-        alive = (triangles[:, 0] != triangles[:, 1]) & (triangles[:, 1] != triangles[:, 2]) & (triangles[:, 0] != triangles[:, 2])
-        triangles, classes, reflectivity, flags = triangles[alive], classes[alive], reflectivity[alive], flags[alive]
+                              len(triangles) - target, settings, stages[stage], groups)
+        stalled = 2 * len(collapses) < settings.stall_share * len(triangles)  # a collapse removes about 2 faces
+        if collapses:
+            keep = np.array([c[0] for c in collapses], dtype=np.int64)
+            remove = np.array([c[1] for c in collapses], dtype=np.int64)
+            positions[keep] = np.array([c[2] for c in collapses])
+            quadrics[keep] += quadrics[remove]
+            remap = np.arange(len(positions))
+            remap[remove] = keep
+            triangles = remap[triangles]
+            alive = ((triangles[:, 0] != triangles[:, 1]) & (triangles[:, 1] != triangles[:, 2])
+                     & (triangles[:, 0] != triangles[:, 2]))
+            triangles, classes, reflectivity, flags = triangles[alive], classes[alive], reflectivity[alive], flags[alive]
+        if stalled:
+            if stage + 1 < len(stages):
+                stage += 1  # keep fewer features from the next pass on
+            elif not collapses:
+                break
     used, inverse = np.unique(triangles, return_inverse=True)
     mesh.positions, mesh.triangles = positions[used], inverse.reshape(-1, 3)
     mesh.sides = mesh.sides[used]
     mesh.classes, mesh.reflectivity, mesh.flags = classes, reflectivity, flags
-    return {"passes": passes, "triangles": int(len(mesh.triangles)), "target": int(target)}
+    return {"passes": passes, "triangles": int(len(mesh.triangles)), "target": int(target),
+            "stage": RELAXATION[stages[stage]]}
 
 
-def _one_pass(positions, triangles, classes, flags, sides, quadrics, cos_sharp, budget, settings) -> list:
+def _one_pass(positions, triangles, classes, flags, sides, quadrics, cos_sharp, budget, settings, stage=0,
+              groups=None) -> list:
     vertex_count = len(positions)
     normals, doubled_area = _unit_normals(positions, triangles)
     edges = _edges(triangles, vertex_count)
     interior = edges.count == 2
     first, second = edges.faces[:, 0], np.where(interior, edges.faces[:, 1], edges.faces[:, 0])
-    sharp = interior & (np.sum(normals[first] * normals[second], axis=1) < cos_sharp)
-    differs = interior & ((classes[first] != classes[second]) | (flags[first] != flags[second]))
-    feature = (edges.count == 1) | sharp | differs
+    feature = (edges.count == 1) if stage < 4 else np.zeros(len(edges.count), dtype=bool)
+    if stage == 0:
+        sharp = interior & (np.sum(normals[first] * normals[second], axis=1) < cos_sharp)
+        feature |= sharp | (interior & ((classes[first] != classes[second]) | (flags[first] != flags[second])))
+    elif stage == 1:
+        feature |= interior & (classes[first] != classes[second])
+    elif stage == 2:
+        feature |= interior & (groups[classes[first]] != groups[classes[second]])
     nonmanifold = edges.count > 2
     degree = np.bincount(edges.vertices[feature].ravel(), minlength=vertex_count)
     locked = (sides != 0) | ((degree > 0) & (degree != 2))
@@ -314,29 +357,37 @@ def _one_pass(positions, triangles, classes, flags, sides, quadrics, cos_sharp, 
     return collapses
 
 
-def _lod_job(children: list[LodMesh], parent: CellId, budget: float, settings: LodSettings) -> LodMesh:
+def _lod_job(children: list[LodMesh], parent: CellId, budget: float, settings: LodSettings,
+             groups: np.ndarray) -> tuple[LodMesh, dict]:
     """One LOD cell (a job of the build's ``TilePool``): its children merged and simplified."""
     merged = merge(children, parent)
-    simplify(merged, max(1, round(budget * merged.full_triangles)), settings)
-    return merged
+    statistics = simplify(merged, max(1, round(budget * merged.full_triangles)), settings, groups)
+    return merged, statistics
 
 
 def build_lods(tiles: dict[CellId, TileMesh], settings: LodSettings = LodSettings(),
                pool: TilePool = SERIAL) -> tuple[dict[CellId, LodMesh], dict]:
     """Every LOD cell over the leaf tiles (needs their classes and reflectivity), by level then id; the cells of
     one level are independent jobs on ``pool``."""
+    from avis_world.class_table import load_class_table
+
+    groups = class_groups(load_class_table())
     current = {tile: from_leaf(mesh) for tile, mesh in sorted(tiles.items())}
     lods: dict[CellId, LodMesh] = {}
     statistics = {}
     for level in LOD_LEVELS:
-        groups: dict[CellId, list[LodMesh]] = {}
+        children: dict[CellId, list[LodMesh]] = {}
         for tile, mesh in current.items():
-            groups.setdefault(tile.ancestor(level), []).append(mesh)
-        parents = sorted(groups)
-        following = dict(zip(parents, pool.map(_lod_job, [(groups[parent], parent, LOD_BUDGETS[level], settings)
-                                                          for parent in parents])))
+            children.setdefault(tile.ancestor(level), []).append(mesh)
+        parents = sorted(children)
+        results = pool.map(_lod_job, [(children[parent], parent, LOD_BUDGETS[level], settings, groups)
+                                      for parent in parents])
+        following = {parent: merged for parent, (merged, _) in zip(parents, results)}
         lods.update(following)
         triangles = sum(len(merged.triangles) for merged in following.values())
-        statistics[str(level)] = {"tiles": len(following), "triangles": triangles}
+        reached = [cell["stage"] for _, cell in results]
+        statistics[str(level)] = {"tiles": len(following), "triangles": triangles,
+                                  "target": sum(cell["target"] for _, cell in results),
+                                  "stages": {name: reached.count(name) for name in RELAXATION if name in reached}}
         current = following
     return lods, statistics

@@ -85,11 +85,13 @@ def face_reflectivity(mesh: TileMesh, returns: Returns | None, table: ClassTable
 
     rho = class_defaults(mesh.classes, table)
     measured = 0
+    face = np.zeros(0, dtype=np.int64)
     if returns is not None and len(returns.points) and len(mesh.triangles):
         centroids = mesh.positions[mesh.triangles].mean(axis=1)
         distance, face = cKDTree(centroids).query(returns.points, distance_upper_bound=settings.radius_voxels * mesh.voxel)
         hit = np.isfinite(distance)
         face = face[hit]
+    if len(face):  # some return is near a face
         normals = face_normals(mesh.positions, mesh.triangles)
         normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-300)
         ray = returns.points[hit] - returns.origins[hit]

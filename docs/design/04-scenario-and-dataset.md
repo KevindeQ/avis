@@ -141,6 +141,7 @@ actuation_delay: 0                       # whole steps (05a §5.3)
 - **Hashes pin the parts.** On save, the scenario records each referenced setup's content hash, and a host setup each mesh's. The hash is xxh3-64 over the file's bytes, written as 16 hex characters.
 - **On open**, the Workbench compares them: a file that changed since it was pinned (for example a host setup that another scenario also uses) is shown as **changed**, and the run proceeds only after the user accepts the new version, which updates the hash on the next save.
 - The world is pinned by `manifest_hash` in the world setup; a different pack on the World's machine is a catalogue error, not a silent change.
+- *As implemented (task 18.10):* the example's world is built from frames 250–1450 (data-trace's `resources/kitti360_first_world_ingest.yaml`, then the world builder's `configurations/kitti360_provided.yaml`), and `data/runs/worlds/kitti360_0000.yaml` pins its hash, `fcc74e8b2bfcf58b`.
 - **Later, saved runs** (deferred) store the hashes and embed copies of every file the scenario references, so they stay self-contained.
 
 ### 2.7 Editing rules

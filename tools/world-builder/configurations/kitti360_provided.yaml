@@ -4,6 +4,9 @@ source:                                  # the canonical recording: dt ingest's 
   adapter: kitti360
   packs: D:/Data/avis/packs
   sequence: 2013_05_28_drive_0000_sync
+world:                                   # the pack: its id is the output directory's name (04b 11)
+  id: kitti360_2013_05_28_drive_0000
+  name: KITTI-360 2013_05_28_drive_0000, frames 250-1450
 rig:                                     # the rig's sensors the stages use (default: every packed lidar and camera, the first INS)
   lidars: [velodyne]                     # the SICK is a pushbroom line, packed only on request
   ins: oxts

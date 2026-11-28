@@ -311,6 +311,15 @@ def test_a_face_with_four_returns_takes_its_class_default_and_one_with_five_the_
     assert mesh.reflectivity[1] == round(0.6 * 255)
 
 
+def test_returns_near_no_face_leave_every_face_its_class_default():
+    # Found on KITTI-360 (task 18.10): a tile whose returns all lie farther than the radius from its faces
+    mesh = small_mesh()
+    points = mesh.frame.origin + np.array([[50.0, 50.0, 0.0]] * 6)
+    returns = Returns(points, points + [0.0, 0.0, 10.0], np.full(6, 0.9), np.ones(6), np.zeros(6))
+    assert face_reflectivity(mesh, returns, TABLE) == {"measured_faces": 0, "default_faces": 2}
+    assert mesh.reflectivity.tolist() == [round(0.10 * 255)] * 2
+
+
 def test_the_intensity_model_comes_from_the_rig():
     assert IntensityModel.from_properties({"intensity_model": "reflectance in [0, 1]"}).range_exponent == 0.0
     assert IntensityModel.from_properties({"intensity_model": "raw counts"}).range_exponent == 2.0

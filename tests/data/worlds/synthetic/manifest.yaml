@@ -105,12 +105,21 @@ reconstruction:
       '19':
         tiles: 1
         triangles: 1930
+        target: 1930
+        stages:
+          all: 1
       '18':
         tiles: 1
         triangles: 463
+        target: 463
+        stages:
+          all: 1
       '17':
         tiles: 1
-        triangles: 281
+        triangles: 250
+        target: 154
+        stages:
+          border: 1
   lods:
     levels:
     - 19
@@ -128,6 +137,13 @@ reconstruction:
     - sharp edges
     - class boundaries
     - filled outlines
+    relaxed_when_stalled:
+    - all
+    - no_sharp
+    - groups
+    - boundaries
+    - border
+    stall_share: 0.002
 tile_quality:
 - tile: 20/548766/360062
   coverage: 1.0

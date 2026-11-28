@@ -254,13 +254,14 @@ def test_every_kitti360_label_in_the_boxes_is_known():
 @pytest.mark.skipif(not (KITTI360_ROOT / "data_poses" / KITTI360_SEQUENCE / "poses.txt").is_file(),
                     reason="KITTI-360's data_poses isn't there")
 def test_a_known_pose_lies_on_the_street(configuration, tmp_path):
-    # Frame 100's OXTS position (data_poses_oxts, …_sync/oxts/data/0000000100.txt): the provided pose of the same frame
-    # lies within a metre of it, since the vehicle origin is taken to be below the IMU
-    Kitti360Adapter(Kitti360Options(source=KITTI360_ROOT, sequence=KITTI360_SEQUENCE, output=tmp_path, first_frame=100,
-                                    last_frame=100, fused_points=False, sick=False, cameras=[])).run()
+    # Frame 99's OXTS position (data_poses_oxts, …_sync/oxts/data/0000000099.txt): the provided pose of the same frame
+    # lies within a metre of it, since the vehicle origin is taken to be below the IMU. (poses.txt skips frames
+    # where the vehicle barely moved, frame 100 among them.)
+    Kitti360Adapter(Kitti360Options(source=KITTI360_ROOT, sequence=KITTI360_SEQUENCE, output=tmp_path, first_frame=99,
+                                    last_frame=99, fused_points=False, sick=False, cameras=[])).run()
     pose = records(tmp_path / KITTI360_SEQUENCE, "poses", "pose")[0]
     latitude, longitude, _ = configuration.local_frame.to_geodetic(np.array([pose["transform_03"], pose["transform_13"], pose["transform_23"]]))
-    reference = (49.017849845027, 8.4411442730233)
+    reference = (49.017849512172, 8.4411451434842)
     north = (latitude - reference[0]) * 111_200
     east = (longitude - reference[1]) * 111_200 * np.cos(np.radians(reference[0]))
     assert np.hypot(north, east) < 1.0

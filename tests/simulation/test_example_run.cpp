@@ -321,7 +321,7 @@ TEST_CASE_METHOD(
     CHECK(run.hosts[0].contact_mesh.path == contact_mesh_path.lexically_normal());
     CHECK_FALSE(run.hosts[0].display_model.has_value()); // none yet (task 20.8)
 
-    // Every file is pinned and matches; the world's manifest hash waits for the first world (task 18.6)
+    // Every file is pinned and matches, and the world is pinned to the first world's pack (task 18.10)
     const std::vector<pin_status> pins = check_pins(run);
     CHECK(pins.size() == 3);
     for (const pin_status& pin : pins)
@@ -329,7 +329,7 @@ TEST_CASE_METHOD(
         INFO(pin.path);
         CHECK(pin.state == pin_state::matches);
     }
-    CHECK_FALSE(run.world_file->parsed.value->world.manifest_hash.has_value());
+    CHECK(run.world_file->parsed.value->world.manifest_hash == std::optional<std::uint64_t>{0xfcc74e8b2bfcf58bull});
 
     // Canonical form: each file is what saving it would write
     CHECK(run.scenario_file.text == format_scenario(scenario));

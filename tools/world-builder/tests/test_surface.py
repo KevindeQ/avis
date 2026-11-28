@@ -289,3 +289,30 @@ def test_the_surface_stage_builds_tiles_from_the_packs_fused_points(tmp_path):
     settings = context.settings["surface"]
     assert settings["voxel_m"] == {"near": 0.1, "middle": 0.12, "far": 0.2} and settings["min_sweeps"] == 2
     assert settings["statistics"]["tiles"] == len(surface.tiles)
+
+
+def test_a_vertex_marching_cubes_puts_inside_a_cube_is_kept():
+    """Lewiner's method adds a vertex inside the cube in some ambiguous cases (found on KITTI-360, task 18.10):
+    it's kept at scikit-image's position. That position is float32 in its block, so it moves by nanometres with
+    where the cube sits among the blocks; blocks are fixed on the anchor's grid, so a build always gets the same."""
+    import itertools
+
+    from avis_world.tsdf import SparseTsdf, extract_mesh, pack
+
+    cells = np.array(list(itertools.product((0, 1), repeat=3)))
+    values = np.array([0.047, -0.077, -0.022, 0.003, -0.014, 0.017, 0.048, 0.091])
+
+    def mesh_at(offset):
+        keys = pack(cells + offset)
+        order = np.argsort(keys)
+        return extract_mesh(SparseTsdf(0.1, 0.3, keys[order], values[order], np.ones(8)))
+
+    positions, triangles = mesh_at(np.zeros(3, dtype=np.int64))
+    grid = positions / 0.1 - 0.5
+    inside = (np.abs(grid - np.round(grid)) > 1e-6).sum(axis=1) > 1
+    assert inside.sum() == 1 and np.all((grid[inside] > 0) & (grid[inside] < 1))
+    assert inside[triangles].any() and triangles.max() < len(positions)
+    for offset in ([31, 0, 0], [31, 31, 31], [-40, 7, 64]):  # the cube across block borders, and elsewhere
+        shifted, again = mesh_at(np.array(offset))
+        assert np.array_equal(again, triangles)
+        assert np.abs(shifted - positions - 0.1 * np.array(offset)).max() < 1e-7
