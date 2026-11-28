@@ -246,7 +246,9 @@ target_sources(AVIS_TESTS
 		world_asset/test_world_asset_manifest.cpp
 		world_asset/test_world_asset_payload.cpp
 		world_asset/test_world_asset_tiles.cpp
+		world/test_world_bvh.cpp
 		world/test_world_configuration.cpp
+		world/test_world_ground.cpp
 		world/test_world_service.cpp
 		world/test_world_store.cpp)
 

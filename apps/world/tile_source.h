@@ -10,6 +10,8 @@
 //
 // Both are implemented by world_store (world_store.h).
 
+#include "world/geometry/bvh.h"
+
 #include "avis/error.h"
 #include "avis/geo/cell_id.h"
 #include "avis/geo/frames.h"
@@ -32,8 +34,9 @@ namespace avis::world
     struct resident_tile
     {
         world_asset::run_tile mesh; // run frame, welded against its neighbours (world_store.h)
+        geometry::mesh_bvh bvh; // over mesh, with the face flags (05 §5.3)
         std::uint64_t bytes = 0; // the CPU memory it holds, against world_store.memory_budget
-        // Task 19.5 adds the tile's CPU BVH, and 19.12 its BLAS when a sensor needs one
+        // Task 19.12 adds its BLAS when a sensor needs one
     };
 
     using tile_handle = std::shared_ptr<const resident_tile>;

@@ -7,6 +7,14 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	command_line.h
 	crash_handler.cpp
 	crash_handler.h
+	geometry/bvh.cpp
+	geometry/bvh.h
+	geometry/ground_rule.cpp
+	geometry/ground_rule.h
+	geometry/ray_caster.cpp
+	geometry/ray_caster.h
+	geometry/two_level_bvh.cpp
+	geometry/two_level_bvh.h
 	run_executor.h
 	work_queue.cpp
 	work_queue.h

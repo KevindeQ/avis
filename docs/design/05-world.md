@@ -155,7 +155,7 @@ One deterministic rule decides which tiles take part in a step (D-221):
 - **Prefetch** loads tiles ahead in the background, around each vehicle's pose extrapolated by its velocity over `prefetch_horizon` (default 2 s). A step waits only if an active or far-ring tile isn't resident yet.
 
 ### 5.3 CPU BVH
-Avis's own **two-level BVH** (D-220), no dependency: a BVH per tile (SAH build, fixed traversal order) and a top level over the active tiles, the actor boxes and the hosted vehicles' contact meshes, rebuilt each step for moving entries. **Tie-break** for hits at equal distance: lowest tile id, then lowest triangle index (and for entities, lowest entity id), so `ground`, contacts and occlusion are fully deterministic. Queries filter by face flags (ground, drivable, obstacle) and by visibility group.
+Avis's own **two-level BVH** (D-220), no dependency: a BVH per tile (SAH build, fixed traversal order) and a top level over the active tiles, the actor boxes and the hosted vehicles' contact meshes, rebuilt each step for moving entries. **Tie-break** for hits at equal distance: lowest tile id, then lowest triangle index (and for entities, lowest entity id; a tile wins over an entity), so `ground`, contacts and occlusion are fully deterministic. Queries filter by face flags (ground, drivable, obstacle) and by visibility group.
 
 `ground` isn't limited to the active set: a point outside it is answered from its tile's BVH, and a tile that isn't resident is loaded for the request (the request waits), so the answer never depends on where the vehicles are ([02a §7.3](02a-world-host-protocol.md#73-static-and-dynamic)).
 

@@ -190,12 +190,39 @@ flowchart LR
 ## 19.5 CPU two-level BVH and the `ground` rule
 05 §5.3, 02a §6.2, D-220, D-222, A-88.
 
-- [ ] `geometry/bvh.*`: a per-tile BVH with an SAH build and a fixed traversal order (no dependency), over `f32` run-frame triangles with per-face flags (ground, drivable, obstacle, class).
-- [ ] `geometry/two_level_bvh.*`: a top level over the active tiles, the actor boxes and the hosted vehicles' contact meshes, rebuilt each step for moving entries.
-- [ ] `geometry/ray_caster.*` (`ray_caster` interface, `bvh_ray_caster`): `cast(rays, filter) → hits` (nearest hit with tile id, triangle index, entity id, distance, normal) and `overlap(mesh, transform, filter, tolerance) → contacts`. **Tie-break** at equal distance: lowest tile id, then lowest triangle index; for entities, lowest entity id. Filters by face flags and by visibility group.
-- [ ] `geometry/ground_rule.*` (D-222): cast down from `h_up` (2 m) above the point; the first **ground** face hit (drivable or not) answers height, normal, class, material and drivable; nothing within `h_down` (5 m) below → `no_ground`. It runs on the **whole world** through `tile_source`, loading a missing tile for the request (A-88).
+- [x] `geometry/bvh.*`: a per-tile BVH with an SAH build and a fixed traversal order (no dependency), over `f32` run-frame triangles with per-face flags (ground, drivable, obstacle, class).
+  - *As implemented:* `bounding_hierarchy` is a binned SAH build (16 bins, leaves of up to 4, depth capped at 48) over primitive boxes, with a stack traversal that visits the nearer child first. The per-mesh BVH and the top level share it.
+  - *`mesh_bvh`* keeps each face's `f32` triangle, flag byte and class. Rays and triangle tests run in `f64` (Möller–Trumbore, both sides, edges inside within 1e-9), so a ray along a shared edge hits both triangles and the tie-break decides.
+  - *The face flags:* `face_flags_of(class, normal)` follows the class table. A ground class at or below the slope limit is ground (drivable when its class is). Anything else, including a ground class steeper than the limit or facing down, is an obstacle: kerb sides are obstacles, kerb tops ground. `unknown` takes ground or obstacle from the slope alone (04b §8.2).
+  - *Built at load:* the world store builds each tile's BVH as it loads it, and counts its memory against the budget (`resident_tile::bvh`). A mesh without flags (an actor box, a contact mesh) has obstacle faces.
+- [x] `geometry/two_level_bvh.*`: a top level over the active tiles, the actor boxes and the hosted vehicles' contact meshes, rebuilt each step for moving entries.
+  - *As implemented:* `two_level_bvh::build(instances)` builds the top level over instances of mesh BVHs, each with a rigid transform into the run frame (identity for tiles), an entity id and a visibility group. The top level is small, so the step executor (19.9) rebuilds it whole each step rather than refitting the moving entries.
+- [x] `geometry/ray_caster.*` (`ray_caster` interface, `bvh_ray_caster`): `cast(rays, filter) → hits` (nearest hit with tile id, triangle index, entity id, distance, normal) and `overlap(mesh, transform, filter, tolerance) → contacts`. **Tie-break** at equal distance: lowest tile id, then lowest triangle index; for entities, lowest entity id. Filters by face flags and by visibility group.
+  - *As implemented:* a hit also carries its point, face flags and class.
+  - *Tie-break between tiles and entities:* tiles win. The instances are sorted into the tie-break order at build, so the result depends neither on their order nor on the traversal. 05 §5.3 says so now.
+  - *`ray_filter`:* a face mask, tiles and entities on or off, one excluded entity (the sensor's own vehicle), and `sees(group)` for the visibility groups (19.7 supplies the rule).
+  - *`overlap`* gives one contact per tile or entity and class of its faces, with the closest pair's triangles, their distance (0 when they intersect) and the midpoint in the run frame. The distances are exact triangle–triangle distances in `f64` (edge-through-triangle tests, then closest points from Ericson). The contact types, depth and the vehicle frame are 19.10's.
+- [x] `geometry/ground_rule.*` (D-222): cast down from `h_up` (2 m) above the point; the first **ground** face hit (drivable or not) answers height, normal, class, material and drivable; nothing within `h_down` (5 m) below → `no_ground`. It runs on the **whole world** through `tile_source`, loading a missing tile for the request (A-88).
+  - *As implemented:* `ground_rule::answer(point | points)` returns the protocol's `ground_sample`s. It reads the tiles under the point (`tile_source::tiles_near` within 1 cm, then `read_now`), so it waits for a tile that isn't resident; it's for the request threads, never the parallel workers.
+  - *Faces that aren't ground don't stop the ray:* a point between the road and a deck's underside answers the road.
+  - *The answer:* the height is interpolated in `f64` on the face. Among tiles, the lowest tile id wins at equal distance.
 
 **Tests** (`test_world_bvh.cpp`, `test_world_ground.cpp`, `[world][unit]`): BVH hits equal a brute-force loop over 10,000 random rays; equal-distance hits follow the tie-break; on the synthetic world, `ground` under the bridge deck answers the road below from below the deck and the deck from above it; a point over the hole is `no_ground`; a kerb top is ground and not drivable; a point outside the active set is answered the same as inside.
+
+*As implemented: 5 test cases in `test_world_bvh.cpp` and 2 in `test_world_ground.cpp`.*
+- *Brute force:* 10,000 random rays, a tenth straight down onto a grid's shared edges and vertices, against a mesh BVH (with and without the ground mask) and against a two-level BVH of transformed tiles and entities (with three filters). Hit, triangle and distance are the same bit for bit.
+- *The tie-break:* duplicate triangles and a quad's shared diagonal, three identical tiles given out of order, two entities, and a tile against an entity. The filters too.
+- *The face flags* of road, kerb top and side, a steep or upside-down road face, a wall, and `unknown`.
+- *`overlap`:* a box 1.5 cm from a wall touches it, at 3 cm it doesn't; into the wall is distance 0; the road counts without the obstacle filter; a rotated entity, and excluding it.
+- *The ground rule on the synthetic world:*
+  - the road from above and from below it within `h_up`, and `no_ground` from further below;
+  - under the deck, the road, also from inside the deck;
+  - on the deck, the deck;
+  - `no_ground` over the hole, outside the world and more than 5 m above the road;
+  - the sidewalk at kerb height: ground, not drivable;
+  - a batch answers in order.
+- *Outside the active set:* eight points answer the same with nothing resident, with one corner tile active, and with the whole world active.
+- *A kerb top:* the synthetic world's kerbs are only their vertical sides, so the sidewalk at kerb height stands in for a kerb top, and a kerb class's flat top is checked through `face_flags_of`.
 
 ## 19.6 Load, `register_vehicle`, `subscribe`
 05 §4, 02 §5.5, §5.7, 02a §3.1, §4.5, 04 §2.3.

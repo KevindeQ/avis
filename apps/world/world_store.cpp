@@ -347,7 +347,8 @@ namespace avis::world
             }
             auto resident = std::make_shared<resident_tile>();
             resident->mesh = std::move(group.front());
-            resident->bytes = bytes_of(resident->mesh);
+            resident->bvh = geometry::mesh_bvh::build(resident->mesh);
+            resident->bytes = bytes_of(resident->mesh) + resident->bvh.memory_bytes();
             return tile_handle{ std::move(resident) };
         }
 
