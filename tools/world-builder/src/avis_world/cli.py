@@ -9,6 +9,7 @@ import sys
 
 from avis_world import __version__
 from avis_world.pack import PackError, write_pack
+from avis_world.pack_inspect import InspectError, add_arguments as add_inspect_arguments, run as run_inspect
 from avis_world.plan import ConfigurationError, Plan, PlanError, check_plan, format_plan, load_configuration, make_plan
 from avis_world.recording import RecordingError
 from avis_world.stages import BuildContext
@@ -57,7 +58,7 @@ def _build(arguments) -> int:
 
 
 def _inspect(arguments) -> int:
-    raise NotImplementedYet("inspecting a world asset pack comes with task 18.10")
+    return run_inspect(arguments)
 
 
 def make_parser() -> ArgumentParser:
@@ -78,8 +79,9 @@ def make_parser() -> ArgumentParser:
     build.add_argument("--threads", type=int, default=1, help="workers across tiles (processes); the pack doesn't depend on it (04b §10)")
     build.set_defaults(run=_build)
 
-    inspect = commands.add_parser("inspect", help="print a world asset pack's manifest and verify its hashes")
-    inspect.add_argument("pack", type=Path, help="the world asset pack's directory")
+    inspect = commands.add_parser("inspect", help="print a world asset pack's manifest and verify its hashes; "
+                                                  "export a tile as PLY or glTF")
+    add_inspect_arguments(inspect)
     inspect.set_defaults(run=_inspect)
 
     return parser
@@ -99,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
         for message in error.plan.errors:
             logger.error("%s: %s", arguments.command, message)
         return 1
-    except (ConfigurationError, RecordingError, PackError, OSError) as error:
+    except (ConfigurationError, RecordingError, PackError, InspectError, OSError) as error:
         logger.error("%s: %s", arguments.command, error)
         return 1
     except NotImplementedYet as error:

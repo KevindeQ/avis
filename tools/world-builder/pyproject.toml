@@ -18,6 +18,7 @@ dependencies = [
 
 [project.scripts]
 avis-world = "avis_world.cli:main"
+avis-pack-inspect = "avis_world.pack_inspect:main"
 
 [tool.uv.sources]
 data-trace = { path = "../data-trace", editable = true }
