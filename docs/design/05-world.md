@@ -96,7 +96,7 @@ flowchart TB
 
 | Interface | Responsibility | Implementations | Principle |
 |---|---|---|---|
-| `host_channel` | `advance(k)`, `observe(k, ranges, contacts)` for one host, as senders; retries and timeouts live behind it | `zenoh_host_channel`; `fake_host_channel` for tests | The step executor depends on an abstraction, so it's tested without processes or a network (dependency inversion) |
+| `host_channel` | `advance(k)`, `observe(k, ranges, contacts)` for one host, completing through a callback (a virtual function can't return an unnamed sender, D-66); retries and timeouts live behind it | `zenoh_host_channel`; `fake_host_channel` for tests | The step executor depends on an abstraction, so it's tested without processes or a network (dependency inversion) |
 | `sensor_model` | Declares its world-content needs and tile radius; produces one sample for a pose and a composed state; may contribute GPU work to the step's submission | `raycast_mesh`, `ideal_gnss_imu`, `rasterized_camera`, `recorded_frames` | New models are added by registering them in `sensor_model_registry`, without touching the executor or the protocol (open/closed). Every model passes the same conformance tests (substitutability). |
 | `request_handler` | One request kind (`ground`, `route`, `world_info`, `world_geometry`, `tile`, `ideal_objects`, `capture`, `asset`) | One class each, registered in the `request_dispatcher` | One class per request (single responsibility); a new request is a new handler (open/closed) |
 | `privilege_gate` | Refuses switched-off privileged requests and emits `privileged_use` markers | A decorator around the privileged handlers | The privilege policy is in one place, not in every handler |

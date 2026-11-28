@@ -17,6 +17,9 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	geometry/ray_caster.h
 	geometry/two_level_bvh.cpp
 	geometry/two_level_bvh.h
+	host_channel.h
+	host_coordinator.cpp
+	host_coordinator.h
 	run_executor.h
 	run_loader.cpp
 	run_loader.h
@@ -44,7 +47,9 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	world_service.cpp
 	world_service.h
 	world_store.cpp
-	world_store.h)
+	world_store.h
+	zenoh_host_channel.cpp
+	zenoh_host_channel.h)
 
 target_compile_features(AVIS_WORLD_COMPONENTS PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
 set_target_properties(AVIS_WORLD_COMPONENTS

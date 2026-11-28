@@ -71,6 +71,7 @@ namespace avis::world
         std::multimap<clock::time_point, std::uint64_t> timed_order_;
         std::map<std::uint64_t, work> timed_;
         std::uint64_t next_id_ = 1;
+        std::uint64_t timed_posts_ = 0; // counts post_after, so a wait sees a new earlier deadline
         bool stopping_ = false;
         std::thread::id thread_id_;
         threading::thread_handle thread_;

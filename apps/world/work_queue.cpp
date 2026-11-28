@@ -53,6 +53,7 @@ namespace avis::world
             }
             timed_order_.emplace(clock::now() + delay, id);
             timed_.emplace(id, std::move(item));
+            ++timed_posts_; // wakes a wait: it may now end sooner
         }
         wake_.notify_one();
         return id;
@@ -148,7 +149,8 @@ namespace avis::world
             }
             if (!item)
             {
-                const auto has_work = [this] { return stopping_ || !ready_.empty(); };
+                const std::uint64_t posts = timed_posts_;
+                const auto has_work = [this, posts] { return stopping_ || !ready_.empty() || timed_posts_ != posts; };
                 if (timed_order_.empty())
                 {
                     wake_.wait(lock, stop, has_work);
