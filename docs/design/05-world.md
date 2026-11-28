@@ -134,10 +134,10 @@ On `load` ([02 §5.5](02-communication.md#55-load-world)) the World:
 
 1. parses and validates the world setup ([04 §2.3](04-scenario-and-dataset.md#23-world-setup)) and checks its pinned manifest hash against the pack on disk;
 2. checks the GPU: the RHI's required features plus DXR 1.1 ([19 §2](19-rhi-ray-tracing.md#2-feature-check)); without them it refuses **every** load with `gpu_unsupported`, since the sensors aren't known yet and runs are expected to use lidar or cameras (A-87);
-3. builds the **run frame** from the anchor cell of the first spawn, or the cell the setup names ([04a §2.3](04a-mesh-world.md#23-run-frame));
+3. builds the **run frame** from the anchor cell of the first spawn, or the cell the setup names ([04a §2.3](04a-mesh-world.md#23-run-frame)); a first spawn given in the run frame (a pose, or a drawn route) can't place the frame, so the world's first anchor cell does;
 4. loads the actors and routes the setup keeps, and the tiles under the spawns, enough for the `ground` rule;
 5. resolves spawns into initial states (§6.2) and assigns entity ids to the hosted vehicles;
-6. replies and enters `waiting_for_hosts`; hosts then register their vehicles and subscribe ([02a §3.1](02a-world-host-protocol.md#31-load-sequence)). On `register_vehicle` it builds the vehicle's contact-mesh BVH and acceleration structure, and checks the display model's bounds against the contact mesh (§7.1);
+6. replies and enters `waiting_for_hosts`; hosts then register their vehicles and subscribe ([02a §3.1](02a-world-host-protocol.md#31-load-sequence)). On `register_vehicle` it builds the vehicle's contact-mesh BVH and acceleration structure, and checks the display model's bounds against the contact mesh (§7.1). Registration is open in `waiting_for_hosts` only, so it closes once every host has subscribed, before step 0;
 7. once every host has subscribed, computes `R` and `R_far` from the subscriptions (§5.2), enters `run`, and loads the first active sets and far rings with their CPU BVHs and acceleration structures. Step 0 waits for them like any step that waits for an active tile (§3).
 
 A load can take long; the heartbeat reports `phase = loading`. A restart (`load` while a run is loaded) keeps resident tiles of the same world.

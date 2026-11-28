@@ -36,8 +36,9 @@ namespace
     namespace world = avis::world;
 
     // The long-running threads the World starts itself on the runtime's pool (05 §2.1): the service, the step
-    // executor, two request threads and the GPU completion thread. The IO threads are the runtime's own.
-    constexpr std::size_t world_application_threads = 5;
+    // executor, two request threads, the GPU completion thread and the world store's two loader threads. The IO
+    // threads are the runtime's own.
+    constexpr std::size_t world_application_threads = 7;
 
     // How long a console close, logoff or shutdown waits for main to finish before Windows ends the process anyway
     // (Windows allows about 5 s)

@@ -74,6 +74,11 @@ namespace avis::tests
     class network_fixture : public runtime_fixture
     {
     protected:
+        network_fixture() = default;
+        explicit network_fixture(avis::runtime_configuration configuration) :
+            runtime_fixture{ std::move(configuration) }
+        {}
+
         void open_sessions(
             const std::size_t worlds = 1, const std::size_t hosts = 1, const configure_session& configure = {})
         {

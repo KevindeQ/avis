@@ -1,6 +1,7 @@
 #include "world/world_root.h"
 
 #include "shader_loading/shader_directory_loading.h"
+#include "world/step_executor.h"
 #include "world/world_catalogue.h"
 
 #include "avis/log.h"
@@ -26,56 +27,12 @@ namespace avis::world
     namespace
     {
         namespace protocol = network::protocol::world;
-        namespace control = network::protocol::world;
 
         constexpr std::string_view deployment_hint = "was the World built and deployed with its shaders?";
 
 #ifndef AVIS_WORLD_VERSION
 #    define AVIS_WORLD_VERSION "unknown"
 #endif
-
-        // Until the step executor exists (tasks 19.6, 19.9): every load is refused, so the service's state machine
-        // runs as it will, and a Workbench sees why
-        class no_run_executor final : public run_executor
-        {
-        public:
-            void load(control::load_request, load_completion done) override
-            {
-                done(
-                    control::load_reply{ .status = control::load_status::load_failed,
-                                         .message = "this World can't load runs yet (task 19.6)" });
-            }
-
-            void step(control::step_request request, step_completion done) override
-            {
-                done(
-                    control::step_result{ .step_index = request.step_index,
-                                          .status = control::step_status::world_fault,
-                                          .fault = { .message = "no run" } });
-            }
-
-            void resume(control::step_request request, step_completion done) override
-            {
-                step(std::move(request), std::move(done));
-            }
-
-            void replay(control::step_request request, step_completion done) override
-            {
-                step(std::move(request), std::move(done));
-            }
-
-            void unload() override {}
-
-            bool hosts_ready() const override
-            {
-                return false;
-            }
-
-            run_progress progress() const override
-            {
-                return {};
-            }
-        };
 
         // The machine's name, for describe (02 §5.2)
         std::string computer_name()
@@ -322,11 +279,13 @@ namespace avis::world
             reinterpret_cast<const char*>(options.shader_directory.generic_u8string().c_str()));
 
         // The catalogue of worlds.roots, built once (05 §12)
+        scanned_worlds worlds = scan_catalogue(configuration.world_roots);
         world_description description{
             .world_id = configuration.world_id,
             .world_version = AVIS_WORLD_VERSION,
             .host_name = computer_name(),
-            .worlds = scan_catalogue(configuration.world_roots),
+            .worlds = std::move(worlds.catalogue),
+            .sensor_models = root->sensor_models_.catalogue(),
             .gpu = root->gpu_.to_protocol(),
             .debug_mode = { .enabled = configuration.debug.enabled,
                             .lease_ms = configuration.debug.enabled ?
@@ -342,7 +301,42 @@ namespace avis::world
             return std::unexpected{ std::move(session).error() };
         }
         root->session_.emplace(std::move(*session));
-        root->executor_ = std::make_unique<no_run_executor>();
+        // The world store, and the run on it (05 §2.2)
+        root->cache_ = std::make_unique<scene::asset_cache>(runtime::io_context());
+        auto store = world_store::create(
+            runtime::io_context(),
+            runtime::thread_pool(),
+            { .memory_budget = configuration.world_store.memory_budget,
+              .prefetch_horizon = configuration.world_store.prefetch_horizon });
+        if (!store)
+        {
+            return std::unexpected{ std::move(store).error() };
+        }
+        root->store_ = std::move(*store);
+        std::string missing;
+        for (const std::string& reason : root->gpu_.missing)
+        {
+            missing += missing.empty() ? reason : "; " + reason;
+        }
+        auto executor = step_executor::create(
+            runtime::thread_pool(),
+            *root->store_,
+            *root->store_,
+            root->sensor_models_,
+            *root->cache_,
+            { .world_id = configuration.world_id,
+              .worlds = std::move(worlds.locations),
+              .gpu_supported = root->gpu_.features_ok(),
+              .gpu_missing = std::move(missing),
+              .mesh_directory = options.vehicle_mesh_directory.empty() ?
+                                    std::filesystem::temp_directory_path() / "avis_world" /
+                                        std::format("{}_vehicles", GetCurrentProcessId()) :
+                                    options.vehicle_mesh_directory });
+        if (!executor)
+        {
+            return std::unexpected{ std::move(executor).error() };
+        }
+        root->executor_ = std::move(*executor);
         auto service =
             world_service::start(*root->session_, *root->executor_, runtime::thread_pool(), std::move(description));
         if (!service)
@@ -360,6 +354,8 @@ namespace avis::world
         // it drives. The session closes last.
         service_.reset();
         executor_.reset();
+        store_.reset();
+        cache_.reset();
         if (device_)
         {
             device_->wait_idle();

@@ -18,6 +18,7 @@
 #include "avis/network/key_expressions.h"
 #include "avis/network/protocol/diagnostics.h"
 #include "avis/network/protocol/world/control.h"
+#include "avis/network/protocol/world_host/registration.h"
 #include "avis/rhi/error.h"
 #include "avis/rhi/render_hardware_interface.h"
 
@@ -50,6 +51,27 @@ namespace
         zenoh.scouting.autoconnect = std::vector<std::string>{};
         return { .shader_directory = AVIS_TEST_WORLD_SHADER_DIRECTORY, .debug_layer = true, .zenoh = zenoh };
     }
+
+    // A runtime with room for world_root's long-running threads: the service, the step executor, the world store's
+    // two loaders and the GPU completion thread
+    avis::runtime_configuration root_runtime_configuration()
+    {
+        avis::runtime_configuration configuration = avis::tests::small_runtime_configuration();
+        configuration.application_threads = 5;
+        return configuration;
+    }
+
+    class root_fixture : public avis::tests::runtime_fixture
+    {
+    protected:
+        root_fixture() : runtime_fixture{ root_runtime_configuration() } {}
+    };
+
+    class root_network_fixture : public avis::tests::network_fixture
+    {
+    protected:
+        root_network_fixture() : network_fixture{ root_runtime_configuration() } {}
+    };
 
     // The "rhi" logger's errors and warnings (a D3D12 validation message included) while a world_root lives and dies
     std::vector<std::string> problems(const avis::tests::log_capture& capture)
@@ -182,7 +204,7 @@ TEST_CASE("the adapters are listed before any device exists", "[world][gpu]")
     CHECK(all->back().software_adapter);
 }
 
-TEST_CASE_METHOD(avis::tests::runtime_fixture, "world_root starts and stops on the development GPU", "[world][gpu]")
+TEST_CASE_METHOD(root_fixture, "world_root starts and stops on the development GPU", "[world][gpu]")
 {
     const avis::tests::log_capture rhi_log{ "rhi" };
     {
@@ -201,7 +223,7 @@ TEST_CASE_METHOD(avis::tests::runtime_fixture, "world_root starts and stops on t
     CHECK(problems(rhi_log).empty());
 }
 
-TEST_CASE_METHOD(avis::tests::runtime_fixture, "world_root starts and stops on WARP", "[world][gpu]")
+TEST_CASE_METHOD(root_fixture, "world_root starts and stops on WARP", "[world][gpu]")
 {
     const auto software = warp();
     REQUIRE(software);
@@ -226,7 +248,7 @@ TEST_CASE_METHOD(avis::tests::runtime_fixture, "world_root starts and stops on W
     CHECK(problems(rhi_log).empty());
 }
 
-TEST_CASE_METHOD(avis::tests::runtime_fixture, "world_root refuses a missing adapter or broken shaders", "[world][gpu]")
+TEST_CASE_METHOD(root_fixture, "world_root refuses a missing adapter or broken shaders", "[world][gpu]")
 {
     SECTION("gpu.adapter names no adapter")
     {
@@ -332,9 +354,13 @@ namespace
 
         // ---- run_executor
 
-        void load(control::load_request, load_completion done) override
+        void load(std::string session, control::load_request, load_completion done) override
         {
             ++loads;
+            {
+                const std::scoped_lock lock{ mutex_ };
+                load_session_ = std::move(session);
+            }
             std::chrono::milliseconds delay;
             control::load_status status;
             {
@@ -400,6 +426,39 @@ namespace
             ++unloads;
         }
 
+        // A registration is ok and a subscription makes the run ready, as a host completing its load would
+        avis::network::protocol::world_host::register_vehicle_reply
+            register_vehicle(avis::network::protocol::world_host::register_vehicle_request request) override
+        {
+            ++registrations;
+            const std::scoped_lock lock{ mutex_ };
+            registered_.push_back(request.host_id);
+            return { .status = avis::network::protocol::world_host::register_status::ok, .vehicle_entity = 7 };
+        }
+
+        avis::network::protocol::world_host::subscribe_reply
+            subscribe(avis::network::protocol::world_host::subscribe_request) override
+        {
+            ++subscriptions;
+            ready = true;
+            return {};
+        }
+
+        std::atomic<int> registrations{ 0 };
+        std::atomic<int> subscriptions{ 0 };
+
+        std::vector<std::string> registered() const
+        {
+            const std::scoped_lock lock{ mutex_ };
+            return registered_;
+        }
+
+        std::string load_session() const
+        {
+            const std::scoped_lock lock{ mutex_ };
+            return load_session_;
+        }
+
         bool hosts_ready() const override
         {
             return ready.load();
@@ -437,6 +496,8 @@ namespace
         control::step_status resume_status_ = control::step_status::ok;
         std::chrono::milliseconds load_delay_{ 0 };
         control::load_status load_status_ = control::load_status::ok;
+        std::vector<std::string> registered_;
+        std::string load_session_;
         std::thread worker_;
     };
 
@@ -535,6 +596,28 @@ namespace
                 rpc(method),
                 method == keys::world_method::unload ? avis::tests::encode_frame(0, control::unload_request{}) :
                                                        avis::tests::encode_frame(0, control::disconnect_request{}),
+                call_timeout);
+        }
+
+        // A host's registration, sent from the Workbench's session (any session may query the keys)
+        avis::network::protocol::world_host::register_vehicle_reply register_vehicle(const std::string& host) const
+        {
+            return avis::tests::call<avis::network::protocol::world_host::register_vehicle_reply>(
+                session_,
+                rpc(keys::world_method::register_vehicle),
+                avis::network::protocol::world_host::register_vehicle_request{ .host_id = host,
+                                                                               .world_host_api_major =
+                                                                                   avis::network::world_host_api.major,
+                                                                               .contact_mesh = { 1, 2, 3 } },
+                call_timeout);
+        }
+
+        avis::network::protocol::world_host::subscribe_reply subscribe(const std::string& host) const
+        {
+            return avis::tests::call<avis::network::protocol::world_host::subscribe_reply>(
+                session_,
+                rpc(keys::world_method::subscribe),
+                avis::network::protocol::world_host::subscribe_request{ .host_id = host },
                 call_timeout);
         }
 
@@ -894,6 +977,43 @@ TEST_CASE_METHOD(service_fixture, "steps and requests follow 02 §7.1's table", 
     }
 }
 
+TEST_CASE_METHOD(service_fixture, "registrations go to the executor while the World waits for its hosts", "[world]")
+{
+    namespace wh = avis::network::protocol::world_host;
+    start();
+    bind();
+
+    // Connected, no run: refused without asking the executor
+    CHECK(bench.register_vehicle("host-a").status == wh::register_status::not_expected);
+    CHECK(bench.subscribe("host-a").status == wh::subscribe_status::refused);
+    CHECK(executor.registrations == 0);
+
+    // waiting_for_hosts: the executor answers, and the last subscription makes the run ready
+    executor.ready = false;
+    REQUIRE(bench.load().status == control::load_status::ok);
+    CHECK(executor.load_session() == bench.session_id());
+    REQUIRE(service->state() == world_state::waiting_for_hosts);
+    const wh::register_vehicle_reply registered = bench.register_vehicle("host-a");
+    CHECK(registered.status == wh::register_status::ok);
+    CHECK(registered.vehicle_entity == 7);
+    CHECK(executor.registered() == std::vector<std::string>{ "host-a" });
+    CHECK(service->state() == world_state::waiting_for_hosts);
+    CHECK(bench.subscribe("host-a").status == wh::subscribe_status::ok);
+    CHECK(executor.subscriptions == 1);
+    CHECK(service->state() == world_state::ready);
+
+    // Once the run is ready, and after step 0, registration is closed: the executor isn't asked
+    const wh::register_vehicle_reply closed = bench.register_vehicle("host-a");
+    CHECK(closed.status == wh::register_status::not_expected);
+    REQUIRE_FALSE(closed.diagnostics.empty());
+    CHECK_THAT(closed.diagnostics[0].message, ContainsSubstring("registration is closed"));
+    CHECK(bench.step(0).status == control::step_status::ok);
+    CHECK(bench.register_vehicle("host-a").status == wh::register_status::not_expected);
+    CHECK(bench.subscribe("host-a").status == wh::subscribe_status::refused);
+    CHECK(executor.registrations == 1);
+    CHECK(executor.subscriptions == 1);
+}
+
 TEST_CASE_METHOD(service_fixture, "world_status beats every 500 ms during a 3 s step", "[world]")
 {
     start();
@@ -965,7 +1085,7 @@ TEST_CASE_METHOD(service_fixture, "world_status beats every 500 ms during a 3 s 
     CHECK(beats.size() == count);
 }
 
-TEST_CASE_METHOD(avis::tests::network_fixture, "world_root makes the World discoverable", "[world][gpu]")
+TEST_CASE_METHOD(root_network_fixture, "world_root makes the World discoverable", "[world][gpu]")
 {
     open_sessions(0, 0);
     world_root_options options = test_options();

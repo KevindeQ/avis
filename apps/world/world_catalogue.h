@@ -9,6 +9,7 @@
 
 #include <filesystem>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace avis::world
@@ -20,9 +21,26 @@ namespace avis::world
     // The usable packs of a scan, in its order (roots in order, each root's packs by directory name)
     std::vector<network::protocol::world::world_entry> catalogue_of(const world_asset::pack_scan& scan);
 
+    // Where a load finds a world of the catalogue (05 §4): its pack's directory. A load opens the pack again, so it
+    // checks the setup's pinned manifest hash against the pack on disk as it is then.
+    struct world_location
+    {
+        std::string world_id;
+        std::filesystem::path directory;
+    };
+
+    // The usable packs' directories, in the scan's order. A world id found in two roots is served from the first.
+    std::vector<world_location> locations_of(const world_asset::pack_scan& scan);
+
+    struct scanned_worlds
+    {
+        std::vector<network::protocol::world::world_entry> catalogue; // what describe offers
+        std::vector<world_location> locations; // what a load opens
+    };
+
     // Scans `roots` and builds the catalogue, logging on the "world" logger every root that can't be listed and every
     // pack that can't be used, with the reason
-    std::vector<network::protocol::world::world_entry> scan_catalogue(std::span<const std::filesystem::path> roots);
+    scanned_worlds scan_catalogue(std::span<const std::filesystem::path> roots);
 } // namespace avis::world
 
 #endif

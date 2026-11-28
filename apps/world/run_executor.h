@@ -12,9 +12,11 @@
 
 #include "avis/network/protocol/diagnostics.h"
 #include "avis/network/protocol/world/control.h"
+#include "avis/network/protocol/world_host/registration.h"
 
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 namespace avis::world
@@ -37,9 +39,19 @@ namespace avis::world
 
         virtual ~run_executor() = default;
 
-        // Loads a run (02 §5.5, 05 §4), replacing any run there is (a restart begins at step 0 with an empty scene;
-        // the resident tiles stay). On ok the service waits for hosts_ready(); any other status leaves no run.
-        virtual void load(network::protocol::world::load_request request, load_completion done) = 0;
+        // Loads a run (02 §5.5, 05 §4) for the bound session (its id names the run's sensor keys), replacing any
+        // run there is (a restart begins at step 0 with an empty scene; the resident tiles stay). On ok the service
+        // waits for hosts_ready(); any other status leaves no run.
+        virtual void
+            load(std::string session_id, network::protocol::world::load_request request, load_completion done) = 0;
+
+        // A host's registration (02a §3.1, §4.5), while the service is in waiting_for_hosts: synchronous, and short
+        // (a contact mesh of at most contact_mesh_budget triangles, a subscription's validation). The service checks
+        // hosts_ready() after each. Refused once step 0 has run.
+        virtual network::protocol::world_host::register_vehicle_reply
+            register_vehicle(network::protocol::world_host::register_vehicle_request request) = 0;
+        virtual network::protocol::world_host::subscribe_reply
+            subscribe(network::protocol::world_host::subscribe_request request) = 0;
 
         // Executes step k == next_step (05 §3). A completion with ok or end_of_data commits it; any other status is a
         // fault and the step stays half done.

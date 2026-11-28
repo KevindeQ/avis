@@ -3,6 +3,7 @@
 #include "avis/log.h"
 #include "avis/simulation/literals.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace avis::world
@@ -59,7 +60,21 @@ namespace avis::world
         return entries;
     }
 
-    std::vector<protocol::world_entry> scan_catalogue(const std::span<const std::filesystem::path> roots)
+    std::vector<world_location> locations_of(const world_asset::pack_scan& scan)
+    {
+        std::vector<world_location> locations;
+        for (const world_asset::pack_listing& listing : scan.packs)
+        {
+            if (listing.usable() &&
+                std::ranges::find(locations, listing.summary->world_id, &world_location::world_id) == locations.end())
+            {
+                locations.push_back({ .world_id = listing.summary->world_id, .directory = listing.directory });
+            }
+        }
+        return locations;
+    }
+
+    scanned_worlds scan_catalogue(const std::span<const std::filesystem::path> roots)
     {
         const auto log = log::get("world");
         const world_asset::pack_scan scan = world_asset::scan_roots(roots);
@@ -78,6 +93,6 @@ namespace avis::world
                 log->warn("the pack in {} can't be served: {}", utf8(listing.directory), listing.problem->message);
             }
         }
-        return catalogue_of(scan);
+        return { .catalogue = catalogue_of(scan), .locations = locations_of(scan) };
     }
 } // namespace avis::world

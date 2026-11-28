@@ -3,6 +3,7 @@
 #include "avis/log.h"
 #include "avis/network/framing.h"
 #include "avis/network/key_expressions.h"
+#include "avis/network/protocol/world_host/registration.h"
 
 #include <atomic>
 #include <deque>
@@ -18,6 +19,7 @@ namespace avis::world
         namespace keys = network::keys;
         namespace protocol = network::protocol;
         namespace control = network::protocol::world;
+        namespace wh = network::protocol::world_host;
 
         using network::incoming_query;
         using state_kind = protocol::world_state;
@@ -394,10 +396,13 @@ namespace avis::world
         result<void> bind(const std::string& id)
         {
             session_id = id;
-            for (const auto [method, handler] : { std::pair{ keys::world_method::disconnect, &impl::on_disconnect },
-                                                  std::pair{ keys::world_method::load, &impl::on_load },
-                                                  std::pair{ keys::world_method::step, &impl::on_step },
-                                                  std::pair{ keys::world_method::unload, &impl::on_unload } })
+            for (const auto [method, handler] :
+                 { std::pair{ keys::world_method::disconnect, &impl::on_disconnect },
+                   std::pair{ keys::world_method::load, &impl::on_load },
+                   std::pair{ keys::world_method::step, &impl::on_step },
+                   std::pair{ keys::world_method::unload, &impl::on_unload },
+                   std::pair{ keys::world_method::register_vehicle, &impl::on_register_vehicle },
+                   std::pair{ keys::world_method::subscribe, &impl::on_subscribe } })
             {
                 auto declared = declare(keys::session_world_rpc(session_id, description.world_id, method), handler);
                 if (!declared)
@@ -553,6 +558,7 @@ namespace avis::world
             begin_operation(state_kind::loading, 0);
             log->info("loading '{}' with {} hosts", request->scenario_name, request->hosts.size());
             executor.load(
+                session_id,
                 std::move(*request),
                 [gate = gate, this](control::load_reply reply) mutable
                 { gate->post([this, reply = std::move(reply)]() mutable { on_load_done(std::move(reply)); }); });
@@ -583,6 +589,75 @@ namespace avis::world
             {
                 end_operation(state_kind::connected);
             }
+        }
+
+        // ---- A host's registration (02a §3.1, §4.5): open in waiting_for_hosts only. It closes once every host has
+        // subscribed (the run is ready), so it's always closed once step 0 has run.
+
+        std::string registration_closed() const
+        {
+            if (state == state_kind::waiting_for_hosts)
+            {
+                return {};
+            }
+            if (has_run())
+            {
+                return "registration is closed: every host has registered and subscribed";
+            }
+            return "no run is loaded";
+        }
+
+        void on_register_vehicle(incoming_query query)
+        {
+            if (defer_if_busy(query, &impl::on_register_vehicle))
+            {
+                return;
+            }
+            auto request = decode<wh::register_vehicle_request>(query.payload());
+            std::string closed = request ? registration_closed() : "the register_vehicle request doesn't decode";
+            if (!closed.empty())
+            {
+                answer(
+                    query,
+                    wh::register_vehicle_reply{
+                        .status = request ? wh::register_status::not_expected : wh::register_status::invalid_mesh,
+                        .diagnostics = { { .severity = protocol::severity::error, .message = std::move(closed) } } });
+                return;
+            }
+            const std::string host_id = request->host_id;
+            const wh::register_vehicle_reply reply = executor.register_vehicle(std::move(*request));
+            log->info("register_vehicle from {}: status {}", host_id, std::to_underlying(reply.status));
+            on_hosts_changed(); // the state is the new one when the host has its reply
+            answer(query, reply);
+        }
+
+        void on_subscribe(incoming_query query)
+        {
+            if (defer_if_busy(query, &impl::on_subscribe))
+            {
+                return;
+            }
+            auto request = decode<wh::subscribe_request>(query.payload());
+            std::string closed = request ? registration_closed() : "the subscribe request doesn't decode";
+            if (!closed.empty())
+            {
+                answer(
+                    query,
+                    wh::subscribe_reply{
+                        .status = wh::subscribe_status::refused,
+                        .diagnostics = { { .severity = protocol::severity::error, .message = std::move(closed) } } });
+                return;
+            }
+            const std::string host_id = request->host_id;
+            const std::size_t sensors = request->sensors.size();
+            const wh::subscribe_reply reply = executor.subscribe(std::move(*request));
+            log->info(
+                "subscribe from {} with {} sensors: {}",
+                host_id,
+                sensors,
+                reply.status == wh::subscribe_status::ok ? "ok" : "refused");
+            on_hosts_changed(); // the state is the new one when the host has its reply
+            answer(query, reply);
         }
 
         void on_hosts_changed()

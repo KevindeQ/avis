@@ -4,6 +4,7 @@
 #include "avis/runtime.h"
 
 #include <cstddef>
+#include <utility>
 
 namespace avis::tests
 {
@@ -26,6 +27,7 @@ namespace avis::tests
     {
     protected:
         runtime_fixture() : runtime_{ small_runtime_configuration() } {}
+        explicit runtime_fixture(avis::runtime_configuration configuration) : runtime_{ std::move(configuration) } {}
 
         avis::runtime runtime_;
     };

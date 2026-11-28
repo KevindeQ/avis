@@ -1,0 +1,108 @@
+#ifndef AVIS_WORLD_RUN_LOADER_H
+#define AVIS_WORLD_RUN_LOADER_H
+
+// The World's load (docs/design/05-world.md §4 steps 1–5, 02 §5.5, 04 §2.3): from a load request to a loaded run and
+// the reply. It parses and checks the world setup, finds the world and checks its pinned manifest hash, checks the
+// GPU, builds the run frame, opens the world in the store, reads the routes and actors the setup keeps, resolves each
+// host's spawn into its initial state with the ground rule, gives each vehicle its entity id, and computes the step
+// count. Registration and subscriptions (step 6) and the active radius (step 7) are the step executor's.
+//
+// Thread: the step executor's (it waits for tiles through the ground rule).
+
+#include "world/tile_source.h"
+#include "world/world_catalogue.h"
+
+#include "avis/geo/frames.h"
+#include "avis/network/protocol/common_types.h"
+#include "avis/network/protocol/world/control.h"
+#include "avis/simulation/run_files.h"
+#include "avis/world_asset/actors.h"
+#include "avis/world_asset/routes.h"
+#include "avis/world_asset/world_asset_pack.h"
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace avis::world
+{
+    // The hosted vehicles' entity ids (02 §6.1): the World's (source 0), local ids 1 + host index. The World's other
+    // entities (actors, routes, task 19.7) start at first_world_entity_local, past every host index.
+    network::protocol::entity_id vehicle_entity(std::uint8_t host_index) noexcept;
+    inline constexpr std::uint64_t first_world_entity_local = 257;
+
+    // What the load needs of the World besides the request
+    struct load_environment
+    {
+        std::span<const world_location> worlds; // world_catalogue's
+        bool gpu_supported = false; // the RHI's features plus DXR 1.1 (A-87)
+        std::string gpu_missing; // why not, for the message
+    };
+
+    // A host of the run, in host-index order
+    struct run_host
+    {
+        network::protocol::world::load_host request;
+        network::protocol::entity_id vehicle = network::protocol::no_entity;
+        network::protocol::vehicle_state initial_state;
+        std::uint64_t seed = 0; // simulation::host_seed(random_seed, host_id) (14.7)
+    };
+
+    struct loaded_run
+    {
+        simulation::world_setup setup; // as the request gave it
+        world_asset::manifest manifest; // the world's (its pack is the store's)
+        geo::run_frame frame;
+        network::protocol::run_frame protocol_frame; // as the reply gives it
+
+        std::int64_t timestep_ns = 0;
+        std::uint64_t random_seed = 0;
+        std::uint64_t step_count = 0;
+        // The window on the main drive's clock: t = 0 is window_start_ns (04 §2.3)
+        std::int64_t window_start_ns = 0;
+        std::int64_t window_end_ns = 0;
+
+        std::vector<world_asset::route>
+            routes; // the setup's, in its order, in the run frame (drawn ones on the ground)
+        std::optional<world_asset::actor_set> actors; // as the pack has them; task 19.7 places them
+        std::vector<run_host> hosts;
+    };
+
+    struct load_outcome
+    {
+        network::protocol::world::load_reply reply;
+        std::optional<loaded_run> run; // when the reply is ok
+    };
+
+    // The load. The statuses (02 §5.5):
+    // - invalid_setup: a non-positive timestep; a setup that doesn't parse or whose names don't resolve within it (a
+    //   name used twice, a spawn on a route the setup doesn't list); a window in frames (the World doesn't read the
+    //   main drive's reference timeline until task 19.13), or outside the recorded time; a spawn or a drawn route
+    //   point with no ground under it; host ids that aren't unique or host indices that aren't their positions;
+    // - world_not_found: no world of the setup's id, or one with another manifest hash than the pinned one;
+    // - gpu_unsupported: the GPU lacks ray tracing (every load, A-87);
+    // - spawn_not_found, route_not_found: a host's spawn or route that the setup doesn't have, or a pack route the
+    //   world doesn't have;
+    // - load_failed: the pack, its routes or actors, or a tile don't read.
+    // Each problem is a diagnostic with its path ("world.spawns[0].on_route", "hosts[1].spawn"); warnings (a spawn
+    // more than 10 km from the run anchor, the setup's own) come with an ok reply too.
+    //
+    // With the world found, the frame built and the pack's routes and actors read, it opens the world in `residency`
+    // (a restart of the same world in the same frame keeps its tiles) and answers the ground rule through `tiles`.
+    load_outcome load_run(
+        const network::protocol::world::load_request& request,
+        const load_environment& environment,
+        tile_residency& residency,
+        tile_source& tiles);
+
+    // The run frame as the protocol carries it (04a §2.3), with the main drive's epoch as the run's
+    network::protocol::run_frame to_protocol(const geo::run_frame& frame, double epoch);
+
+    // A vehicle frame on the ground: z along the ground normal, x along `heading` projected onto the ground plane
+    // (heading needn't be horizontal or unit; one along the normal gives the run frame's x projected instead)
+    Eigen::Quaterniond orientation_on_ground(const Eigen::Vector3d& heading, const Eigen::Vector3d& normal);
+} // namespace avis::world
+
+#endif

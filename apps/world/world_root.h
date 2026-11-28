@@ -13,8 +13,10 @@
 // Thread: created and destroyed on the main thread, with avis::runtime alive.
 
 #include "world/run_executor.h"
+#include "world/sensors/sensor_model_registry.h"
 #include "world/world_configuration.h"
 #include "world/world_service.h"
+#include "world/world_store.h"
 
 #include "avis/error.h"
 #include "avis/graphics/gpu_completion_thread.h"
@@ -23,6 +25,7 @@
 #include "avis/network/session.h"
 #include "avis/rhi/configuration.h"
 #include "avis/rhi/render_hardware_interface.h"
+#include "avis/scene/assets/asset_cache.h"
 
 #include <filesystem>
 #include <memory>
@@ -77,6 +80,9 @@ namespace avis::world
         // Tests: the Zenoh session's configuration instead of effective_session_configuration (loopback endpoints,
         // no multicast)
         std::optional<network::session_configuration> zenoh;
+        // Where registered vehicle meshes are written for the asset cache (05 §7.1); empty: a directory of the
+        // process under the system's temporary directory, removed at shutdown
+        std::filesystem::path vehicle_mesh_directory;
     };
 
     // <executable directory>/data/shaders/world, where the build deploys the World's shaders
@@ -89,8 +95,9 @@ namespace avis::world
     {
     public:
         // Creates everything in startup order (05 §12): the RHI device on gpu.adapter (or the report of why there's
-        // none), the GPU completion thread, the shader library, the catalogue of worlds.roots, the Zenoh session, then
-        // the service, which makes the World discoverable. Fails, ending the process, when gpu.adapter names no
+        // none), the GPU completion thread, the shader library, the catalogue of worlds.roots, the world store, the
+        // sensor models and the step executor, the Zenoh session, then the service, which makes the World
+        // discoverable. Fails, ending the process, when gpu.adapter names no
         // adapter, when device creation fails for another reason than the capability gate, when the shaders can't be
         // loaded (a missing or broken manifest, a missing blob, a hash mismatch), or when the session can't open.
         static result<std::unique_ptr<world_root>>
@@ -124,6 +131,11 @@ namespace avis::world
             return *service_;
         }
 
+        world_store& store() noexcept
+        {
+            return *store_;
+        }
+
         network::session& session() noexcept
         {
             return *session_;
@@ -134,6 +146,10 @@ namespace avis::world
 
         gpu_report gpu_;
         std::optional<network::session> session_;
+        // The run, destroyed after the service and before what it uses
+        std::unique_ptr<scene::asset_cache> cache_;
+        std::unique_ptr<world_store> store_;
+        sensors::sensor_model_registry sensor_models_;
         std::unique_ptr<run_executor> executor_;
         std::unique_ptr<world_service> service_;
         // Destroyed bottom-up: shaders, then the completion thread, then the device (the destructor idles the GPU

@@ -16,6 +16,18 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	geometry/two_level_bvh.cpp
 	geometry/two_level_bvh.h
 	run_executor.h
+	run_loader.cpp
+	run_loader.h
+	sensors/capture_schedule.cpp
+	sensors/capture_schedule.h
+	sensors/sensor_model_registry.cpp
+	sensors/sensor_model_registry.h
+	step_executor.cpp
+	step_executor.h
+	subscriptions.cpp
+	subscriptions.h
+	vehicle_registration.cpp
+	vehicle_registration.h
 	work_queue.cpp
 	work_queue.h
 	world_catalogue.cpp
