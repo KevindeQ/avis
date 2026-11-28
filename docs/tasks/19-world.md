@@ -115,12 +115,39 @@ flowchart LR
 ## 19.3 Service and state machine
 02 §2, §5.2, §5.4, §5.11, §7.1, 05 §2.1, §10.
 
-- [ ] `world_service.*` on the service thread: opens Zenoh with scouting replies and `autoconnect: []` (02 §2); declares `avis/world/{world_id}` liveliness and the `describe`, `connect` and `asset` queryables; answers `describe` in every state with the catalogue from `world_asset::scan_roots` (task 16.5: worlds with routes, spawns, recorded time, main drive, capabilities), the sensor-model catalogue (19.11), world services and privileged requests, `gpu_report` and `debug_mode`.
-- [ ] `connect` with a session id → `ok` (declares the session-scoped queryables and publishers, watches `avis/{session}/workbench`), `busy` to another session, `version_mismatch` on a different major. `disconnect` and the Workbench's liveliness loss unbind (implicit unload).
-- [ ] 02 §7.1's state machine (`unbound`, `connected`, `loading`, `waiting_for_hosts`, `run { ready, stepping, faulted, ended }`) with **deferred** requests (queued and applied when the executor returns), held step retries (`incoming_query` moved into the service, task 13.4), the cached result of `next_step − 1`, and `out_of_order`, exactly per 02 §7.1's table.
-- [ ] `world_status` every 500 ms while a `load` or `step` runs and once when it ends (02 §5.11), with the phase, elapsed time, `waiting_for[]` from the host coordinator (19.8) and the published counts. Debug mode opens Zenoh with `debug.zenoh_lease` and reports itself in `describe`.
+- [x] `world_service.*` on the service thread: opens Zenoh with scouting replies and `autoconnect: []` (02 §2); declares `avis/world/{world_id}` liveliness and the `describe`, `connect` and `asset` queryables; answers `describe` in every state with the catalogue from `world_asset::scan_roots` (task 16.5: worlds with routes, spawns, recorded time, main drive, capabilities), the sensor-model catalogue (19.11), world services and privileged requests, `gpu_report` and `debug_mode`.
+  - *As implemented:* `world_root` opens the session with `effective_session_configuration` (19.1: `autoconnect: []`, and the debug lease) and starts `world_service::start(session, executor, pool, description)`, the last component it creates and the first it stops. The service declares the liveliness token and the `describe` and `connect` queryables. Their handlers only post to the service thread.
+  - *The service thread* is a `work_queue` (`work_queue.*`): a serial queue on one long-running pool thread, with timed work for the heartbeat. The step executor's and the request threads will use it too.
+  - *`asset` isn't declared yet:* it comes with its handler in 19.14, which reads the tiles.
+  - *`describe`* comes from a `world_description` that `world_root` builds once. `world_catalogue.*` turns `scan_roots`' usable packs into `world_entry`s: the manifest hash as 16 hex digits, the anchor cells and WGS84 box as the extent, and the capabilities. It logs every root and pack it can't use, with the reason.
+  - *The rest of `describe`:* the GPU report, the debug mode with its lease, the build's version (`PACKAGE_VERSION`) and the machine's name. The datum is the default WGS84 one. The sensor models, world services and privileged requests are empty until their registries exist (19.11, 19.14). A world added to a root needs a restart.
+- [x] `connect` with a session id → `ok` (declares the session-scoped queryables and publishers, watches `avis/{session}/workbench`), `busy` to another session, `version_mismatch` on a different major. `disconnect` and the Workbench's liveliness loss unbind (implicit unload).
+  - *As implemented:* `ok` declares the `disconnect`, `load`, `step` and `unload` queryables and the `world_status` publisher (best effort, drop), and watches the Workbench's token. The World–host keys come with 19.6, and the scene publishers with 19.15.
+  - *Reconnecting and stale notices:* a second `connect` from the bound session is `ok` again. A liveliness notice from an earlier session's watch is ignored.
+  - *A garbled request:* a `connect` gets an error reply, a `load` gets `invalid_setup`, and a `step` gets `data_error`, as the fake World does (13.13).
+- [x] 02 §7.1's state machine (`unbound`, `connected`, `loading`, `waiting_for_hosts`, `run { ready, stepping, faulted, ended }`) with **deferred** requests (queued and applied when the executor returns), held step retries (`incoming_query` moved into the service, task 13.4), the cached result of `next_step − 1`, and `out_of_order`, exactly per 02 §7.1's table.
+  - *As implemented:* the service holds no run logic. It drives **`run_executor`** (`run_executor.h`), an interface it owns and the step executor will implement (19.6, 19.9):
+    - `load`, `step`, `resume` (a `host_unresponsive` step's retry), and `replay` (a retry of the last committed step: the executor re-publishes, and the service answers with the cached result) are asynchronous, one at a time;
+    - `unload` is synchronous;
+    - `hosts_ready()` and `progress()` may be read from any thread.
+  - *`waiting_for_hosts` → `ready`:* checked when the load ends (a run with no hosts is ready at once), and when the executor calls `world_service::hosts_changed()`.
+  - *The table:* the deferred requests run in order when the operation ends, stopping at one that starts another. Held retries are answered with the step's result. A replay shows as `stepping`, then returns to `ready` or `ended`. In `faulted`, the step's own retry is the cached result, or a resume after `host_unresponsive`. In `ended`, the last step's retry is a replay, and every `k ≥ step_count` is `end_of_data`.
+  - *Echo:* the service sets `step_index` in a result itself; it doesn't trust the executor's echo.
+  - *A single completion:* a step's completion is its result. The executor publishes the step's messages before it completes, so "step `k + 1` while `k`'s result is out" (the fake's `publish_after_reply`) can't happen.
+  - *Until 19.6:* `world_root` uses a `no_run_executor` that refuses every load with `load_failed` ("this World can't load runs yet (task 19.6)"). The state machine already runs as it will.
+- [x] `world_status` every 500 ms while a `load` or `step` runs and once when it ends (02 §5.11), with the phase, elapsed time, `waiting_for[]` from the host coordinator (19.8) and the published counts. Debug mode opens Zenoh with `debug.zenoh_lease` and reports itself in `describe`.
+  - *As implemented:* a beat at the start of an operation, then every `heartbeat_interval` (`world_service_options`, 500 ms), then once with the new state when it ends. Each beat is timed work on the service thread, so it never races the state. The phase, elapsed time, `waiting_for[]` and the published counts come from `run_executor::progress()`. `step_index` is the step in progress (0 during a load).
 
 **Tests** (`test_world_service.cpp`, `[world]`, loopback, with the executor replaced by a scripted one): describe in every state; connect, `busy`, disconnect, the Workbench's liveliness loss; every row of 02 §7.1's table, including a held retry answered once, deferred `load` during `stepping`, `not_ready` in `waiting_for_hosts`, cached results in `faulted` and `ended`; heartbeats every 500 ms during a 3 s step.
+
+*As implemented: 5 test cases, on `network_fixture`'s loopback sessions with a `scripted_executor` (per-step delays and statuses, a resume status, load delay and status, and counts of what it was asked).*
+- *`describe`:* answered unbound, connected, loading, waiting for hosts and stepping, with the binding, catalogue, GPU and debug mode.
+- *Binding:* `version_mismatch`, `busy` to another session, reconnecting, `disconnect` with its implicit unload, and the Workbench's liveliness loss.
+- *The table, section by section:* `connected`; `not_ready` and a load restarting `waiting_for_hosts`; a failed load; `ready` with the cached retry (the replay's own result ignored) and `out_of_order`; a held retry answered once with one execution; `load`, `unload` and `disconnect` deferred during `stepping`, and requests deferred during `loading`; `faulted` with its cached result, and resumes after `host_unresponsive`; `ended` with `end_of_data` from `step_count` on; `unload`.
+- *Heartbeats:* 6 to 8 beats 350–800 ms apart during a 3 s step, with the executor's phase and `waiting_for`, a last beat in `ready`, and none afterwards.
+- *Discovery:* `world_root` makes the World discoverable on a loopback session (`[world][gpu]`).
+
+*The service tests passed four runs in a row. A manual run of `avis_world.exe` listed the KITTI-360 world it found under `D:/Data/avis/worlds`, became discoverable, and stopped cleanly.*
 
 ## 19.4 World store
 05 §5.1, §5.2, §3 (prefetch).

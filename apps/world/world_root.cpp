@@ -1,6 +1,7 @@
 #include "world/world_root.h"
 
 #include "shader_loading/shader_directory_loading.h"
+#include "world/world_catalogue.h"
 
 #include "avis/log.h"
 #include "avis/rhi/completion_driver.h"
@@ -12,13 +13,82 @@
 #include <format>
 #include <utility>
 
+#ifndef NOMINMAX
+#    define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+
 namespace avis::world
 {
     namespace
     {
         namespace protocol = network::protocol::world;
+        namespace control = network::protocol::world;
 
         constexpr std::string_view deployment_hint = "was the World built and deployed with its shaders?";
+
+#ifndef AVIS_WORLD_VERSION
+#    define AVIS_WORLD_VERSION "unknown"
+#endif
+
+        // Until the step executor exists (tasks 19.6, 19.9): every load is refused, so the service's state machine
+        // runs as it will, and a Workbench sees why
+        class no_run_executor final : public run_executor
+        {
+        public:
+            void load(control::load_request, load_completion done) override
+            {
+                done(
+                    control::load_reply{ .status = control::load_status::load_failed,
+                                         .message = "this World can't load runs yet (task 19.6)" });
+            }
+
+            void step(control::step_request request, step_completion done) override
+            {
+                done(
+                    control::step_result{ .step_index = request.step_index,
+                                          .status = control::step_status::world_fault,
+                                          .fault = { .message = "no run" } });
+            }
+
+            void resume(control::step_request request, step_completion done) override
+            {
+                step(std::move(request), std::move(done));
+            }
+
+            void replay(control::step_request request, step_completion done) override
+            {
+                step(std::move(request), std::move(done));
+            }
+
+            void unload() override {}
+
+            bool hosts_ready() const override
+            {
+                return false;
+            }
+
+            run_progress progress() const override
+            {
+                return {};
+            }
+        };
+
+        // The machine's name, for describe (02 §5.2)
+        std::string computer_name()
+        {
+            wchar_t name[256]{};
+            DWORD length = static_cast<DWORD>(std::size(name));
+            if (!GetComputerNameExW(ComputerNameDnsHostname, name, &length))
+            {
+                return {};
+            }
+            const std::u8string text = std::filesystem::path{ std::wstring_view{ name, length } }.u8string();
+            return std::string{ reinterpret_cast<const char*>(text.data()), text.size() };
+        }
 
         std::string lowercase(std::string_view text)
         {
@@ -250,13 +320,46 @@ namespace avis::world
             "loaded {} shaders from {}",
             root->shaders_->size(),
             reinterpret_cast<const char*>(options.shader_directory.generic_u8string().c_str()));
+
+        // The catalogue of worlds.roots, built once (05 §12)
+        world_description description{
+            .world_id = configuration.world_id,
+            .world_version = AVIS_WORLD_VERSION,
+            .host_name = computer_name(),
+            .worlds = scan_catalogue(configuration.world_roots),
+            .gpu = root->gpu_.to_protocol(),
+            .debug_mode = { .enabled = configuration.debug.enabled,
+                            .lease_ms = configuration.debug.enabled ?
+                                            static_cast<std::uint32_t>(configuration.debug.zenoh_lease.count()) :
+                                            0 },
+        };
+        log->info("{} worlds to offer", description.worlds.size());
+
+        // Zenoh, with scouting replies and autoconnect [] (02 §2), then the service
+        auto session = network::session::open(options.zenoh.value_or(effective_session_configuration(configuration)));
+        if (!session)
+        {
+            return std::unexpected{ std::move(session).error() };
+        }
+        root->session_.emplace(std::move(*session));
+        root->executor_ = std::make_unique<no_run_executor>();
+        auto service =
+            world_service::start(*root->session_, *root->executor_, runtime::thread_pool(), std::move(description));
+        if (!service)
+        {
+            return std::unexpected{ std::move(service).error() };
+        }
+        root->service_ = std::move(*service);
         return root;
     }
 
     world_root::~world_root()
     {
-        // The components' threads stop first (from task 19.3 on). Then the GPU goes idle, so no completion is left
-        // for the completion thread, which stops before the device it drives.
+        // 05 §2.1: the service first, so the World disappears and takes no more requests, then the step executor.
+        // Then the GPU goes idle, so no completion is left for the completion thread, which stops before the device
+        // it drives. The session closes last.
+        service_.reset();
+        executor_.reset();
         if (device_)
         {
             device_->wait_idle();
@@ -264,5 +367,9 @@ namespace avis::world
         completion_thread_.reset();
         shaders_.reset();
         device_.reset();
+        if (session_)
+        {
+            session_->close();
+        }
     }
 } // namespace avis::world

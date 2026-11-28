@@ -7,10 +7,17 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	command_line.h
 	crash_handler.cpp
 	crash_handler.h
+	run_executor.h
+	work_queue.cpp
+	work_queue.h
+	world_catalogue.cpp
+	world_catalogue.h
 	world_configuration.cpp
 	world_configuration.h
 	world_root.cpp
-	world_root.h)
+	world_root.h
+	world_service.cpp
+	world_service.h)
 
 target_compile_features(AVIS_WORLD_COMPONENTS PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
 set_target_properties(AVIS_WORLD_COMPONENTS
@@ -19,6 +26,8 @@ set_target_properties(AVIS_WORLD_COMPONENTS
 		CXX_EXTENSIONS OFF
 		AUTOMOC OFF)
 target_include_directories(AVIS_WORLD_COMPONENTS PUBLIC "${AVIS_SRC_DIR}/apps")
+# describe's world_version (02 §5.2)
+target_compile_definitions(AVIS_WORLD_COMPONENTS PRIVATE AVIS_WORLD_VERSION="${PACKAGE_VERSION}")
 target_link_libraries(AVIS_WORLD_COMPONENTS
 	PUBLIC
 		AVIS_LIB

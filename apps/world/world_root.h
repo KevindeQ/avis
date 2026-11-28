@@ -12,12 +12,15 @@
 //
 // Thread: created and destroyed on the main thread, with avis::runtime alive.
 
+#include "world/run_executor.h"
 #include "world/world_configuration.h"
+#include "world/world_service.h"
 
 #include "avis/error.h"
 #include "avis/graphics/gpu_completion_thread.h"
 #include "avis/graphics/shader_library.h"
 #include "avis/network/protocol/world/discovery.h"
+#include "avis/network/session.h"
 #include "avis/rhi/configuration.h"
 #include "avis/rhi/render_hardware_interface.h"
 
@@ -71,6 +74,9 @@ namespace avis::world
         // Tests: the D3D12 debug layer, and WARP as a fallback for "auto"
         bool debug_layer = false;
         bool allow_software_adapter = false;
+        // Tests: the Zenoh session's configuration instead of effective_session_configuration (loopback endpoints,
+        // no multicast)
+        std::optional<network::session_configuration> zenoh;
     };
 
     // <executable directory>/data/shaders/world, where the build deploys the World's shaders
@@ -82,15 +88,16 @@ namespace avis::world
     class world_root
     {
     public:
-        // Creates everything in startup order: the RHI device on gpu.adapter (or the report of why there's none), the
-        // GPU completion thread, then the shader library. Fails, ending the process (05 §12), when gpu.adapter names
-        // no adapter, when device creation fails for another reason than the capability gate, or when the shaders
-        // can't be loaded (a missing or broken manifest, a missing blob, a hash mismatch).
+        // Creates everything in startup order (05 §12): the RHI device on gpu.adapter (or the report of why there's
+        // none), the GPU completion thread, the shader library, the catalogue of worlds.roots, the Zenoh session, then
+        // the service, which makes the World discoverable. Fails, ending the process, when gpu.adapter names no
+        // adapter, when device creation fails for another reason than the capability gate, when the shaders can't be
+        // loaded (a missing or broken manifest, a missing blob, a hash mismatch), or when the session can't open.
         static result<std::unique_ptr<world_root>>
             create(const world_configuration& configuration, world_root_options options);
 
-        // 05 §2.1's order: the components stop their threads, then the GPU goes idle, then the completion thread
-        // stops, then the device
+        // 05 §2.1's order: the service (the World disappears), the step executor, then the GPU goes idle, the
+        // completion thread stops, the device goes, and the session closes last
         ~world_root();
 
         world_root(const world_root&) = delete;
@@ -112,10 +119,23 @@ namespace avis::world
             return *shaders_;
         }
 
+        world_service& service() noexcept
+        {
+            return *service_;
+        }
+
+        network::session& session() noexcept
+        {
+            return *session_;
+        }
+
     private:
         world_root() = default;
 
         gpu_report gpu_;
+        std::optional<network::session> session_;
+        std::unique_ptr<run_executor> executor_;
+        std::unique_ptr<world_service> service_;
         // Destroyed bottom-up: shaders, then the completion thread, then the device (the destructor idles the GPU
         // first)
         std::unique_ptr<rhi::render_hardware_interface> device_;
