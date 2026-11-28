@@ -349,7 +349,7 @@ namespace avis::world
                             std::format("the world has no route '{}'", from_pack->name));
                         continue;
                     }
-                    run.routes.push_back(world_asset::to_run_frame(*route, frame));
+                    run.routes.push_back(make_run_route(*route, frame, first_world_entity_local + i));
                     continue;
                 }
                 const auto& drawn = std::get<simulation::drawn_route>(setup.routes[i]);
@@ -380,8 +380,9 @@ namespace avis::world
                 {
                     report.fail(load_status::invalid_setup, path + ".points", "a route needs at least two points");
                 }
-                run.routes.push_back(std::move(route));
+                run.routes.push_back(make_run_route(std::move(route), frame, first_world_entity_local + i, true));
             }
+            run.next_entity_local = first_world_entity_local + setup.routes.size();
             return !report.failed;
         }
 
@@ -416,21 +417,22 @@ namespace avis::world
 
             if (const auto* on_route = std::get_if<simulation::route_spawn>(&spawn.placement))
             {
-                const auto route = std::ranges::find(run.routes, on_route->route, &world_asset::route::name);
-                if (route == run.routes.end())
+                const run_route* route = find_route(run.routes, on_route->route);
+                if (route == nullptr)
                 {
                     return std::nullopt; // reported with the route
                 }
-                const double length = world_asset::route_length(*route);
+                const double length = route->length_m;
                 if (on_route->at > length)
                 {
                     report.fail(
                         load_status::invalid_setup,
                         path + ".at",
-                        std::format("{} m is past the end of '{}', {} m long", on_route->at, route->name, length));
+                        std::format(
+                            "{} m is past the end of '{}', {} m long", on_route->at, route->route.name, length));
                     return std::nullopt;
                 }
-                const world_asset::route_point point = world_asset::route_point_at(*route, on_route->at);
+                const world_asset::route_point point = world_asset::route_point_at(route->route, on_route->at);
                 auto ground = geometry::ground_rule{ tiles }.answer(point.position);
                 if (!ground)
                 {
@@ -459,7 +461,101 @@ namespace avis::world
             const double yaw = pose.yaw.radians();
             return pose_on_ground(*ground, { pose.x, pose.y }, { std::cos(yaw), std::sin(yaw), 0.0 });
         }
+
+        // ---- Actors (05 §6.1, 04 §2.3)
+
+        // The setup's added actors: a stationary box standing upright at its yaw, its pose the bottom's centre, so the
+        // box's centre is half its height above it. Without a height it stands on the topmost ground; with one, the
+        // ground rule there gives its height offset (none without ground).
+        std::vector<placed_actor> place_added_actors(
+            const simulation::world_setup& setup,
+            tile_source& tiles,
+            const scene::aabb& bounds,
+            load_report& report,
+            const world_asset::class_table& classes = world_asset::avis_class_table())
+        {
+            std::vector<placed_actor> placed;
+            for (std::size_t i = 0; i < setup.actors.added.size(); ++i)
+            {
+                const simulation::added_actor& added = setup.actors.added[i];
+                const std::string path = std::format("world.actors.added[{}]", i);
+                const world_asset::class_info* info = classes.find(added.class_name);
+                if (info == nullptr)
+                {
+                    report.fail(
+                        load_status::invalid_setup,
+                        path + ".class",
+                        std::format("the class table has no class '{}'", added.class_name));
+                    continue;
+                }
+                if (std::ranges::any_of(added.extent, [](const double e) { return !(e > 0.0) || !std::isfinite(e); }))
+                {
+                    report.fail(load_status::invalid_setup, path + ".extent", "every extent must be positive");
+                    continue;
+                }
+                const simulation::setup_pose& pose = added.pose;
+                double bottom = 0.0;
+                double height_offset = 0.0;
+                if (pose.z)
+                {
+                    bottom = *pose.z;
+                    auto ground = geometry::ground_rule{ tiles }.answer(Eigen::Vector3d{ pose.x, pose.y, bottom });
+                    if (!ground)
+                    {
+                        report.fail(load_status::load_failed, path, ground.error().message);
+                        continue;
+                    }
+                    if (!ground->no_ground)
+                    {
+                        height_offset = bottom - ground->height;
+                    }
+                }
+                else
+                {
+                    auto ground = topmost_ground(tiles, bounds, pose.x, pose.y);
+                    if (!ground)
+                    {
+                        report.fail(load_status::load_failed, path, ground.error().message);
+                        continue;
+                    }
+                    if (ground->no_ground)
+                    {
+                        report.fail(
+                            load_status::invalid_setup,
+                            path + ".pose",
+                            std::format("there's no ground under the actor at ({}, {})", pose.x, pose.y));
+                        continue;
+                    }
+                    bottom = ground->height;
+                }
+                const Eigen::Vector3f extent{ static_cast<float>(added.extent[0]),
+                                              static_cast<float>(added.extent[1]),
+                                              static_cast<float>(added.extent[2]) };
+                placed.push_back(
+                    { .actor_class = info->id,
+                      .extent = extent,
+                      .pose = { .translation = { pose.x, pose.y, bottom + 0.5 * added.extent[2] },
+                                .rotation = Eigen::Quaterniond{ Eigen::AngleAxisd{ pose.yaw.radians(),
+                                                                                   Eigen::Vector3d::UnitZ() } } },
+                      .height_offset_m = static_cast<float>(height_offset) });
+            }
+            return placed;
+        }
     } // namespace
+
+    const run_route* loaded_run::assigned_route(const std::size_t index) const noexcept
+    {
+        if (index >= hosts.size() || !hosts[index].request.route)
+        {
+            return nullptr;
+        }
+        return find_route(routes, *hosts[index].request.route);
+    }
+
+    control::step_status completed_step_status(const std::uint64_t step, const std::uint64_t step_count) noexcept
+    {
+        return step + 1 >= step_count ? control::step_status::end_of_data : control::step_status::ok;
+    }
 
     protocol::entity_id vehicle_entity(const std::uint8_t host_index) noexcept
     {
@@ -598,6 +694,7 @@ namespace avis::world
 
         // 4. The actors, then the world in the store in that frame (a restart keeps its tiles), and the routes on it
         const world_asset::manifest& manifest = run.manifest;
+        std::optional<world_asset::actor_set> world_actors;
         if (manifest.has(world_asset::pack_capability::recorded_actors) ||
             manifest.has(world_asset::pack_capability::stationary_actors))
         {
@@ -607,7 +704,7 @@ namespace avis::world
                 report.fail(load_status::load_failed, "world.actors", actors.error().message);
                 return std::move(report).finish();
             }
-            run.actors = std::move(*actors);
+            world_actors = std::move(*actors);
         }
         const scene::aabb bounds = world_asset::world_bounds(*pack, run.frame);
         residency.open(std::move(*pack), run.frame);
@@ -615,6 +712,21 @@ namespace avis::world
         {
             return std::move(report).finish();
         }
+
+        // The actors: the world's as the setup keeps them, on the run's clock, and the setup's added ones
+        const std::vector<placed_actor> added = place_added_actors(setup, tiles, bounds, report);
+        if (report.failed)
+        {
+            return std::move(report).finish();
+        }
+        run.actors = actor_track_player{ world_actors ? &*world_actors : nullptr,
+                                         added,
+                                         run.frame,
+                                         { .recorded = setup.actors.recorded,
+                                           .stationary = setup.actors.stationary == simulation::stationary_actors::keep,
+                                           .window_start_ns = run.window_start_ns,
+                                           .first_entity_local = run.next_entity_local } };
+        run.next_entity_local = run.actors.next_entity_local();
 
         // 5. Each host's spawn as its initial state, and its vehicle's entity id
         std::map<std::string, protocol::pose, std::less<>> spawned;
@@ -645,6 +757,7 @@ namespace avis::world
             run.hosts.push_back(
                 { .request = host,
                   .vehicle = vehicle_entity(host.host_index),
+                  .group = run.groups.add(host.visibility_group.empty() ? "shared" : host.visibility_group),
                   .initial_state = { .simulation_time_ns = 0, .pose = found->second },
                   .seed = simulation::host_seed(request.random_seed, host.host_id) });
         }

@@ -167,6 +167,7 @@ Bottom-level structures per resident tile (built once at load), per actor box sh
 ### 6.1 Actors
 - **Recorded actors** move along their tracks: position interpolated linearly, orientation with slerp, at `t_k`; never snapped to the mesh (D-225). They exist from their first to their last track sample and disappear after it. They don't react to hosted vehicles.
 - **Stationary actors** keep their one recorded pose. The world setup keeps them (default), leaves them out, or replaces them ([04 §2.3](04-scenario-and-dataset.md#23-world-setup)).
+- **Added actors** (the world setup's) are stationary boxes standing upright at their yaw. Their pose is the box's bottom centre, as a spawn's is the vehicle's ground point; without a height they stand on the topmost ground, and with one the `ground` rule below gives their height offset.
 - Each actor is an entity of category `actor` under the World's `actors` group ([02 §6.2](02-communication.md#62-entity_update)) with a box display and its class; the measured height offset is an inspector property (`actor.height_offset`).
 
 ### 6.2 Routes and spawns

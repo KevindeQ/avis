@@ -249,6 +249,7 @@ target_sources(AVIS_TESTS
 		world/test_world_bvh.cpp
 		world/test_world_configuration.cpp
 		world/test_world_ground.cpp
+		world/test_world_actors.cpp
 		world/test_world_load.cpp
 		world/test_world_service.cpp
 		world/test_world_store.cpp)

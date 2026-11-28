@@ -3,6 +3,8 @@
 # so the components are tested without the process. Sources include each other as "world/<file>.h" from apps/, so
 # their names can't collide with the Workbench's.
 add_library(AVIS_WORLD_COMPONENTS OBJECT
+	actors.cpp
+	actors.h
 	command_line.cpp
 	command_line.h
 	crash_handler.cpp
@@ -18,6 +20,8 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	run_executor.h
 	run_loader.cpp
 	run_loader.h
+	routes.cpp
+	routes.h
 	sensors/capture_schedule.cpp
 	sensors/capture_schedule.h
 	sensors/sensor_model_registry.cpp
@@ -28,6 +32,7 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	subscriptions.h
 	vehicle_registration.cpp
 	vehicle_registration.h
+	visibility.h
 	work_queue.cpp
 	work_queue.h
 	world_catalogue.cpp

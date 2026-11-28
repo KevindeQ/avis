@@ -9,7 +9,10 @@
 //
 // Thread: the step executor's (it waits for tiles through the ground rule).
 
+#include "world/actors.h"
+#include "world/routes.h"
 #include "world/tile_source.h"
+#include "world/visibility.h"
 #include "world/world_catalogue.h"
 
 #include "avis/geo/frames.h"
@@ -29,7 +32,8 @@
 namespace avis::world
 {
     // The hosted vehicles' entity ids (02 §6.1): the World's (source 0), local ids 1 + host index. The World's other
-    // entities (actors, routes, task 19.7) start at first_world_entity_local, past every host index.
+    // entities start at first_world_entity_local, past every host index: the routes in the setup's order, then the
+    // actors group and the actors (actor_track_player), then loaded_run::next_entity_local onwards.
     network::protocol::entity_id vehicle_entity(std::uint8_t host_index) noexcept;
     inline constexpr std::uint64_t first_world_entity_local = 257;
 
@@ -46,6 +50,7 @@ namespace avis::world
     {
         network::protocol::world::load_host request;
         network::protocol::entity_id vehicle = network::protocol::no_entity;
+        visibility_group group; // the request's visibility_group ("shared" when empty, 05 §6.3)
         network::protocol::vehicle_state initial_state;
         std::uint64_t seed = 0; // simulation::host_seed(random_seed, host_id) (14.7)
     };
@@ -64,11 +69,19 @@ namespace avis::world
         std::int64_t window_start_ns = 0;
         std::int64_t window_end_ns = 0;
 
-        std::vector<world_asset::route>
-            routes; // the setup's, in its order, in the run frame (drawn ones on the ground)
-        std::optional<world_asset::actor_set> actors; // as the pack has them; task 19.7 places them
+        std::vector<run_route> routes; // the setup's, in its order, in the run frame (drawn ones on the ground)
+        actor_track_player actors; // on the run's clock, in the run frame
+        visibility_groups groups; // the hosts' groups, in the order they first appear
         std::vector<run_host> hosts;
+        std::uint64_t next_entity_local = first_world_entity_local; // the World's next free local entity id
+
+        // The route the scenario assigned host `index`, or nullptr
+        const run_route* assigned_route(std::size_t index) const noexcept;
     };
+
+    // How a step's completion ends (05 §6.4, 02 §7.2 rule 6): the last step, step_count − 1, is end_of_data once its
+    // content is complete; every step before it is ok
+    network::protocol::world::step_status completed_step_status(std::uint64_t step, std::uint64_t step_count) noexcept;
 
     struct load_outcome
     {
@@ -79,8 +92,10 @@ namespace avis::world
     // The load. The statuses (02 §5.5):
     // - invalid_setup: a non-positive timestep; a setup that doesn't parse or whose names don't resolve within it (a
     //   name used twice, a spawn on a route the setup doesn't list); a window in frames (the World doesn't read the
-    //   main drive's reference timeline until task 19.13), or outside the recorded time; a spawn or a drawn route
-    //   point with no ground under it; host ids that aren't unique or host indices that aren't their positions;
+    //   main drive's reference timeline until task 19.13), or outside the recorded time; a spawn, a drawn route point
+    //   or an added actor without a height with no ground under it; an added actor of a class the class table doesn't
+    //   have, or with an extent that isn't positive; host ids that aren't unique or host indices that aren't their
+    //   positions;
     // - world_not_found: no world of the setup's id, or one with another manifest hash than the pinned one;
     // - gpu_unsupported: the GPU lacks ray tracing (every load, A-87);
     // - spawn_not_found, route_not_found: a host's spawn or route that the setup doesn't have, or a pack route the
