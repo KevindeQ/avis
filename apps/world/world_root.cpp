@@ -1,0 +1,268 @@
+#include "world/world_root.h"
+
+#include "shader_loading/shader_directory_loading.h"
+
+#include "avis/log.h"
+#include "avis/rhi/completion_driver.h"
+#include "avis/rhi/error.h"
+#include "avis/runtime.h"
+
+#include <algorithm>
+#include <charconv>
+#include <format>
+#include <utility>
+
+namespace avis::world
+{
+    namespace
+    {
+        namespace protocol = network::protocol::world;
+
+        constexpr std::string_view deployment_hint = "was the World built and deployed with its shaders?";
+
+        std::string lowercase(std::string_view text)
+        {
+            std::string folded{ text };
+            std::ranges::transform(
+                folded,
+                folded.begin(),
+                [](const char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+            return folded;
+        }
+
+        std::string luid_text(const rhi::adapter_luid luid)
+        {
+            return std::format("{:08X}:{:08X}", static_cast<std::uint32_t>(luid.high), luid.low);
+        }
+
+        // "<high>:<low>", each 1 to 8 hexadecimal digits
+        std::optional<rhi::adapter_luid> parse_luid(const std::string_view text)
+        {
+            const auto colon = text.find(':');
+            if (colon == std::string_view::npos || colon == 0 || colon > 8 || text.size() - colon - 1 == 0 ||
+                text.size() - colon - 1 > 8)
+            {
+                return std::nullopt;
+            }
+            const auto parse_part = [](const std::string_view part) -> std::optional<std::uint32_t>
+            {
+                std::uint32_t value = 0;
+                const auto [end, status] = std::from_chars(part.data(), part.data() + part.size(), value, 16);
+                if (status != std::errc{} || end != part.data() + part.size())
+                {
+                    return std::nullopt;
+                }
+                return value;
+            };
+            const auto high = parse_part(text.substr(0, colon));
+            const auto low = parse_part(text.substr(colon + 1));
+            if (!high || !low)
+            {
+                return std::nullopt;
+            }
+            return rhi::adapter_luid{ .low = *low, .high = static_cast<std::int32_t>(*high) };
+        }
+
+        std::string adapter_list(const std::span<const rhi::adapter_description> adapters)
+        {
+            if (adapters.empty())
+            {
+                return "there are none";
+            }
+            std::string list = "there are";
+            for (const rhi::adapter_description& adapter : adapters)
+            {
+                list += std::format(
+                    "{} '{}' ({}{})",
+                    &adapter == adapters.data() ? "" : ",",
+                    adapter.name,
+                    luid_text(adapter.luid),
+                    adapter.software_adapter ? ", software" : "");
+            }
+            return list;
+        }
+    } // namespace
+
+    protocol::gpu_info gpu_report::to_protocol() const
+    {
+        return { .adapter_name = adapter_name, .features = features };
+    }
+
+    gpu_report make_gpu_report(const rhi::hardware_capabilities& capabilities)
+    {
+        gpu_report report;
+        report.adapter_name = capabilities.adapter_name;
+        report.features = protocol::gpu_features::shader_model_6_6 | protocol::gpu_features::bindless_tier_3 |
+                          protocol::gpu_features::enhanced_barriers;
+        if (capabilities.raytracing == rhi::raytracing_tier::tier_1_1)
+        {
+            report.features = report.features | protocol::gpu_features::raytracing_1_1;
+        }
+        else
+        {
+            report.missing.push_back(
+                std::format(
+                    "DXR 1.1 (ray tracing tier 1.1): the adapter has {}", rhi::to_string(capabilities.raytracing)));
+        }
+        return report;
+    }
+
+    gpu_report make_gpu_report(const error& creation_failure)
+    {
+        gpu_report report;
+        report.missing.push_back(
+            std::format(
+                "a Direct3D 12 adapter with shader model 6.6, resource binding tier 3 and enhanced barriers: {}",
+                creation_failure.message));
+        return report;
+    }
+
+    result<rhi::adapter_configuration>
+        resolve_adapter(const std::string_view setting, const std::span<const rhi::adapter_description> adapters)
+    {
+        if (setting == gpu_settings::automatic_adapter)
+        {
+            return rhi::adapter_configuration{ .preference = rhi::adapter_preference::prefer_raytracing };
+        }
+
+        const auto chosen = [](const rhi::adapter_description& adapter)
+        {
+            return rhi::adapter_configuration{ .adapter = adapter.luid,
+                                               .allow_software_adapter = adapter.software_adapter };
+        };
+        if (const auto luid = parse_luid(setting))
+        {
+            const auto found = std::ranges::find(adapters, *luid, &rhi::adapter_description::luid);
+            if (found == adapters.end())
+            {
+                return std::unexpected{ make_error(
+                    generic_error_kind::invalid_configuration,
+                    std::format("gpu.adapter: no adapter has the LUID {}; {}", setting, adapter_list(adapters))) };
+            }
+            return chosen(*found);
+        }
+
+        const std::string wanted = lowercase(setting);
+        const auto found = std::ranges::find_if(
+            adapters,
+            [&](const rhi::adapter_description& adapter) { return lowercase(adapter.name).contains(wanted); });
+        if (found == adapters.end())
+        {
+            return std::unexpected{ make_error(
+                generic_error_kind::invalid_configuration,
+                std::format("gpu.adapter: no adapter's name contains '{}'; {}", setting, adapter_list(adapters))) };
+        }
+        return chosen(*found);
+    }
+
+    std::filesystem::path default_shader_directory(const std::filesystem::path& executable_directory)
+    {
+        return executable_directory / "data" / "shaders" / "world";
+    }
+
+    result<std::unique_ptr<world_root>>
+        world_root::create(const world_configuration& configuration, world_root_options options)
+    {
+        const auto log = log::get("world");
+        std::unique_ptr<world_root> root{ new world_root };
+
+        // The RHI device on gpu.adapter, without require_raytracing (19 §1)
+        rhi::render_hardware_interface_configuration device_configuration;
+        device_configuration.debug.debug_layer = options.debug_layer;
+        if (configuration.gpu.adapter == gpu_settings::automatic_adapter)
+        {
+            device_configuration.adapter.preference = rhi::adapter_preference::prefer_raytracing;
+        }
+        else
+        {
+            auto adapters = rhi::enumerate_adapters(true);
+            if (!adapters)
+            {
+                return std::unexpected{ std::move(adapters).error() };
+            }
+            auto adapter = resolve_adapter(configuration.gpu.adapter, *adapters);
+            if (!adapter)
+            {
+                return std::unexpected{ std::move(adapter).error() };
+            }
+            device_configuration.adapter = *adapter;
+        }
+        device_configuration.adapter.allow_software_adapter =
+            device_configuration.adapter.allow_software_adapter || options.allow_software_adapter;
+
+        auto device = rhi::render_hardware_interface::create(device_configuration);
+        if (device)
+        {
+            root->device_ = std::move(*device);
+            root->gpu_ = make_gpu_report(root->device_->capabilities());
+            const rhi::hardware_capabilities& capabilities = root->device_->capabilities();
+            log->info(
+                "GPU: {} ({}, driver {}), ray tracing {}",
+                capabilities.adapter_name,
+                luid_text(capabilities.luid),
+                rhi::driver_version_string(capabilities.driver_version),
+                rhi::to_string(capabilities.raytracing));
+        }
+        else if (
+            rhi::is_error(device.error(), rhi::error_kind::unsupported_hardware) ||
+            rhi::is_error(device.error(), rhi::error_kind::adapter_not_found))
+        {
+            // No adapter passed the capability gate: the World still starts, and says why (01 §6.3)
+            root->gpu_ = make_gpu_report(device.error());
+        }
+        else
+        {
+            return std::unexpected{ std::move(device).error() };
+        }
+        for (const std::string& missing : root->gpu_.missing)
+        {
+            log->warn("the GPU lacks {}; every load will be refused with gpu_unsupported", missing);
+        }
+
+        // The GPU completion thread drives the RHI's completions in a headless process (09 §5.2)
+        if (root->device_)
+        {
+            auto thread = graphics::gpu_completion_thread::create(
+                runtime::thread_pool(), rhi::completion_driver{ *root->device_ });
+            if (!thread)
+            {
+                return std::unexpected{ std::move(thread).error() };
+            }
+            root->completion_thread_ = std::move(*thread);
+        }
+
+        // The shaders, at startup (05 §12). They need no device: a World without a GPU loads them too, so a broken
+        // deployment shows on every machine.
+        if (options.shader_directory.empty())
+        {
+            return std::unexpected{
+                make_error(generic_error_kind::logic_error, "world_root: no shader directory given"),
+            };
+        }
+        auto shaders = shader_loading::load_shader_directory_now(
+            runtime::io_context(), options.shader_directory, deployment_hint, shader_loading_step);
+        if (!shaders)
+        {
+            return std::unexpected{ std::move(shaders).error() };
+        }
+        root->shaders_.emplace(std::move(*shaders));
+        log->info(
+            "loaded {} shaders from {}",
+            root->shaders_->size(),
+            reinterpret_cast<const char*>(options.shader_directory.generic_u8string().c_str()));
+        return root;
+    }
+
+    world_root::~world_root()
+    {
+        // The components' threads stop first (from task 19.3 on). Then the GPU goes idle, so no completion is left
+        // for the completion thread, which stops before the device it drives.
+        if (device_)
+        {
+            device_->wait_idle();
+        }
+        completion_thread_.reset();
+        shaders_.reset();
+        device_.reset();
+    }
+} // namespace avis::world

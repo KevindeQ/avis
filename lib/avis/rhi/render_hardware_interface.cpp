@@ -1,5 +1,8 @@
 #include "avis/rhi/render_hardware_interface.h"
 
+#include "avis/rhi/d3d12/adapter_selector.h"
+#include "avis/rhi/d3d12/check.h"
+#include "avis/rhi/d3d12/com_ptr.h"
 #include "avis/rhi/d3d12/device.h"
 #include "avis/rhi/d3d12/device_state.h"
 #include "avis/rhi/error.h"
@@ -78,6 +81,36 @@ namespace avis::rhi
             return std::unexpected(std::move(state.error()));
         }
         return std::unique_ptr<render_hardware_interface>{ new render_hardware_interface{ std::move(*state) } };
+    }
+
+    result<std::vector<adapter_description>> enumerate_adapters(const bool include_software)
+    {
+        com_ptr<d3d12::factory_interface> factory;
+        if (auto created = d3d12::check(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)), "CreateDXGIFactory2"); !created)
+        {
+            return std::unexpected(std::move(created.error()));
+        }
+        const d3d12::adapter_selector selector{ *factory.get(), { .allow_software_adapter = include_software } };
+        auto candidates = selector.enumerate();
+        if (!candidates)
+        {
+            return std::unexpected(std::move(candidates.error()));
+        }
+        std::vector<adapter_description> adapters;
+        adapters.reserve(candidates->size());
+        for (const d3d12::adapter_candidate& candidate : *candidates)
+        {
+            adapters.push_back(
+                {
+                    .name = candidate.name,
+                    .luid = candidate.luid,
+                    .vendor_id = candidate.vendor_id,
+                    .device_id = candidate.device_id,
+                    .dedicated_video_memory = candidate.dedicated_video_memory,
+                    .software_adapter = candidate.software,
+                });
+        }
+        return adapters;
     }
 
     std::string_view to_string(const raytracing_tier tier) noexcept

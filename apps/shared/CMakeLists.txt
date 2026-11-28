@@ -7,8 +7,11 @@ add_library(AVIS_YAML_READING STATIC
 	yaml_reading/yaml_reading.cpp
 	yaml_reading/yaml_reading.h)
 
-# The shader manifest parser (12 §10): the Workbench reads the renderer's manifest with it, the World its lidar shaders'
+# The shader manifest parser and the shader directory load (12 §10): the Workbench loads the renderer's shaders with
+# them, the World its own
 add_library(AVIS_SHADER_LOADING STATIC
+	shader_loading/shader_directory_loading.cpp
+	shader_loading/shader_directory_loading.h
 	shader_loading/shader_manifest_parser.cpp
 	shader_loading/shader_manifest_parser.h)
 

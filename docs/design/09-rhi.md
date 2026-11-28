@@ -648,6 +648,8 @@ Optional capabilities are recorded in `hardware_capabilities` (§4.2): `raytraci
 
 The `adapter_selector` (§20.3.2) tries the candidates in this order and keeps every candidate's rejection reason for the failure message.
 
+`rhi::enumerate_adapters(include_software)` lists the candidates of step 2 (and WARP with `include_software`) as `adapter_description`s (name, LUID, ids, memory, software), without creating a device. An application picks a LUID from it before `create`, for example the World's `gpu.adapter` given by name (task 19.2).
+
 With `adapter_preference::prefer_raytracing` (the World's `gpu.adapter: auto`, [19 §1](19-rhi-ray-tracing.md#1-principles)) and no LUID, the selector takes the first candidate that passes with ray tracing tier 1.1, and only if none has it the first that passes. A candidate that passes without the tier isn't a rejection. The info log names the chosen adapter with its tier.
 
 ### 4.6 COM object lifetime

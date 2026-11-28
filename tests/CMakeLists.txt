@@ -246,7 +246,8 @@ target_sources(AVIS_TESTS
 		world_asset/test_world_asset_manifest.cpp
 		world_asset/test_world_asset_payload.cpp
 		world_asset/test_world_asset_tiles.cpp
-		world/test_world_configuration.cpp)
+		world/test_world_configuration.cpp
+		world/test_world_service.cpp)
 
 # RHI test shaders (docs/tasks/06-rhi.md §6.8): compiled at build time into headers with the bytecode as byte arrays,
 # so the tests need no shader library. Generated, never checked in, rebuilt when the HLSL changes.
@@ -302,6 +303,12 @@ get_target_property(AVIS_TEST_RENDERER_SHADER_DIRECTORY AVIS_WORKBENCH_RENDERING
 target_compile_definitions(AVIS_TESTS
 	PRIVATE
 		AVIS_TEST_RENDERER_SHADER_DIRECTORY="${AVIS_TEST_RENDERER_SHADER_DIRECTORY}")
+
+# The World's tests create a world_root on its built shaders (docs/tasks/19-world.md §19.2)
+get_target_property(AVIS_TEST_WORLD_SHADER_DIRECTORY AVIS_WORLD_COMPONENTS AVIS_SHADER_OUTPUT_DIRECTORY)
+target_compile_definitions(AVIS_TESTS
+	PRIVATE
+		AVIS_TEST_WORLD_SHADER_DIRECTORY="${AVIS_TEST_WORLD_SHADER_DIRECTORY}")
 
 # The label tests load the checked-in font atlas (docs/tasks/12-workbench.md §12.10)
 target_compile_definitions(AVIS_TESTS

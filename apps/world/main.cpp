@@ -1,13 +1,14 @@
 // The World application (docs/design/05-world.md): a headless console process that owns the simulation. main() reads
 // the command line and world.yaml, installs the crash handler, starts avis::runtime with console and file logging,
-// and waits for Ctrl+C or a stop event; then it shuts down in 05 §2.1's order. The composition root (world_root,
-// task 19.2) and the service (19.3) come between the start and the wait.
+// creates the composition root (world_root: the GPU, its completion thread, the shaders and the components), and waits
+// for Ctrl+C or a stop event; then it shuts down in 05 §2.1's order.
 //
 // Exit codes: 0 after a requested stop, 1 for a startup error, 2 for a command-line error.
 
 #include "world/command_line.h"
 #include "world/crash_handler.h"
 #include "world/world_configuration.h"
+#include "world/world_root.h"
 
 #include "avis/io/error.h"
 #include "avis/log.h"
@@ -196,12 +197,27 @@ int wmain(const int argc, wchar_t* argv[])
         log->warn("--record-hashes {}: not recorded yet (task 19.16)", utf8(*options->record_hashes));
     }
 
+    // The GPU, the shaders and the components (05 §2.2). A missing or broken shader manifest ends the process
+    // (05 §12); a GPU without the World's features doesn't (01 §6.3).
+    auto root =
+        world::world_root::create(configuration, { .shader_directory = world::default_shader_directory(directory) });
+    if (!root)
+    {
+        log->critical("startup failed: {}", root.error().message);
+        if (!configuration.runtime.logging.console)
+        {
+            print_error(root.error().message);
+        }
+        return 1;
+    }
+
     log->info("World '{}' running; Ctrl+C stops it", configuration.world_id);
     WaitForSingleObject(stop_event, INFINITE);
 
-    // 05 §2.1: the service, the step executor, the request threads and the IO threads stop first, then the GPU goes
-    // idle and its completion thread stops (world_root, task 19.2); then the runtime
+    // 05 §2.1: the components stop their threads, then the GPU goes idle and its completion thread stops, then the
+    // device (world_root's destructor); then the runtime
     log->info("World '{}' stopping", configuration.world_id);
+    root->reset();
     runtime.reset();
 
     SetEvent(stopped_event);

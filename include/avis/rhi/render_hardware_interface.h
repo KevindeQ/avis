@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace avis::rhi
 {
@@ -50,6 +51,23 @@ namespace avis::rhi
         std::uint64_t timestamp_frequency = 0; // graphics queue ticks per second; per queue: queue::timestamp_frequency
         rhi::raytracing_tier raytracing = rhi::raytracing_tier::none; // D3D12_OPTIONS5::RaytracingTier
     };
+
+    // An adapter as DXGI lists it, before any device is created (§4.5)
+    struct adapter_description
+    {
+        std::string name; // UTF-8, from DXGI_ADAPTER_DESC3
+        adapter_luid luid;
+        std::uint32_t vendor_id = 0;
+        std::uint32_t device_id = 0;
+        std::uint64_t dedicated_video_memory = 0;
+        bool software_adapter = false; // WARP
+    };
+
+    // The adapters adapter selection would try without a LUID (§4.5): the hardware adapters in DXGI's
+    // high-performance order, then WARP when `include_software`. Creates no device, so an application can choose a
+    // LUID by name before create (the World's gpu.adapter, 05 §12). Fails with the DXGI error when the factory can't
+    // be created. Any thread.
+    result<std::vector<adapter_description>> enumerate_adapters(bool include_software = false);
 
     // Local (dedicated) video memory, from IDXGIAdapter3::QueryVideoMemoryInfo
     struct memory_budget

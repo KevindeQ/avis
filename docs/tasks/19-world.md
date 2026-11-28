@@ -88,11 +88,29 @@ flowchart LR
 ## 19.2 `world_root`, RHI and shaders
 05 §2.2, §12, 19 §1, 01 §6.3.
 
-- [ ] `world_root.*`: the composition root. Creates the RHI device on `gpu.adapter` (`auto` prefers a DXR 1.1 adapter, task 17.1), **without** `require_raytracing`, reads `raytracing_tier`, and keeps a `gpu_report { adapter_name; features_ok; missing[] }` for `describe` (02 §5.2). Creates the views each component takes, the `graphics::gpu_completion_thread`, and every component of 05 §2.2.
-- [ ] Shader loading: the lidar shaders' library from `<exe>/data/shaders/world/` through `AVIS_SHADER_LOADING` (12 §10), at startup. A missing or broken manifest is a startup error that ends the process with the message (05 §12).
-- [ ] Shutdown: components stop their threads in 05 §2.1's order, then the GPU goes idle, then the completion thread stops, then the device.
+- [x] `world_root.*`: the composition root. Creates the RHI device on `gpu.adapter` (`auto` prefers a DXR 1.1 adapter, task 17.1), **without** `require_raytracing`, reads `raytracing_tier`, and keeps a `gpu_report { adapter_name; features_ok; missing[] }` for `describe` (02 §5.2). Creates the views each component takes, the `graphics::gpu_completion_thread`, and every component of 05 §2.2.
+  - *As implemented:* `world_root::create(configuration, options)` creates the device, the completion thread and the shader library. The views and the components join it with the tasks that write them (19.3 on); nothing takes a view yet.
+  - *`gpu_report`:* `{ adapter_name, features, missing[] }`, with `features_ok()` and `to_protocol()` giving the `gpu_info` that `describe` sends. `features` is the protocol's `gpu_features` (task 13), not a bool. `make_gpu_report(capabilities)` sets shader model 6.6, binding tier 3 and enhanced barriers, which the capability gate guarantees, plus DXR 1.1 when the tier is 1.1. Otherwise it names the tier the adapter has.
+  - *No usable adapter:* when device creation fails with `unsupported_hardware` or `adapter_not_found` (no adapter passed the gate), the World still starts (01 §6.3). `make_gpu_report(error)` then reports no features and the RHI's reason, and the World runs with no device and no completion thread. Any other creation failure is a startup error.
+  - *`gpu.adapter`:* `resolve_adapter` maps `auto` to `adapter_preference::prefer_raytracing`. A LUID is written `<high>:<low>` in hex, the way the RHI logs it (`00000000:00012BEA`). Anything else is a part of an adapter's name, ignoring case, and the first match wins. A named adapter may be WARP. A LUID or name that matches nothing is a startup error listing the adapters there are.
+  - *RHI addition:* listing the adapters needed one: **`rhi::enumerate_adapters(include_software)`**, the candidates adapter selection would try, created without a device (09 §4.5).
+  - *Options:* `world_root_options` carries the shader directory (`default_shader_directory`, `<exe>/data/shaders/world`), and for tests the debug layer and WARP as a fallback for `auto`.
+- [x] Shader loading: the lidar shaders' library from `<exe>/data/shaders/world/` through `AVIS_SHADER_LOADING` (12 §10), at startup. A missing or broken manifest is a startup error that ends the process with the message (05 §12).
+  - *As implemented:* 12 §10's `shader_directory_loading.*` now exists in `apps/shared/shader_loading/`: `load_shader_directory(context, directory, deployment_hint)` and `load_shader_directory_now(…, step)`. The Workbench's renderer shader loading was that code, so it now calls it with its own hint and step. `shader_manifest_file_name` lives there only.
+  - *World errors:* a World failure reads "the World's shaders could not be loaded: manifest.yaml not found in <directory>; was the World built and deployed with its shaders? (…)". The shaders load even without a device, so a broken deployment shows on every machine.
+  - *No shaders yet:* the World has none until 19.12. The build then writes an empty format-2 manifest into `<bin>/world/data/shaders/world/` (`file(GENERATE)`), so the startup load runs the same way and loads 0 shaders. With shaders, `avis_add_shaders` targets `AVIS_WORLD_COMPONENTS`, so the tests get them too. The directory is the target's `AVIS_SHADER_OUTPUT_DIRECTORY`, which the tests read as `AVIS_TEST_WORLD_SHADER_DIRECTORY`.
+- [x] Shutdown: components stop their threads in 05 §2.1's order, then the GPU goes idle, then the completion thread stops, then the device.
+  - *As implemented:* `~world_root` calls `wait_idle`, then destroys the completion thread, the library and the device, in that order. `main` destroys the root before the runtime. A failed `world_root::create` ends the process with exit code 1; the message is on the console log, or on stderr when console logging is off.
 
 **Tests** (`test_world_service.cpp` start-up cases): `world_root` starts and stops cleanly on the development GPU and on WARP (where `gpu_report` says DXR 1.1 is missing), with no live GPU objects at exit. *From task 17:* the WARP of Windows 11 build 26300 reports tier 1.1, so the missing-DXR case needs an adapter without it, or a test seam.
+
+*As implemented: 6 test cases.*
+- *The seam:* `make_gpu_report` is pure, so the missing-DXR case is a unit test over capabilities with tier none and 1.0. It also covers the no-adapter report.
+- *`gpu.adapter`:* `auto`, a LUID in either case, a name ignoring case, WARP by name, the first match, and the unknown-name and unknown-LUID messages.
+- *`[world][gpu]`:* `enumerate_adapters` with and without WARP. `world_root` starts and stops on the development GPU (an AMD Radeon RX 7800 XT, tier 1.1) and on WARP named in `gpu.adapter`, with the debug layer on and no error on the `rhi` logger, and loads 0 shaders. An unknown adapter, a missing manifest and a broken one are refused with their messages.
+- *Live objects:* the RHI reports them only to the debugger output (`ReportLiveDeviceObjects`), so "none at exit" is checked as no D3D12 error during the root's life and teardown.
+
+*A manual run of `avis_world.exe` chose the RX 7800 XT, loaded 0 shaders, and stopped cleanly.*
 
 ## 19.3 Service and state machine
 02 §2, §5.2, §5.4, §5.11, §7.1, 05 §2.1, §10.
