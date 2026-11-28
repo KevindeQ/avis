@@ -1,8 +1,9 @@
-#ifndef AVIS_WORKBENCH_SHADERS_SHADER_MANIFEST_PARSER_H
-#define AVIS_WORKBENCH_SHADERS_SHADER_MANIFEST_PARSER_H
+#ifndef AVIS_SHARED_SHADER_LOADING_SHADER_MANIFEST_PARSER_H
+#define AVIS_SHARED_SHADER_LOADING_SHADER_MANIFEST_PARSER_H
 
-// The Workbench's parser for the manifest.yaml that avis_add_shaders writes (docs/design/12a-workbench-shader-
-// manifest.md, 18 §6, 13 §3). The library has no parser for the build's format (D-73).
+// The applications' parser for the manifest.yaml that avis_add_shaders writes (docs/design/12-workbench.md §10, 18 §6,
+// 13 §3), shared by the Workbench and the World in AVIS_SHADER_LOADING. The library has no parser for the build's
+// format (D-73).
 
 #include "avis/error.h"
 #include "avis/graphics/shader_manifest.h"
@@ -10,7 +11,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace avis::workbench::shaders
+namespace avis::shader_loading
 {
     // The manifest versions this parser reads: 1 (no bindings) and 2 (a `bindings` key per entry, required)
     inline constexpr std::uint32_t oldest_shader_manifest_format = 1;
@@ -25,6 +26,6 @@ namespace avis::workbench::shaders
     // logging, no global state; safe on any thread.
     result<graphics::shader_manifest>
         parse_shader_manifest(std::string_view yaml_text, std::string_view source_name = {});
-} // namespace avis::workbench::shaders
+} // namespace avis::shader_loading
 
 #endif

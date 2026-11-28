@@ -1,9 +1,10 @@
-#ifndef AVIS_WORKBENCH_YAML_READING_H
-#define AVIS_WORKBENCH_YAML_READING_H
+#ifndef AVIS_SHARED_YAML_READING_YAML_READING_H
+#define AVIS_SHARED_YAML_READING_YAML_READING_H
 
-// Typed reads from yaml-cpp nodes with errors that carry the position and the key path, shared by the Workbench's
-// YAML readers: the configuration (configuration/), the shader manifest (shaders/) and the font atlas (fonts/).
-// Rendering and representation don't use it: they take what was read. Errors are error_domain::parse and read
+// Typed reads from yaml-cpp nodes with errors that carry the position and the key path, shared by the applications'
+// YAML readers (AVIS_YAML_READING): the Workbench's configuration and font atlas, the shader manifest
+// (AVIS_SHADER_LOADING) and the World's configuration. The Workbench's rendering and representation don't use it:
+// they take what was read. Errors are error_domain::parse and read
 //   "<source>:<line>:<column>: <key path>: <message>"
 // with the source left out when it's empty, and 0:0 when yaml-cpp has no position (as runtime_configuration::parse).
 
@@ -12,6 +13,7 @@
 #include <yaml-cpp/yaml.h>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -22,7 +24,7 @@
 #include <utility>
 #include <vector>
 
-namespace avis::workbench::yaml_reading
+namespace avis::yaml_reading
 {
     class reader
     {
@@ -50,6 +52,11 @@ namespace avis::workbench::yaml_reading
         // A finite number
         result<double> number(const YAML::Node& node, std::string_view path) const;
         result<bool> flag(const YAML::Node& node, std::string_view path) const;
+        // A positive "<integer><unit>" with unit ms, s, min or h ("500ms", "5s", "1h"), as Zenoh's durations
+        // (network::parse_session_configuration)
+        result<std::chrono::milliseconds> duration(const YAML::Node& node, std::string_view path) const;
+        // A positive "<integer>[B|KiB|MiB|GiB|TiB]" ("4096", "256MiB", "8GiB"); no unit is bytes
+        result<std::uint64_t> byte_size(const YAML::Node& node, std::string_view path) const;
 
     private:
         std::string_view source_name_;
@@ -85,6 +92,12 @@ namespace avis::workbench::yaml_reading
         void read(std::string_view key, std::string& target);
         // UTF-8, so non-ASCII paths survive on Windows
         void read(std::string_view key, std::filesystem::path& target);
+        void read(std::string_view key, std::vector<std::filesystem::path>& target); // a sequence of UTF-8 paths
+        void read(std::string_view key, std::chrono::milliseconds& target); // reader::duration
+        void read_byte_size(std::string_view key, std::uint64_t& target); // reader::byte_size
+
+        // Fails at the first key that isn't in `allowed`, for sections that reject typos instead of ignoring them
+        void check_keys(std::initializer_list<std::string_view> allowed);
 
         // One of the names in `choices`
         template<class Enum, std::size_t Count>
@@ -181,6 +194,6 @@ namespace avis::workbench::yaml_reading
 
     // An empty mapping that's written in flow style ({ a: 1, b: 2 }), for short nested settings
     YAML::Node flow_map();
-} // namespace avis::workbench::yaml_reading
+} // namespace avis::yaml_reading
 
 #endif

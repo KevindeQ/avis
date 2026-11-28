@@ -1,0 +1,72 @@
+# The World application (docs/design/05-world.md, docs/tasks/19-world.md): a headless console executable. Everything
+# but main() is in AVIS_WORLD_COMPONENTS, an object library that the executable and AVIS_TESTS both link (13 §2.1.1),
+# so the components are tested without the process. Sources include each other as "world/<file>.h" from apps/, so
+# their names can't collide with the Workbench's.
+add_library(AVIS_WORLD_COMPONENTS OBJECT
+	command_line.cpp
+	command_line.h
+	crash_handler.cpp
+	crash_handler.h
+	world_configuration.cpp
+	world_configuration.h)
+
+target_compile_features(AVIS_WORLD_COMPONENTS PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
+set_target_properties(AVIS_WORLD_COMPONENTS
+	PROPERTIES
+		CXX_STANDARD_REQUIRED ON
+		CXX_EXTENSIONS OFF
+		AUTOMOC OFF)
+target_include_directories(AVIS_WORLD_COMPONENTS PUBLIC "${AVIS_SRC_DIR}/apps")
+target_link_libraries(AVIS_WORLD_COMPONENTS
+	PUBLIC
+		AVIS_LIB
+		AVIS_SHADER_LOADING
+		AVIS_YAML_READING
+		yaml-cpp::yaml-cpp
+		# crash_handler.cpp: MiniDumpWriteDump
+		dbghelp)
+
+# The executable lives in its own directory, <bin>/world/, with its configuration, shaders and logs, apart from the
+# Workbench's (12 §13 starts it from there)
+set(AVIS_WORLD_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/world")
+
+add_executable(AVIS_WORLD main.cpp)
+target_compile_features(AVIS_WORLD PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
+set_target_properties(AVIS_WORLD
+	PROPERTIES
+		OUTPUT_NAME "avis_world"
+		RUNTIME_OUTPUT_DIRECTORY "${AVIS_WORLD_OUTPUT_DIRECTORY}"
+		CXX_STANDARD_REQUIRED ON
+		CXX_EXTENSIONS OFF
+		AUTOMOC OFF)
+target_link_libraries(AVIS_WORLD PRIVATE AVIS_WORLD_COMPONENTS)
+avis_deploy_runtime_dependencies(AVIS_WORLD)
+
+# The default configuration (05 §12): checked in as data/world.yaml and deployed next to the executable, the only place
+# the World looks without --configuration. The World never writes it.
+set(AVIS_WORLD_CONFIGURATION_SOURCE "${AVIS_SRC_DIR}/data/world.yaml")
+set(AVIS_WORLD_CONFIGURATION_OUTPUT "${AVIS_WORLD_OUTPUT_DIRECTORY}/world.yaml")
+add_custom_command(
+	OUTPUT "${AVIS_WORLD_CONFIGURATION_OUTPUT}"
+	COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+		"${AVIS_WORLD_CONFIGURATION_SOURCE}"
+		"${AVIS_WORLD_CONFIGURATION_OUTPUT}"
+	DEPENDS "${AVIS_WORLD_CONFIGURATION_SOURCE}"
+	COMMENT "Deploying the default world.yaml"
+	VERBATIM)
+add_custom_target(AVIS_WORLD_CONFIGURATION DEPENDS "${AVIS_WORLD_CONFIGURATION_OUTPUT}")
+add_dependencies(AVIS_WORLD AVIS_WORLD_CONFIGURATION)
+
+# The World's shaders (the lidar's, task 19.12): data/shaders/world/ compiled into <bin>/world/data/shaders/world/ with
+# their manifest.yaml. There are none until 19.12 writes the first, and avis_add_shaders needs at least one.
+set(AVIS_WORLD_SHADER_SOURCE_DIRECTORY "${AVIS_SRC_DIR}/data/shaders/world")
+file(GLOB_RECURSE AVIS_WORLD_SHADERS CONFIGURE_DEPENDS "${AVIS_WORLD_SHADER_SOURCE_DIRECTORY}/*.hlsl")
+list(FILTER AVIS_WORLD_SHADERS EXCLUDE REGEX "/include/")
+list(SORT AVIS_WORLD_SHADERS)
+if(AVIS_WORLD_SHADERS)
+	avis_add_shaders(
+		TARGET AVIS_WORLD
+		SOURCES ${AVIS_WORLD_SHADERS}
+		OUTPUT_DIRECTORY "${AVIS_WORLD_OUTPUT_DIRECTORY}/data/shaders/world"
+		INCLUDE_DIRECTORIES "${AVIS_WORLD_SHADER_SOURCE_DIRECTORY}/include")
+endif()

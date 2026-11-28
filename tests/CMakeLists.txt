@@ -11,9 +11,9 @@ add_executable(AVIS_TESTS)
 # The Workbench's Qt-free libraries are tested here (docs/tasks/11-renderer.md §11.1, docs/tasks/12-workbench.md
 # §12.1); they're defined with the apps
 foreach(workbench_library IN ITEMS
-		AVIS_WORKBENCH_RENDERING AVIS_WORKBENCH_REPRESENTATION AVIS_WORKBENCH_SIMULATION)
+		AVIS_WORKBENCH_RENDERING AVIS_WORKBENCH_REPRESENTATION AVIS_WORKBENCH_SIMULATION AVIS_WORLD_COMPONENTS)
 	if(NOT TARGET ${workbench_library})
-		message(FATAL_ERROR "The tests need the Workbench's libraries (${workbench_library}): configure with AVIS_INCLUDE_APPS=ON")
+		message(FATAL_ERROR "The tests need the applications' libraries (${workbench_library}): configure with AVIS_INCLUDE_APPS=ON")
 	endif()
 endforeach()
 
@@ -37,6 +37,11 @@ target_link_libraries(AVIS_TESTS
 		AVIS_WORKBENCH_RENDERING
 		AVIS_WORKBENCH_REPRESENTATION
 		AVIS_WORKBENCH_SIMULATION
+
+		# The applications' shared libraries (apps/shared/) and the World's components (apps/world/)
+		AVIS_SHADER_LOADING
+		AVIS_WORLD_COMPONENTS
+		AVIS_YAML_READING
 
 		# Private dependencies of AVIS_LIB, linked directly: D3D12MemoryAllocator for the RHI white-box tests (they
 		# include lib/avis/rhi/d3d12/ headers), the others for test_external_dependencies.cpp (zenoh-cpp through the
@@ -240,7 +245,8 @@ target_sources(AVIS_TESTS
 		world_asset/test_world_asset_index.cpp
 		world_asset/test_world_asset_manifest.cpp
 		world_asset/test_world_asset_payload.cpp
-		world_asset/test_world_asset_tiles.cpp)
+		world_asset/test_world_asset_tiles.cpp
+		world/test_world_configuration.cpp)
 
 # RHI test shaders (docs/tasks/06-rhi.md §6.8): compiled at build time into headers with the bytecode as byte arrays,
 # so the tests need no shader library. Generated, never checked in, rebuilt when the HLSL changes.

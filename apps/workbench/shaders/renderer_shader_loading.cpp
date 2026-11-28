@@ -1,6 +1,6 @@
 #include "shaders/renderer_shader_loading.h"
 
-#include "shaders/shader_manifest_parser.h"
+#include "shader_loading/shader_manifest_parser.h"
 
 #include "avis/io/error.h"
 
@@ -37,7 +37,7 @@ namespace avis::workbench::shaders
         {
             const std::string_view text{ reinterpret_cast<const char*>(bytes.data()), bytes.size() };
             const std::u8string source_name = manifest_path.generic_u8string();
-            auto manifest = parse_shader_manifest(
+            auto manifest = shader_loading::parse_shader_manifest(
                 text, std::string_view{ reinterpret_cast<const char*>(source_name.data()), source_name.size() });
             if (!manifest)
             {

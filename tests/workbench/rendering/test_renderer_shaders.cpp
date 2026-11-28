@@ -8,7 +8,7 @@
 #include "rendering/render_settings.h"
 #include "rendering/renderer_shaders.h"
 #include "shaders/renderer_shader_loading.h"
-#include "shaders/shader_manifest_parser.h"
+#include "shader_loading/shader_manifest_parser.h"
 
 #include "avis/graphics/binding_layout.h"
 #include "avis/graphics/root_signature_registry.h"
@@ -35,6 +35,7 @@
 #endif
 
 using namespace avis;
+using namespace avis::shader_loading;
 using namespace avis::workbench::shaders;
 using namespace avis::workbench::rendering;
 using Catch::Matchers::ContainsSubstring;

@@ -1,6 +1,6 @@
 #include "fonts/font_atlas_loading.h"
 
-#include "yaml_reading.h"
+#include "yaml_reading/yaml_reading.h"
 
 #include "avis/io/error.h"
 #include "avis/scene/assets/image.h"

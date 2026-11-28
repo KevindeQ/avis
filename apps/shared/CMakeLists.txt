@@ -1,0 +1,28 @@
+# Small libraries shared by the applications (13 §2), never by AVIS_LIB: they link yaml-cpp, which the library keeps
+# private. Includes read "yaml_reading/yaml_reading.h" and "shader_loading/shader_manifest_parser.h".
+
+# Typed YAML reads with key paths and positions, for every application's own YAML readers (workbench.yaml, world.yaml,
+# the shader manifest, the font atlas)
+add_library(AVIS_YAML_READING STATIC
+	yaml_reading/yaml_reading.cpp
+	yaml_reading/yaml_reading.h)
+
+# The shader manifest parser (12 §10): the Workbench reads the renderer's manifest with it, the World its lidar shaders'
+add_library(AVIS_SHADER_LOADING STATIC
+	shader_loading/shader_manifest_parser.cpp
+	shader_loading/shader_manifest_parser.h)
+
+foreach(shared_library IN ITEMS AVIS_YAML_READING AVIS_SHADER_LOADING)
+	target_compile_features(${shared_library} PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
+	set_target_properties(${shared_library}
+		PROPERTIES
+			ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
+			CXX_STANDARD_REQUIRED ON
+			CXX_EXTENSIONS OFF
+			AUTOMOC OFF)
+	target_include_directories(${shared_library} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+endforeach()
+
+# yaml-cpp is public: yaml_reading.h includes it
+target_link_libraries(AVIS_YAML_READING PUBLIC AVIS_LIB yaml-cpp::yaml-cpp)
+target_link_libraries(AVIS_SHADER_LOADING PUBLIC AVIS_LIB PRIVATE AVIS_YAML_READING)

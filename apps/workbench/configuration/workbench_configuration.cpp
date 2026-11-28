@@ -3,7 +3,7 @@
 #include "configuration/render_settings_yaml.h"
 #include "configuration/representation_settings_yaml.h"
 #include "rendering/screenshot_capture.h"
-#include "yaml_reading.h"
+#include "yaml_reading/yaml_reading.h"
 
 #include "avis/io/error.h"
 

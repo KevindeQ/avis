@@ -5,7 +5,7 @@
 #include "rendering/pipeline_variant_registry.h"
 #include "rendering/renderer_shaders.h"
 #include "shaders/renderer_shader_loading.h"
-#include "shaders/shader_manifest_parser.h"
+#include "shader_loading/shader_manifest_parser.h"
 
 #include "avis/graphics/shader_manifest.h"
 
@@ -24,6 +24,7 @@
 #endif
 
 using namespace avis;
+using namespace avis::shader_loading;
 using namespace avis::workbench::shaders;
 using namespace avis::workbench::rendering;
 using Catch::Matchers::ContainsSubstring;
@@ -187,7 +188,7 @@ TEST_CASE("the manifest parser reports the position and key path of each error",
         CHECK_THAT(error_of("shaders: []\n"), Equals("manifest.yaml:1:1: avis_shader_manifest: missing required key"));
         CHECK_THAT(
             error_of("avis_shader_manifest: 3\nshaders: []\n"),
-            Equals("manifest.yaml:1:23: avis_shader_manifest: unsupported format 3 (this Workbench reads 1 to 2)"));
+            Equals("manifest.yaml:1:23: avis_shader_manifest: unsupported format 3 (this build reads 1 to 2)"));
         CHECK_THAT(error_of("avis_shader_manifest: 0\nshaders: []\n"), ContainsSubstring("unsupported format 0"));
         CHECK_THAT(
             error_of("avis_shader_manifest: two\nshaders: []\n"),

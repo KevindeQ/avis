@@ -6,16 +6,15 @@ add_subdirectory(representation)
 add_subdirectory(simulation)
 
 # The Workbench's readers (12 §2): the command line, the configuration (workbench.yaml) and the files loaded at
-# startup (the shader manifest, the label font atlas), the only YAML readers. Qt-free, so the tests compile them too.
+# startup (the renderer's shaders, the label font atlas), the only YAML readers. Qt-free, so the tests compile them
+# too. They use apps/shared/: the YAML reads (AVIS_YAML_READING) and the shader manifest parser (AVIS_SHADER_LOADING).
 set(AVIS_WORKBENCH_READER_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/command_line.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/yaml_reading.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/configuration/render_settings_yaml.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/configuration/representation_settings_yaml.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/configuration/workbench_configuration.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/fonts/font_atlas_loading.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/shaders/renderer_shader_loading.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/shaders/shader_manifest_parser.cpp")
+	"${CMAKE_CURRENT_SOURCE_DIR}/shaders/renderer_shader_loading.cpp")
 set_property(GLOBAL PROPERTY AVIS_WORKBENCH_READER_SOURCES "${AVIS_WORKBENCH_READER_SOURCES}")
 
 qt_add_executable(AVIS_WORKBENCH
@@ -178,6 +177,8 @@ target_link_libraries(AVIS_WORKBENCH
 		Qt6::Quick
 
 		# The readers (configuration/, shaders/, fonts/)
+		AVIS_SHADER_LOADING
+		AVIS_YAML_READING
 		yaml-cpp::yaml-cpp
 
 		# ui/viewport_renderer.cpp: the debug layer before Qt's device, and the shared frame ring's handles

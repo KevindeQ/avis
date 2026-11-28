@@ -1,6 +1,6 @@
 #include "configuration/representation_settings_yaml.h"
 
-#include "yaml_reading.h"
+#include "yaml_reading/yaml_reading.h"
 
 #include "avis/scene/reflection.h"
 

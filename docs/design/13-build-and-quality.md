@@ -23,10 +23,10 @@ cmake/
 external/CMakeLists.txt         # vendored dependencies (EXCLUDE_FROM_ALL)
 lib/avis/CMakeLists.txt         # AVIS_LIB: the single Avis library target (all library features)
 apps/workbench/CMakeLists.txt  # AVIS_WORKBENCH (Qt, AVIS_LIB)
-apps/world/CMakeLists.txt       # AVIS_WORLD (AVIS_LIB, AVIS_WORKBENCH_RENDERING from milestone 2)
+apps/world/CMakeLists.txt       # AVIS_WORLD and AVIS_WORLD_COMPONENTS (AVIS_LIB, AVIS_SHADER_LOADING; AVIS_WORKBENCH_RENDERING from milestone 2)
 apps/driver_host/CMakeLists.txt # AVIS_DRIVER_HOST (AVIS_LIB; models built in)
 apps/stepper/CMakeLists.txt     # AVIS_STEPPER (headless lockstep CLI for tests, AVIS_LIB)
-apps/shared/shader_loading/CMakeLists.txt  # AVIS_SHADER_LOADING (shader manifest parser, AVIS_LIB + yaml-cpp)
+apps/shared/CMakeLists.txt      # AVIS_YAML_READING (typed YAML reads, AVIS_LIB + yaml-cpp) and AVIS_SHADER_LOADING (shader manifest parser)
 tests/CMakeLists.txt            # AVIS_TESTS (Catch2)
 ```
 
@@ -35,7 +35,7 @@ All Avis library features build into **one CMake target, `AVIS_LIB`** (a static 
 
 `AVIS_LIB` links: stdexec, asio, spdlog, zenoh-cpp/zenoh-c, EnTT, Eigen, fastgltf, simdjson (for Avis's glTF extensions, 08 §5), yaml-cpp, xxHash, D3D12MemoryAllocator, `d3d12.lib`, `dxgi.lib`, `dxguid.lib`. Public include directory: `include/`. Dependencies no public header includes are `PRIVATE`: D3D12MemoryAllocator (and through it `d3d12.lib`, `dxgi.lib`, `dxguid.lib`), fastgltf, simdjson, yaml-cpp. A static library's private dependencies still reach the executables as link-only ones. `AVIS_TESTS` links them directly where white-box tests include private headers (`lib/avis/rhi/d3d12/` needs D3D12MemoryAllocator).
 
-spdlog is linked `PUBLIC`, because `include/avis/log.h` exposes `spdlog::logger`. yaml-cpp and fastgltf are linked `PRIVATE`: no public Avis header includes them, so applications and tests don't inherit their include paths. An application that parses its own YAML (`workbench.yaml`, `world.yaml`, `driver_host.yaml`, [01 §7](01-system-architecture.md#7-configuration)) links `yaml-cpp::yaml-cpp` itself. In the Workbench only the application target does (its `configuration/` and `fonts/` readers, compiled by the tests too), and `AVIS_SHADER_LOADING` does for the shader manifest ([12 §10](12-workbench.md#10-shader-loading)); its Qt-free libraries (rendering, representation, simulation) take loaded settings, and a configure-time check rejects a yaml-cpp link there.
+spdlog is linked `PUBLIC`, because `include/avis/log.h` exposes `spdlog::logger`. yaml-cpp and fastgltf are linked `PRIVATE`: no public Avis header includes them, so applications and tests don't inherit their include paths. An application that parses its own YAML (`workbench.yaml`, `world.yaml`, `driver_host.yaml`, [01 §7](01-system-architecture.md#7-configuration)) links `yaml-cpp::yaml-cpp` itself. The applications' readers share `AVIS_YAML_READING` (`apps/shared/yaml_reading/`: typed reads whose errors carry the position and the key path, durations and sizes), which links yaml-cpp publicly. In the Workbench only the application target uses it (its `configuration/` and `fonts/` readers, compiled by the tests too), and `AVIS_SHADER_LOADING` does for the shader manifest ([12 §10](12-workbench.md#10-shader-loading)); the World's configuration (`world.yaml`) uses it too. The Workbench's Qt-free libraries (rendering, representation, simulation) take loaded settings, and a configure-time check rejects a yaml-cpp link there.
 
 | Feature | Namespace | Location | Document |
 |---|---|---|---|
@@ -58,8 +58,9 @@ Sources mirror the headers under `lib/avis/<feature>/`.
 | Target | Kind | Namespace | Links | Document |
 |---|---|---|---|---|
 | `AVIS_WORKBENCH` | executable | `avis::workbench` | `AVIS_LIB`, `AVIS_SHADER_LOADING`, Qt | [12](12-workbench.md), [11](11-renderer.md) |
-| `AVIS_WORLD` | executable | `avis::world` | `AVIS_LIB`, `AVIS_SHADER_LOADING`; `AVIS_WORKBENCH_RENDERING` for camera sensors | [05](05-world.md) |
-| `AVIS_SHADER_LOADING` | static library (applications only) | `avis::shader_loading` | `AVIS_LIB`, yaml-cpp | [12 §10](12-workbench.md#10-shader-loading) |
+| `AVIS_WORLD` | console executable `avis_world.exe` in `<bin>/world/`, with its `world.yaml`, shaders and logs | `avis::world` | `AVIS_WORLD_COMPONENTS` (`AVIS_LIB`, `AVIS_SHADER_LOADING`, `AVIS_YAML_READING`, dbghelp); `AVIS_WORKBENCH_RENDERING` for camera sensors | [05](05-world.md) |
+| `AVIS_SHADER_LOADING` | static library (applications only) | `avis::shader_loading` | `AVIS_LIB`, `AVIS_YAML_READING` | [12 §10](12-workbench.md#10-shader-loading) |
+| `AVIS_YAML_READING` | static library (applications only) | `avis::yaml_reading` | `AVIS_LIB`, yaml-cpp (public) | §2.1 |
 | `AVIS_DRIVER_HOST` | executable | `avis::driver_host` (models in `avis::driver_host::models::*`) | `AVIS_LIB` | [05a](05a-driver-host.md) |
 | `AVIS_STEPPER` | executable (headless test CLI) | `avis::stepper` | `AVIS_LIB` | §6 |
 | `AVIS_TESTS` | executable | test code | `AVIS_LIB`, `AVIS_WORKBENCH_RENDERING`, Catch2; the World's and Driver Host's components through object libraries of their apps | §6 |

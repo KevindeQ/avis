@@ -54,12 +54,36 @@ flowchart LR
 ## 19.1 Skeleton and configuration
 05 §2, §10, §12, 01 §7.
 
-- [ ] `apps/world/CMakeLists.txt`: `AVIS_WORLD_COMPONENTS` (object library) and `AVIS_WORLD` (console executable `avis_world`), linking `AVIS_LIB`, `AVIS_SHADER_LOADING` and yaml-cpp; `avis_deploy_runtime_dependencies` (task 13.1); `avis_add_shaders` for `data/shaders/world/` into `<bin>/world/data/shaders/world/`.
-- [ ] `world_configuration.*`: parse `world.yaml` (01 §7's example: `world_id`, `worlds.roots`, `datasets.roots`, `zenoh`, `lockstep.host_communication_timeout`, `lockstep.long_step_notice`, `world_store.memory_budget`, `world_store.prefetch_horizon`, `gpu.adapter`, `runtime`, `logging`, `debug`), with key paths and positions like `workbench.yaml` (task 12.1). `data/world.yaml` is the example.
-- [ ] `main.cpp`: the CLI of 05 §12 (`--configuration`, `--world-id`, `--log-level`, `--record-hashes`, `--debug`); debug mode also when `IsDebuggerPresent()` (05 §10); `avis::runtime` with `io_threads: 2`; console and file log sinks (13 §7); waits for Ctrl+C or a stop event; shuts down in 05 §2.1's order.
-- [ ] `crash_handler.*`: an unhandled-exception filter that writes a minidump to `logs/` (05 §11).
+- [x] `apps/world/CMakeLists.txt`: `AVIS_WORLD_COMPONENTS` (object library) and `AVIS_WORLD` (console executable `avis_world`), linking `AVIS_LIB`, `AVIS_SHADER_LOADING` and yaml-cpp; `avis_deploy_runtime_dependencies` (task 13.1); `avis_add_shaders` for `data/shaders/world/` into `<bin>/world/data/shaders/world/`.
+  - *As implemented:* `AVIS_SHADER_LOADING` didn't exist yet: the manifest parser was still the Workbench's. It's now in `apps/shared/`, where 12 §10 and 13 §2 place it, next to a second small library the design didn't have, **`AVIS_YAML_READING`**. The Workbench's `yaml_reading` (typed reads with key paths and positions, task 12.1) moved there as `avis::yaml_reading`, so the World's configuration shares it instead of copying it. The parser moved as `avis::shader_loading::parse_shader_manifest`. Its "unsupported format" message now says "this build reads 1 to 2" instead of "this Workbench reads". The reader gained durations (`<integer><ms|s|min|h>`, as Zenoh's), sizes (`<integer>[B|KiB|MiB|GiB|TiB]`), path lists and `check_keys`.
+  - *The executable* is `<bin>/world/avis_world.exe`, next to its own `world.yaml` and `zenohc.dll`, and later its shaders and `logs/`. Components include each other as `"world/<file>.h"` from `apps/`, so `command_line.h` can't collide with the Workbench's in `AVIS_TESTS`. `dbghelp` is linked for the minidumps.
+  - *Shaders:* `data/shaders/world/` has no shaders until the lidar's (19.12), and `avis_add_shaders` refuses an empty list. So the call is made only when the glob finds a `.hlsl` (headers under `include/` excluded). 19.2's startup load therefore needs 19.12's first shader, or a test seam.
+  - *Logging:* `world` is a component logger now (`log::component_loggers`), next to `driver`.
+- [x] `world_configuration.*`: parse `world.yaml` (01 §7's example: `world_id`, `worlds.roots`, `datasets.roots`, `zenoh`, `lockstep.host_communication_timeout`, `lockstep.long_step_notice`, `world_store.memory_budget`, `world_store.prefetch_horizon`, `gpu.adapter`, `runtime`, `logging`, `debug`), with key paths and positions like `workbench.yaml` (task 12.1). `data/world.yaml` is the example.
+  - *As implemented:* `runtime` and `logging` go through `runtime_configuration::parse`, and `zenoh` through `network::parse_session_configuration`. Their errors get the file name in front, like the World's own. The rest is read with `yaml_reading`. The Workbench rewrites `workbench.yaml`, so it keeps unknown sections. `world.yaml` is only read, so it's **strict**: an unknown key at the top or in a World section is an error with its key path.
+  - *The World's defaults* differ from the library's where the file is silent. `scouting.multicast.autoconnect` is `[]` (02 §2: answer scouting, connect to nobody). `io_threads` is 2. `logging.console` is on. `logging.file` is `logs/world.log`.
+  - *Paths:* relative roots and the log file are resolved against the configuration file's directory (`resolve_paths`). The Workbench resolves its log file against the executable's directory instead. For the deployed file the two are the same.
+  - *Checks:* `world_id` must be a key-expression id (`network::keys::is_valid_id`), and durations and sizes must be positive. `gpu.adapter` stays a string until `world_root` resolves it (19.2). `effective_session_configuration` applies `debug.zenoh_lease` as the lease in debug mode, for 19.3.
+  - *`data/world.yaml`:* 01 §7's example with this machine's roots (`D:/Data/avis/worlds`, `D:/Data/avis/packs`) and `console: true`.
+- [x] `main.cpp`: the CLI of 05 §12 (`--configuration`, `--world-id`, `--log-level`, `--record-hashes`, `--debug`); debug mode also when `IsDebuggerPresent()` (05 §10); `avis::runtime` with `io_threads: 2`; console and file log sinks (13 §7); waits for Ctrl+C or a stop event; shuts down in 05 §2.1's order.
+  - *As implemented:* the command line is parsed in `command_line.*`, a component, so the tests reach it. `--option value` and `--option=value` both work, and the last one wins. `--help` prints the usage. An unknown argument is an error (exit code 2). `apply_command_line` overrides `world_id`, sets the level of every logger (dropping `logging.levels`), and turns debug mode on. `--record-hashes` is parsed and logged as not recorded yet (19.16).
+  - *Missing configuration:* without `--configuration`, a missing `world.yaml` next to the executable means the defaults, with a warning. A missing file named by `--configuration` is a startup error (exit code 1).
+  - *The stop signal* is a manual-reset event. The console handler sets it on Ctrl+C, Ctrl+Break, closing the console, logoff and shutdown. A close waits up to 4.5 s for `main` to finish. The event is named `Local\avis_world_stop_<pid>`, so a launcher without a console (the Workbench's local processes, 12 §13) can stop the World cleanly.
+  - *Threads:* `application_threads` is 5: the service, the step executor, two request threads and the GPU completion thread. `world_root` (19.2) and the service (19.3) are still to come, between the start and the wait.
+- [x] `crash_handler.*`: an unhandled-exception filter that writes a minidump to `logs/` (05 §11).
+  - *As implemented:* `install_crash_handler(directory)` sets the unhandled-exception filter and a `std::terminate` handler, so an uncaught C++ exception leaves a dump too. Both write `<log directory>/world_<yyyymmdd>_<hhmmss>_<pid>.dmp` (threads, stacks, data segments, handles, indirectly referenced memory) and print its path on stderr. The filter then ends the process with the exception's code; the terminate handler calls `abort`. `write_minidump` is callable on its own.
 
 **Tests** (`test_world_configuration.cpp`, `[world][unit]`): the example parses; defaults; key-path errors; the CLI overrides the file.
+
+*As implemented: 10 test cases.*
+- *Examples:* 01 §7's example parses to its values. The checked-in `data/world.yaml` parses to the defaults apart from its roots, with its log file resolved next to it.
+- *Defaults:* the defaults, partial sections, and explicit values winning over the World's own defaults.
+- *Errors:* 15 bad values, each with its exact "world.yaml:line:column: key path: message". The library's sections get the file name in front.
+- *Files:* relative paths are resolved; a missing file is `not_found`; a malformed one names its file.
+- *Command line:* every option, both forms, the last one winning, a non-ASCII path, and six refusals. The overrides, including `--log-level` dropping the per-logger levels.
+- *Debug mode and dumps:* debug mode from the file, the flag or a debugger, and the lease it gives Zenoh. A minidump written, starting with `MDMP`.
+
+*After the move, the Workbench's tests pass: `[workbench][unit]`, the shader and manifest tests, and `avis_workbench_ui_tests`. A manual run of `avis_world.exe` started, logged, and stopped through its named stop event.*
 
 ## 19.2 `world_root`, RHI and shaders
 05 §2.2, §12, 19 §1, 01 §6.3.

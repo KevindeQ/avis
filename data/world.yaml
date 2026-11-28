@@ -1,0 +1,39 @@
+# Avis World configuration (docs/design/01-system-architecture.md §7, 05 §12): per machine, deployed next to
+# avis_world.exe. Relative paths are relative to this file's directory. Durations: <integer><ms|s|min|h>; sizes:
+# <integer>[B|KiB|MiB|GiB|TiB]. An unknown key is an error, except under runtime and logging.
+
+world_id: world-0                           # avis/world/{world_id}; --world-id overrides it
+worlds:
+  roots: ["D:/Data/avis/worlds"]            # world asset packs (04a §6), each a directory named by its world id
+datasets:
+  roots: ["D:/Data/avis/packs"]             # sequence packs as <root>/<recording id>/ (04 §4.1), for recorded frames and sensor checks only
+zenoh:
+  mode: peer                                # peer | client
+  connect: []
+  listen: []
+  scouting:
+    multicast:
+      enabled: true                         # answer scouting requests
+      autoconnect: []                       # never initiate; the Workbench scouts and connects
+  shared_memory:
+    enabled: false                          # 02 §2.1; on once the World and the hosts run end to end (task 21)
+    provider_size: 256MiB                   # the shared-memory pool; a full pool falls back to the heap
+lockstep:
+  host_communication_timeout: 5s            # a host slower than this to answer advance or observe is a host_timeout
+  long_step_notice: 2s                      # a step taking longer is reported in world_status
+world_store:
+  memory_budget: 8GiB                       # resident tiles
+  prefetch_horizon: 2s                      # how far ahead of each vehicle tiles are loaded
+gpu:
+  adapter: auto                             # auto (prefers DXR 1.1), or an adapter LUID or a part of its name
+runtime:
+  io_threads: 2
+  parallel_workers: 0                       # 0 = max(1, hardware_concurrency - 2)
+  thread_pool_capacity: 0                   # 0 = computed
+logging:
+  level: info
+  file: "./logs/world.log"
+  console: true
+debug:
+  enabled: false                            # also --debug, or starting under a debugger (05 §10)
+  zenoh_lease: 1h

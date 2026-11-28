@@ -1,6 +1,6 @@
 #include "configuration/render_settings_yaml.h"
 
-#include "yaml_reading.h"
+#include "yaml_reading/yaml_reading.h"
 
 #include <array>
 #include <bit>

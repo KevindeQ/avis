@@ -14,10 +14,10 @@
 #include <string_view>
 #include <vector>
 
-namespace avis::workbench::yaml_reading
+namespace avis::yaml_reading
 {
     class section;
-} // namespace avis::workbench::yaml_reading
+} // namespace avis::yaml_reading
 
 namespace avis::workbench::configuration
 {

@@ -95,7 +95,9 @@ target_link_libraries(AVIS_WORKBENCH_UI_TESTS
 		Qt6::GuiPrivate # rhi/qrhi.h
 		Qt6::Quick
 		Qt6::Test
-		yaml-cpp::yaml-cpp # the readers
+		AVIS_SHADER_LOADING # the readers, with apps/shared/
+		AVIS_YAML_READING
+		yaml-cpp::yaml-cpp
 
 		d3d12)
 

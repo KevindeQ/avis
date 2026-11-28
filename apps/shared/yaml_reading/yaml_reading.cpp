@@ -1,4 +1,4 @@
-#include "yaml_reading.h"
+#include "yaml_reading/yaml_reading.h"
 
 #include <algorithm>
 #include <charconv>
@@ -7,7 +7,7 @@
 #include <limits>
 #include <system_error>
 
-namespace avis::workbench::yaml_reading
+namespace avis::yaml_reading
 {
     namespace
     {
@@ -200,6 +200,68 @@ namespace avis::workbench::yaml_reading
         return std::unexpected{ error_at(node, path, std::format("expected true or false, got {}", kind_of(node))) };
     }
 
+    result<std::chrono::milliseconds> reader::duration(const YAML::Node& node, const std::string_view path) const
+    {
+        constexpr std::string_view expected = "expected a positive duration such as 500ms, 5s, 2min or 1h";
+        if (!node.IsScalar())
+        {
+            return std::unexpected{ error_at(node, path, std::format("{}, got {}", expected, kind_of(node))) };
+        }
+        const std::string& scalar = node.Scalar();
+        std::int64_t value = 0;
+        const auto [end, status] = std::from_chars(scalar.data(), scalar.data() + scalar.size(), value);
+        if (status == std::errc{} && end != scalar.data() && value > 0)
+        {
+            constexpr std::array<std::pair<std::string_view, std::int64_t>, 4> units{ {
+                { "ms", 1 },
+                { "s", 1'000 },
+                { "min", 60'000 },
+                { "h", 3'600'000 },
+            } };
+            const std::string_view suffix{ end, static_cast<std::size_t>(scalar.data() + scalar.size() - end) };
+            for (const auto& [name, milliseconds] : units)
+            {
+                if (suffix == name && value <= std::numeric_limits<std::int64_t>::max() / milliseconds)
+                {
+                    return std::chrono::milliseconds{ value * milliseconds };
+                }
+            }
+        }
+        return std::unexpected{ error_at(node, path, std::format("{}, got '{}'", expected, scalar)) };
+    }
+
+    result<std::uint64_t> reader::byte_size(const YAML::Node& node, const std::string_view path) const
+    {
+        constexpr std::string_view expected = "expected a positive size such as 4096, 64KiB, 256MiB or 8GiB";
+        if (!node.IsScalar())
+        {
+            return std::unexpected{ error_at(node, path, std::format("{}, got {}", expected, kind_of(node))) };
+        }
+        const std::string& scalar = node.Scalar();
+        std::uint64_t value = 0;
+        const auto [end, status] = std::from_chars(scalar.data(), scalar.data() + scalar.size(), value);
+        if (status == std::errc{} && end != scalar.data() && value > 0)
+        {
+            constexpr std::array<std::pair<std::string_view, int>, 6> units{ {
+                { "", 0 },
+                { "B", 0 },
+                { "KiB", 10 },
+                { "MiB", 20 },
+                { "GiB", 30 },
+                { "TiB", 40 },
+            } };
+            const std::string_view suffix{ end, static_cast<std::size_t>(scalar.data() + scalar.size() - end) };
+            for (const auto& [name, shift] : units)
+            {
+                if (suffix == name && value <= (std::numeric_limits<std::uint64_t>::max() >> shift))
+                {
+                    return value << shift;
+                }
+            }
+        }
+        return std::unexpected{ error_at(node, path, std::format("{}, got '{}'", expected, scalar)) };
+    }
+
     std::string child_path(const std::string_view parent, const std::string_view key)
     {
         return parent.empty() ? std::string{ key } : std::format("{}.{}", parent, key);
@@ -298,6 +360,57 @@ namespace avis::workbench::yaml_reading
             });
     }
 
+    void section::read(const std::string_view key, std::vector<std::filesystem::path>& target)
+    {
+        assign(
+            key,
+            target,
+            [&](const YAML::Node& node, const std::string& path) -> result<std::vector<std::filesystem::path>>
+            {
+                auto values = reader_->text_sequence(node, path);
+                if (!values)
+                {
+                    return std::unexpected{ std::move(values).error() };
+                }
+                std::vector<std::filesystem::path> paths;
+                paths.reserve(values->size());
+                for (const std::string& value : *values)
+                {
+                    paths.emplace_back(
+                        std::u8string_view{ reinterpret_cast<const char8_t*>(value.data()), value.size() });
+                }
+                return paths;
+            });
+    }
+
+    void section::read(const std::string_view key, std::chrono::milliseconds& target)
+    {
+        assign(
+            key,
+            target,
+            [&](const YAML::Node& node, const std::string& path) { return reader_->duration(node, path); });
+    }
+
+    void section::read_byte_size(const std::string_view key, std::uint64_t& target)
+    {
+        assign(
+            key,
+            target,
+            [&](const YAML::Node& node, const std::string& path) { return reader_->byte_size(node, path); });
+    }
+
+    void section::check_keys(const std::initializer_list<std::string_view> allowed)
+    {
+        if (failure_ || !node_.IsMap())
+        {
+            return;
+        }
+        if (auto checked = reader_->check_keys(node_, path_, allowed); !checked)
+        {
+            failure_ = std::move(checked).error();
+        }
+    }
+
     void section::check(const std::string_view key, const bool valid, const std::string_view message)
     {
         if (failure_ || valid)
@@ -370,4 +483,4 @@ namespace avis::workbench::yaml_reading
         node.SetStyle(YAML::EmitterStyle::Flow);
         return node;
     }
-} // namespace avis::workbench::yaml_reading
+} // namespace avis::yaml_reading

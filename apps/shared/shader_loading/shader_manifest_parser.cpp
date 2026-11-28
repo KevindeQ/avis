@@ -1,6 +1,6 @@
-#include "shaders/shader_manifest_parser.h"
+#include "shader_loading/shader_manifest_parser.h"
 
-#include "yaml_reading.h"
+#include "yaml_reading/yaml_reading.h"
 
 #include <yaml-cpp/yaml.h>
 
@@ -12,7 +12,7 @@
 #include <unordered_map>
 #include <utility>
 
-namespace avis::workbench::shaders
+namespace avis::shader_loading
 {
     namespace
     {
@@ -111,7 +111,7 @@ namespace avis::workbench::shaders
                         *node,
                         key,
                         std::format(
-                            "unsupported format {} (this Workbench reads {} to {})",
+                            "unsupported format {} (this build reads {} to {})",
                             *format,
                             oldest_shader_manifest_format,
                             newest_shader_manifest_format)) };
@@ -499,4 +499,4 @@ namespace avis::workbench::shaders
     {
         return manifest_parser{ source_name }.parse(yaml_text);
     }
-} // namespace avis::workbench::shaders
+} // namespace avis::shader_loading
