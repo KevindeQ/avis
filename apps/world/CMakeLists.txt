@@ -7,6 +7,7 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	actors.h
 	command_line.cpp
 	command_line.h
+	composed_state.h
 	crash_handler.cpp
 	crash_handler.h
 	geometry/bvh.cpp
@@ -25,16 +26,22 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	run_loader.h
 	routes.cpp
 	routes.h
+	scene_publisher.cpp
+	scene_publisher.h
+	scene_sink.h
 	sensors/capture_schedule.cpp
 	sensors/capture_schedule.h
 	sensors/sensor_model_registry.cpp
 	sensors/sensor_model_registry.h
 	step_executor.cpp
 	step_executor.h
+	step_wiring.h
 	subscriptions.cpp
 	subscriptions.h
 	vehicle_registration.cpp
 	vehicle_registration.h
+	vehicle_report.cpp
+	vehicle_report.h
 	visibility.h
 	work_queue.cpp
 	work_queue.h
@@ -49,7 +56,9 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	world_store.cpp
 	world_store.h
 	zenoh_host_channel.cpp
-	zenoh_host_channel.h)
+	zenoh_host_channel.h
+	zenoh_scene_sink.cpp
+	zenoh_scene_sink.h)
 
 target_compile_features(AVIS_WORLD_COMPONENTS PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
 set_target_properties(AVIS_WORLD_COMPONENTS

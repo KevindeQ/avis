@@ -1,19 +1,36 @@
 #ifndef AVIS_WORLD_STEP_EXECUTOR_H
 #define AVIS_WORLD_STEP_EXECUTOR_H
 
-// The World's run (docs/design/05-world.md §3, §4): the run_executor the service drives. Task 19.6 gives it the load
-// and the hosts' registration: load (run_loader.h), register_vehicle (vehicle_registration.h), subscribe
+// The World's run (docs/design/05-world.md §3, §3.1, §4): the run_executor the service drives. The load and the
+// hosts' registration (task 19.6): load (run_loader.h), register_vehicle (vehicle_registration.h), subscribe
 // (subscriptions.h), fixing R once every host has subscribed and starting the first active sets, and unload. The step
-// pipeline comes with task 19.9; until then step, resume and replay end with world_fault, though a step closes the
-// registration as step 0 will.
+// pipeline (task 19.9), in 05 §3's order, calling components and nothing else:
+//   0. the active set around each vehicle's current pose (phase loading while a tile loads);
+//   1. the actors at t_k;
+//   2. advance k to every host (host_coordinator);
+//   3. each report checked (vehicle_report.h; a violation is host_fault), the vehicles placed, their contacts
+//      (contact_stage), and state k composed: from here requests answer from k (composed_state.h);
+//   4. the lockstep samples at t_k (sensor_stage), published before observe;
+//   5. observe k to every host, with its sensor ranges and contacts;
+//   6. the World's scene stream (scene_publisher);
+//   7. the step_result: sources (the World, then each host in host-index order), sensor ranges and timings.
+// What a step is wired to (the host channels, the sinks, the stages) step_wiring makes at step 0, once the hosts and
+// their subscriptions are fixed. The last step's result, scene stream messages, samples and observe requests are
+// the retry cache: replay re-publishes them with their original sequences and re-sends observe k, so the hosts
+// re-publish theirs from their caches (02 §7.2 rule 2, 02a §3.5); no component is called again.
 //
-// Threads: load runs on the step executor's own thread (a long-running pool thread, 05 §2.1). register_vehicle,
-// subscribe and unload run on the caller's (the service's), never while a load runs (the service defers them); a
-// mutex guards the run for progress(), hosts_ready() and summary(), which any thread may call.
+// Threads: load and every step operation run on the step executor's own thread (a long-running pool thread, 05
+// §2.1), one stage at a time: a stage that waits (the active set, a host phase) ends, and its completion posts the
+// next stage to the thread, so the host channels' timeouts run on it too. register_vehicle and subscribe run on the
+// caller's (the service's), never while an operation runs; unload runs on the executor's thread and waits. A mutex
+// guards the run for progress(), hosts_ready() and summary(); current_state() reads without a lock.
 
+#include "world/composed_state.h"
+#include "world/host_coordinator.h"
 #include "world/run_executor.h"
 #include "world/run_loader.h"
 #include "world/sensors/sensor_model_registry.h"
+#include "world/step_wiring.h"
 #include "world/subscriptions.h"
 #include "world/tile_source.h"
 #include "world/vehicle_registration.h"
@@ -77,6 +94,7 @@ namespace avis::world
         std::optional<double> active_radius_m; // R, once every host has subscribed
         std::optional<double> far_radius_m; // R_far: the largest camera max_distance; none without cameras
         bool registration_closed = false; // step 0 has started
+        std::uint64_t next_step = 0; // the step the executor runs next
     };
 
     class step_executor final : public run_executor
@@ -89,6 +107,7 @@ namespace avis::world
             tile_residency& residency,
             const sensors::sensor_model_registry& sensor_models,
             scene::asset_cache& cache,
+            step_wiring& wiring,
             step_executor_options options);
 
         // Waits for a pending load and the first active sets, then stops its thread
@@ -112,8 +131,17 @@ namespace avis::world
         network::protocol::world_host::subscribe_reply
             subscribe(network::protocol::world_host::subscribe_request request) override;
 
+        // Step k (05 §3). Step 0 closes the registration and wires the run (step_wiring); a wiring that fails is a
+        // world_fault. A step other than the executor's next one is a world_fault too (the service keeps the order).
+        // Faults: a host's phase gives its status (host_coordinator.h); a report that fails its check host_fault; an
+        // active tile that doesn't load data_error; a stage's failure or an exception world_fault.
         void step(network::protocol::world::step_request request, step_completion done) override;
+
+        // The faulted step's pending phase again, to the silent hosts only, then the rest of the step
         void resume(network::protocol::world::step_request request, step_completion done) override;
+
+        // The retry of the last committed step: its samples, observe k to every host (they re-publish theirs from
+        // their caches) and its scene stream again, then the cached result
         void replay(network::protocol::world::step_request request, step_completion done) override;
 
         // Drops the run (02 §5.7); the store keeps its tiles for the next load of the same world
@@ -124,35 +152,74 @@ namespace avis::world
 
         std::optional<run_summary> summary() const;
 
+        // The latest composed state (05 §3.1): k−1 until step k's state is composed, then k; null before step 0's.
+        // Any thread, without a lock; what the request threads answer from.
+        std::shared_ptr<const composed_state> current_state() const noexcept
+        {
+            return states_.latest();
+        }
+
         // Waits until the first active sets that the last subscription started are resident (or failed); returns
-        // at once when none is pending. Step 0 (task 19.9) waits here.
+        // at once when none is pending
         result<void> wait_first_active_set();
 
     private:
         struct run_state;
+        struct run_outputs;
+        struct step_context;
 
         step_executor(
             tile_source& tiles,
             tile_residency& residency,
             const sensors::sensor_model_registry& sensor_models,
             scene::asset_cache& cache,
+            step_wiring& wiring,
             step_executor_options options);
 
         void run_load(std::string session_id, network::protocol::world::load_request request, load_completion done);
         void fix_active_radius(run_state& run);
-        void not_yet(network::protocol::world::step_request request, step_completion done);
+
+        // The pipeline's stages, each on the executor's thread; `run_id` drops a completion of an earlier run
+        void start_step(network::protocol::world::step_request request, step_completion done);
+        void start_resume(network::protocol::world::step_request request, step_completion done);
+        void start_replay(network::protocol::world::step_request request, step_completion done);
+        result<void> wire(run_state& run);
+        void ensure_active_set(run_state& run);
+        void after_active_set(std::uint64_t run_id, result<void> outcome);
+        void advance_hosts(run_state& run);
+        void after_advance(std::uint64_t run_id, phase_result result);
+        void after_observe(std::uint64_t run_id, phase_result result);
+        void after_replay_observe(std::uint64_t run_id, phase_result result);
+
+        // The run of run_id with a step in progress, or null for a completion of an earlier run
+        run_state* current_run(std::uint64_t run_id) noexcept;
+        // Runs a stage; an exception is the step's world_fault
+        template<typename Stage>
+        void guarded(run_state& run, Stage&& stage);
+        // Ends the step in progress with a fault; the context stays, for resume
+        void fault(
+            run_state& run, network::protocol::world::step_status status, std::string host_id, std::string message);
+        void finish_operation();
+        void enter_phase(run_state& run, network::protocol::world_phase phase);
 
         tile_source& tiles_;
         tile_residency& residency_;
         const sensors::sensor_model_registry& sensor_models_;
         scene::asset_cache& cache_;
+        step_wiring& wiring_;
         const step_executor_options options_;
         std::unique_ptr<work_queue> queue_;
+        composed_states states_;
 
         mutable std::mutex mutex_;
         std::unique_ptr<run_state> run_; // null without a run
-        bool loading_ = false;
-        std::chrono::steady_clock::time_point operation_start_;
+        std::uint64_t run_count_ = 0;
+        // The operation in progress, for progress()
+        bool operating_ = false;
+        network::protocol::world_phase phase_ = network::protocol::world_phase::loading;
+        std::chrono::steady_clock::time_point phase_start_;
+        std::uint32_t stream_published_ = 0;
+        std::uint64_t bytes_published_ = 0;
 
         // The first active sets' ensure_active, while it's pending
         std::mutex active_mutex_;

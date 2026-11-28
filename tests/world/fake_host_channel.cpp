@@ -30,14 +30,31 @@ namespace avis::tests
         scripts_[{ phase, step }] = std::move(script);
     }
 
+    void fake_host_channel::set_drive(drive_model drive)
+    {
+        drive_ = std::move(drive);
+    }
+
+    void fake_host_channel::on_call(call_hook hook)
+    {
+        on_call_ = std::move(hook);
+    }
+
     world::phase_outcome fake_host_channel::default_outcome(
         const wh::host_phase phase, const std::uint64_t step, const std::int64_t time_ns) const
     {
         if (phase == wh::host_phase::advance)
         {
             wh::advance_reply reply{ .step_index = step };
-            reply.vehicle_state.simulation_time_ns = time_ns;
-            reply.vehicle_state.pose.position.x() = index_;
+            if (drive_)
+            {
+                reply.vehicle_state = drive_(step, time_ns);
+            }
+            else
+            {
+                reply.vehicle_state.simulation_time_ns = time_ns;
+                reply.vehicle_state.pose.position.x() = index_;
+            }
             return { .kind = world::phase_outcome_kind::replied, .reply = std::move(reply) };
         }
         return { .kind = world::phase_outcome_kind::replied,
@@ -84,6 +101,10 @@ namespace avis::tests
                 pending_time_ns_ = request.simulation_time_ns;
             }
         }
+        if (on_call_)
+        {
+            on_call_(wh::host_phase::advance, request.step_index);
+        }
         complete_later(
             call,
             script.delay,
@@ -113,6 +134,10 @@ namespace avis::tests
                 pending_time_ns_ = request.simulation_time_ns;
             }
         }
+        if (on_call_)
+        {
+            on_call_(wh::host_phase::observe, request.step_index);
+        }
         complete_later(
             call,
             script.delay,
@@ -141,6 +166,10 @@ namespace avis::tests
             call = calls_.size();
             calls_.push_back({ .phase = pending.first, .step = pending.second, .retry = true });
             pending_.reset();
+        }
+        if (on_call_)
+        {
+            on_call_(pending.first, pending.second);
         }
         complete_later(
             call,

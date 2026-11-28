@@ -5,6 +5,7 @@
 // (a reply, a fault, silence, a lost host) after a delay, on a thread of its own, so phases of several hosts overlap as
 // they do over Zenoh. Without a script a phase replies ok: advance with the vehicle at t_k (its x the host's index, so
 // replies can be told apart), observe with the stream range [10·index, 10·index + 1). Every call is recorded.
+// set_drive gives advance's vehicle state instead (a host driving); on_call runs a test's check at each phase.
 
 #include "world/host_channel.h"
 
@@ -13,6 +14,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -49,6 +51,15 @@ namespace avis::tests
 
         void script(network::protocol::world_host::host_phase phase, std::uint64_t step, fake_phase_script script);
 
+        // The vehicle state of advance k's default reply, from k and t_k; before the first phase
+        using drive_model = std::function<network::protocol::vehicle_state(std::uint64_t step, std::int64_t time_ns)>;
+        void set_drive(drive_model drive);
+
+        // Runs on the caller's thread at each advance, observe and retry_pending, before the phase completes; before
+        // the first phase
+        using call_hook = std::function<void(network::protocol::world_host::host_phase phase, std::uint64_t step)>;
+        void on_call(call_hook hook);
+
         void advance(network::protocol::world_host::advance_request request, world::phase_completion done) override;
         void observe(network::protocol::world_host::observe_request request, world::phase_completion done) override;
         void retry_pending(world::phase_completion done) override;
@@ -69,6 +80,8 @@ namespace avis::tests
 
         std::uint8_t index_;
         bool debug_mode_;
+        drive_model drive_;
+        call_hook on_call_;
         mutable std::mutex mutex_;
         std::map<std::pair<network::protocol::world_host::host_phase, std::uint64_t>, fake_phase_script> scripts_;
         std::vector<fake_channel_call> calls_;

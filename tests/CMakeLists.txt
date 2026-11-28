@@ -251,7 +251,12 @@ target_sources(AVIS_TESTS
 		world/test_world_ground.cpp
 		world/fake_host_channel.cpp
 		world/fake_host_channel.h
+		world/recording_scene_sink.cpp
+		world/recording_scene_sink.h
+		world/synthetic_world.cpp
+		world/synthetic_world.h
 		world/test_host_coordinator.cpp
+		world/test_step_executor.cpp
 		world/test_world_actors.cpp
 		world/test_world_load.cpp
 		world/test_world_service.cpp

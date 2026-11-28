@@ -3,6 +3,8 @@
 #include "shader_loading/shader_directory_loading.h"
 #include "world/step_executor.h"
 #include "world/world_catalogue.h"
+#include "world/zenoh_host_channel.h"
+#include "world/zenoh_scene_sink.h"
 
 #include "avis/log.h"
 #include "avis/rhi/completion_driver.h"
@@ -29,6 +31,54 @@ namespace avis::world
         namespace protocol = network::protocol::world;
 
         constexpr std::string_view deployment_hint = "was the World built and deployed with its shaders?";
+
+        // A run's steps over Zenoh (step_wiring.h): a zenoh_host_channel per host, the World's scene channels and
+        // its sensor keys. Contacts and sensors come with tasks 19.10 to 19.13.
+        class zenoh_step_wiring final : public step_wiring
+        {
+        public:
+            zenoh_step_wiring(network::session& session, const std::chrono::milliseconds host_timeout) noexcept :
+                session_{ session },
+                host_timeout_{ host_timeout }
+            {}
+
+            result<std::unique_ptr<host_channel>>
+                host_channel_for(const wired_run& run, const std::size_t host_index, work_queue& timers) override
+            {
+                const network::protocol::world::load_host& host = run.hosts[host_index].host->request;
+                auto channel = zenoh_host_channel::create(
+                    session_,
+                    timers,
+                    { .session_id = std::string{ run.session_id },
+                      .host_id = host.host_id,
+                      .debug_mode = host.debug_mode != 0,
+                      .host_communication_timeout = host_timeout_ });
+                if (!channel)
+                {
+                    return std::unexpected{ std::move(channel).error() };
+                }
+                return std::unique_ptr<host_channel>{ std::move(*channel) };
+            }
+
+            result<std::unique_ptr<scene_sink>> scene_sink_for(const wired_run& run) override
+            {
+                auto sink = zenoh_scene_sink::create(session_, run.session_id, run.world_id);
+                if (!sink)
+                {
+                    return std::unexpected{ std::move(sink).error() };
+                }
+                return std::unique_ptr<scene_sink>{ std::move(*sink) };
+            }
+
+            result<std::unique_ptr<sample_sink>> sample_sink_for(const wired_run& /*run*/) override
+            {
+                return std::make_unique<zenoh_sample_sink>(session_);
+            }
+
+        private:
+            network::session& session_;
+            std::chrono::milliseconds host_timeout_;
+        };
 
 #ifndef AVIS_WORLD_VERSION
 #    define AVIS_WORLD_VERSION "unknown"
@@ -318,12 +368,15 @@ namespace avis::world
         {
             missing += missing.empty() ? reason : "; " + reason;
         }
+        root->wiring_ =
+            std::make_unique<zenoh_step_wiring>(*root->session_, configuration.lockstep.host_communication_timeout);
         auto executor = step_executor::create(
             runtime::thread_pool(),
             *root->store_,
             *root->store_,
             root->sensor_models_,
             *root->cache_,
+            *root->wiring_,
             { .world_id = configuration.world_id,
               .worlds = std::move(worlds.locations),
               .gpu_supported = root->gpu_.features_ok(),

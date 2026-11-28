@@ -1,10 +1,14 @@
 #include "world/step_executor.h"
 
+#include "world/scene_publisher.h"
+#include "world/vehicle_report.h"
+
 #include "avis/log.h"
 #include "avis/network/framing.h"
 #include "avis/scene/assets/asset_cache.h"
 
 #include <algorithm>
+#include <exception>
 #include <format>
 #include <system_error>
 #include <utility>
@@ -16,17 +20,95 @@ namespace avis::world
         namespace protocol = network::protocol;
         namespace control = network::protocol::world;
         namespace wh = network::protocol::world_host;
+        using clock = std::chrono::steady_clock;
 
         protocol::diagnostic error_diagnostic(std::string message)
         {
             return { .severity = protocol::severity::error, .message = std::move(message) };
         }
+
+        std::string_view phase_name(const protocol::world_phase phase) noexcept
+        {
+            switch (phase)
+            {
+            case protocol::world_phase::loading:
+                return "loading";
+            case protocol::world_phase::actors:
+                return "actors";
+            case protocol::world_phase::advance:
+                return "advance";
+            case protocol::world_phase::compose:
+                return "compose";
+            case protocol::world_phase::contacts:
+                return "contacts";
+            case protocol::world_phase::sensors:
+                return "sensors";
+            case protocol::world_phase::observe:
+                return "observe";
+            case protocol::world_phase::publishing:
+                return "publishing";
+            }
+            return "unknown";
+        }
+
+        std::uint64_t microseconds_between(const clock::time_point from, const clock::time_point to) noexcept
+        {
+            return static_cast<std::uint64_t>(
+                std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::microseconds>(to - from).count()));
+        }
     } // namespace
+
+    // What step 0 wired the run to (step_wiring.h). The channels go before the coordinator, whose phases they
+    // complete.
+    struct step_executor::run_outputs
+    {
+        std::vector<wired_host> hosts;
+        std::unique_ptr<host_coordinator> coordinator;
+        std::vector<std::unique_ptr<host_channel>> channels;
+        std::unique_ptr<scene_sink> scene;
+        std::unique_ptr<sample_sink> samples;
+        std::unique_ptr<contact_stage> contacts; // null: none
+        std::unique_ptr<sensor_stage> sensors; // null: none
+    };
+
+    // The step in progress, or the faulted one that a resume completes
+    struct step_executor::step_context
+    {
+        control::step_request request;
+        step_completion done; // empty once a fault has answered; a resume gives a new one
+
+        std::vector<actor_state> actors;
+        std::vector<wh::advance_reply> advance_replies;
+        std::shared_ptr<const composed_state> state; // k, once composed
+        sensor_step sensors;
+        std::vector<wh::observe_request> observes;
+
+        // The World's phase timings (diagnostics only)
+        std::vector<protocol::phase_timing> timings;
+        protocol::world_phase phase = protocol::world_phase::loading;
+        clock::time_point phase_start = clock::now();
+
+        void close_phase(const clock::time_point now)
+        {
+            timings.push_back(
+                { .name = std::string{ phase_name(phase) }, .microseconds = microseconds_between(phase_start, now) });
+        }
+    };
+
+    // The last committed step, for replay (02 §7.2 rule 2)
+    struct retry_cache
+    {
+        control::step_result result;
+        std::vector<scene_frame> scene;
+        std::vector<produced_sample> samples;
+        std::vector<wh::observe_request> observes;
+    };
 
     struct step_executor::run_state
     {
         loaded_run loaded;
         std::string session_id;
+        std::uint64_t id = 0; // which load
 
         struct host
         {
@@ -40,7 +122,17 @@ namespace avis::world
         std::optional<double> far_radius_m;
         bool registration_closed = false;
 
-        run_state(loaded_run run, std::string session) : loaded{ std::move(run) }, session_id{ std::move(session) }
+        // The steps
+        std::unique_ptr<run_outputs> outputs; // from step 0
+        scene_publisher publisher;
+        std::uint64_t next_step = 0;
+        std::unique_ptr<step_context> step; // in progress, or faulted
+        std::optional<retry_cache> last; // next_step − 1's
+
+        run_state(loaded_run run, std::string session, const std::uint64_t run_id) :
+            loaded{ std::move(run) },
+            session_id{ std::move(session) },
+            id{ run_id }
         {
             hosts.resize(loaded.hosts.size());
         }
@@ -69,10 +161,11 @@ namespace avis::world
         tile_residency& residency,
         const sensors::sensor_model_registry& sensor_models,
         scene::asset_cache& cache,
+        step_wiring& wiring,
         step_executor_options options)
     {
         std::unique_ptr<step_executor> executor{ new step_executor{
-            tiles, residency, sensor_models, cache, std::move(options) } };
+            tiles, residency, sensor_models, cache, wiring, std::move(options) } };
         auto queue = work_queue::start(pool, "step executor");
         if (!queue)
         {
@@ -87,11 +180,13 @@ namespace avis::world
         tile_residency& residency,
         const sensors::sensor_model_registry& sensor_models,
         scene::asset_cache& cache,
+        step_wiring& wiring,
         step_executor_options options) :
         tiles_{ tiles },
         residency_{ residency },
         sensor_models_{ sensor_models },
         cache_{ cache },
+        wiring_{ wiring },
         options_{ std::move(options) }
     {}
 
@@ -102,6 +197,12 @@ namespace avis::world
             queue_->stop();
         }
         (void)wait_first_active_set();
+        {
+            // The channels' completions after this find the queue stopped
+            const std::scoped_lock lock{ mutex_ };
+            run_.reset();
+        }
+        states_.clear();
         if (!options_.mesh_directory.empty())
         {
             std::error_code ignored;
@@ -115,8 +216,9 @@ namespace avis::world
     {
         {
             const std::scoped_lock lock{ mutex_ };
-            loading_ = true;
-            operation_start_ = std::chrono::steady_clock::now();
+            operating_ = true;
+            phase_ = protocol::world_phase::loading;
+            phase_start_ = clock::now();
         }
         queue_->post(
             [this, session_id = std::move(session_id), request = std::move(request), done = std::move(done)]() mutable
@@ -127,10 +229,13 @@ namespace avis::world
     {
         // A restart: the store's ensure_active must finish before the world is opened again
         (void)wait_first_active_set();
+        std::unique_ptr<run_state> previous;
         {
             const std::scoped_lock lock{ mutex_ };
-            run_.reset();
+            previous = std::move(run_);
         }
+        previous.reset(); // its channels and sinks, outside the lock
+        states_.clear();
 
         const load_environment environment{ .worlds = options_.worlds,
                                             .gpu_supported = options_.gpu_supported,
@@ -140,9 +245,9 @@ namespace avis::world
             const std::scoped_lock lock{ mutex_ };
             if (outcome.run)
             {
-                run_ = std::make_unique<run_state>(std::move(*outcome.run), std::move(session_id));
+                run_ = std::make_unique<run_state>(std::move(*outcome.run), std::move(session_id), ++run_count_);
             }
-            loading_ = false;
+            operating_ = false;
         }
         done(std::move(outcome.reply));
     }
@@ -330,36 +435,635 @@ namespace avis::world
         return active_result_;
     }
 
-    // ---- The step (task 19.9)
-
-    void step_executor::not_yet(control::step_request request, step_completion done)
-    {
-        {
-            const std::scoped_lock lock{ mutex_ };
-            if (run_)
-            {
-                run_->registration_closed = true; // step 0 has started
-            }
-        }
-        done(
-            control::step_result{ .step_index = request.step_index,
-                                  .status = control::step_status::world_fault,
-                                  .fault = { .message = "this World can't step yet (task 19.9)" } });
-    }
+    // ---- The step's frame: entry points, faults, phases
 
     void step_executor::step(control::step_request request, step_completion done)
     {
-        not_yet(request, std::move(done));
+        {
+            const std::scoped_lock lock{ mutex_ };
+            operating_ = true;
+            phase_ = protocol::world_phase::loading;
+            phase_start_ = clock::now();
+            stream_published_ = 0;
+            bytes_published_ = 0;
+        }
+        queue_->post([this, request, done = std::move(done)]() mutable { start_step(request, std::move(done)); });
     }
 
     void step_executor::resume(control::step_request request, step_completion done)
     {
-        not_yet(request, std::move(done));
+        {
+            const std::scoped_lock lock{ mutex_ };
+            operating_ = true;
+            phase_start_ = clock::now();
+        }
+        queue_->post([this, request, done = std::move(done)]() mutable { start_resume(request, std::move(done)); });
     }
 
     void step_executor::replay(control::step_request request, step_completion done)
     {
-        not_yet(request, std::move(done));
+        {
+            const std::scoped_lock lock{ mutex_ };
+            operating_ = true;
+            phase_ = protocol::world_phase::publishing;
+            phase_start_ = clock::now();
+            stream_published_ = 0;
+            bytes_published_ = 0;
+        }
+        queue_->post([this, request, done = std::move(done)]() mutable { start_replay(request, std::move(done)); });
+    }
+
+    step_executor::run_state* step_executor::current_run(const std::uint64_t run_id) noexcept
+    {
+        // run_ changes only on this thread (load, unload) or before step 0 (registration, never during an operation)
+        run_state* run = run_.get();
+        return run != nullptr && run->id == run_id && run->step ? run : nullptr;
+    }
+
+    template<typename Stage>
+    void step_executor::guarded(run_state& run, Stage&& stage)
+    {
+        try
+        {
+            std::forward<Stage>(stage)();
+        }
+        catch (const std::exception& e)
+        {
+            fault(run, control::step_status::world_fault, {}, std::format("the step failed: {}", e.what()));
+        }
+    }
+
+    void step_executor::fault(
+        run_state& run, const control::step_status status, std::string host_id, std::string message)
+    {
+        if (!run.step)
+        {
+            // The step had ended (its completion threw)
+            log::get("world")->error("after step {}: {}", run.next_step - 1, message);
+            finish_operation();
+            return;
+        }
+        step_context& step = *run.step;
+        step.close_phase(clock::now());
+        log::get("world")->warn(
+            "step {}: {}{}",
+            step.request.step_index,
+            host_id.empty() ? std::string{} : std::format("host {}: ", host_id),
+            message);
+        step_completion done = std::move(step.done);
+        step.done = nullptr;
+        finish_operation();
+        if (done)
+        {
+            done(
+                control::step_result{ .step_index = step.request.step_index,
+                                      .status = status,
+                                      .fault = { .host_id = std::move(host_id), .message = std::move(message) } });
+        }
+    }
+
+    void step_executor::finish_operation()
+    {
+        const std::scoped_lock lock{ mutex_ };
+        operating_ = false;
+    }
+
+    void step_executor::enter_phase(run_state& run, const protocol::world_phase phase)
+    {
+        const clock::time_point now = clock::now();
+        step_context& step = *run.step;
+        step.close_phase(now);
+        step.phase = phase;
+        step.phase_start = now;
+        const std::scoped_lock lock{ mutex_ };
+        phase_ = phase;
+        phase_start_ = now;
+    }
+
+    // ---- Step 0's wiring (step_wiring.h)
+
+    result<void> step_executor::wire(run_state& run)
+    {
+        auto outputs = std::make_unique<run_outputs>();
+        for (std::size_t i = 0; i < run.hosts.size(); ++i)
+        {
+            outputs->hosts.push_back(
+                { .host = &run.loaded.hosts[i], .vehicle = &*run.hosts[i].vehicle, .sensors = run.hosts[i].sensors });
+        }
+        const wired_run view{
+            .session_id = run.session_id, .world_id = options_.world_id, .run = &run.loaded, .hosts = outputs->hosts
+        };
+
+        std::vector<coordinated_host> coordinated;
+        for (std::size_t i = 0; i < run.hosts.size(); ++i)
+        {
+            auto channel = wiring_.host_channel_for(view, i, *queue_);
+            if (!channel)
+            {
+                return std::unexpected{ std::move(channel).error() };
+            }
+            coordinated.push_back({ .host_id = run.loaded.hosts[i].request.host_id, .channel = channel->get() });
+            outputs->channels.push_back(std::move(*channel));
+        }
+        outputs->coordinator = std::make_unique<host_coordinator>(std::move(coordinated));
+
+        auto scene = wiring_.scene_sink_for(view);
+        if (!scene)
+        {
+            return std::unexpected{ std::move(scene).error() };
+        }
+        outputs->scene = std::move(*scene);
+        auto samples = wiring_.sample_sink_for(view);
+        if (!samples)
+        {
+            return std::unexpected{ std::move(samples).error() };
+        }
+        outputs->samples = std::move(*samples);
+        auto contacts = wiring_.contact_stage_for(view);
+        if (!contacts)
+        {
+            return std::unexpected{ std::move(contacts).error() };
+        }
+        outputs->contacts = std::move(*contacts);
+        auto sensors = wiring_.sensor_stage_for(view);
+        if (!sensors)
+        {
+            return std::unexpected{ std::move(sensors).error() };
+        }
+        outputs->sensors = std::move(*sensors);
+
+        const std::scoped_lock lock{ mutex_ };
+        run.outputs = std::move(outputs);
+        return {};
+    }
+
+    // ---- The step (05 §3)
+
+    void step_executor::start_step(control::step_request request, step_completion done)
+    {
+        run_state* run = run_.get();
+        const auto refuse = [&](const control::step_status status, std::string message)
+        {
+            finish_operation();
+            log::get("world")->warn("step {}: {}", request.step_index, message);
+            done(
+                control::step_result{
+                    .step_index = request.step_index, .status = status, .fault = { .message = std::move(message) } });
+        };
+        if (run == nullptr)
+        {
+            refuse(control::step_status::world_fault, "no run is loaded");
+            return;
+        }
+        {
+            const std::scoped_lock lock{ mutex_ };
+            run->registration_closed = true; // step 0 has started (D-232)
+        }
+        if (request.step_index != run->next_step)
+        {
+            refuse(
+                control::step_status::world_fault,
+                std::format("step {} isn't the executor's next one, {}", request.step_index, run->next_step));
+            return;
+        }
+        if (!run->outputs)
+        {
+            if (!run->every_host_subscribed())
+            {
+                refuse(control::step_status::not_ready, "not every host has registered and subscribed");
+                return;
+            }
+            if (auto wired = wire(*run); !wired)
+            {
+                refuse(
+                    control::step_status::world_fault,
+                    std::format("the run's hosts and outputs couldn't be wired: {}", wired.error().message));
+                return;
+            }
+        }
+        run->step = std::make_unique<step_context>();
+        run->step->request = request;
+        run->step->done = std::move(done);
+        guarded(*run, [&] { ensure_active_set(*run); });
+    }
+
+    // 0. The active set around each vehicle's current pose (05 §3 prefetch); the step waits for it
+    void step_executor::ensure_active_set(run_state& run)
+    {
+        // Step 0: the subscription started the first active sets
+        (void)wait_first_active_set();
+        std::vector<active_centre> centres;
+        const std::shared_ptr<const composed_state> previous = states_.latest();
+        for (std::size_t i = 0; i < run.hosts.size(); ++i)
+        {
+            centres.push_back(
+                { .position = previous ? previous->vehicles[i].state.pose.position :
+                                         run.loaded.hosts[i].initial_state.pose.position });
+            for (const run_sensor& sensor : run.hosts[i].sensors)
+            {
+                if (sensor.pose_binding == wh::pose_binding::world)
+                {
+                    centres.push_back({ .position = sensor.mount.position });
+                }
+            }
+        }
+        const std::uint64_t run_id = run.id;
+        residency_.ensure_active(
+            centres,
+            [this, run_id](result<void> outcome)
+            {
+                queue_->post([this, run_id, outcome = std::move(outcome)]() mutable
+                             { after_active_set(run_id, std::move(outcome)); });
+            });
+    }
+
+    void step_executor::after_active_set(const std::uint64_t run_id, result<void> outcome)
+    {
+        run_state* run = current_run(run_id);
+        if (run == nullptr)
+        {
+            return;
+        }
+        if (!outcome)
+        {
+            fault(
+                *run,
+                control::step_status::data_error,
+                {},
+                std::format("an active tile didn't load: {}", outcome.error().message));
+            return;
+        }
+        guarded(*run, [&] { advance_hosts(*run); });
+    }
+
+    // 1. The actors at t_k; 2. advance k to every host
+    void step_executor::advance_hosts(run_state& run)
+    {
+        step_context& step = *run.step;
+        enter_phase(run, protocol::world_phase::actors);
+        step.actors = run.loaded.actors.at(step.request.simulation_time_ns);
+
+        enter_phase(run, protocol::world_phase::advance);
+        const std::uint64_t run_id = run.id;
+        run.outputs->coordinator->advance(
+            { .step_index = step.request.step_index,
+              .simulation_time_ns = step.request.simulation_time_ns,
+              .delta_time_ns = step.request.delta_time_ns },
+            [this, run_id](phase_result result)
+            {
+                queue_->post([this, run_id, result = std::move(result)]() mutable
+                             { after_advance(run_id, std::move(result)); });
+            });
+    }
+
+    // 3. Validate, place, contacts, state k; 4. the samples; 5. observe k
+    void step_executor::after_advance(const std::uint64_t run_id, phase_result result)
+    {
+        run_state* run = current_run(run_id);
+        if (run == nullptr)
+        {
+            return;
+        }
+        if (result.status != control::step_status::ok)
+        {
+            fault(*run, result.status, std::move(result.host_id), std::move(result.message));
+            return;
+        }
+        guarded(
+            *run,
+            [&]
+            {
+                step_context& step = *run->step;
+                const control::step_request& request = step.request;
+                step.advance_replies = result.advance_replies();
+
+                enter_phase(*run, protocol::world_phase::compose);
+                const std::shared_ptr<const composed_state> previous = states_.latest();
+                composed_state state{ .step_index = request.step_index,
+                                      .simulation_time_ns = request.simulation_time_ns,
+                                      .actors = step.actors,
+                                      .active_tiles = tiles_.active() };
+                for (std::size_t i = 0; i < run->hosts.size(); ++i)
+                {
+                    const run_host& host = run->loaded.hosts[i];
+                    const protocol::vehicle_state& report = step.advance_replies[i].vehicle_state;
+                    const report_expectation expected{
+                        .step_index = request.step_index,
+                        .simulation_time_ns = request.simulation_time_ns,
+                        .delta_time_ns = request.delta_time_ns,
+                        .previous =
+                            request.step_index == 0 || !previous ? host.initial_state : previous->vehicles[i].state,
+                    };
+                    if (auto violation = check_vehicle_report(report, expected))
+                    {
+                        fault(*run, control::step_status::host_fault, host.request.host_id, std::move(*violation));
+                        return;
+                    }
+                    state.vehicles.push_back(
+                        { .host_id = host.request.host_id,
+                          .entity = host.vehicle,
+                          .group = host.group,
+                          .state = report });
+                }
+
+                enter_phase(*run, protocol::world_phase::contacts);
+                if (run->outputs->contacts)
+                {
+                    auto contacts = run->outputs->contacts->check(state);
+                    if (!contacts)
+                    {
+                        fault(
+                            *run,
+                            control::step_status::world_fault,
+                            {},
+                            std::format("the contacts failed: {}", contacts.error().message));
+                        return;
+                    }
+                    for (std::size_t i = 0; i < state.vehicles.size() && i < contacts->size(); ++i)
+                    {
+                        state.vehicles[i].contacts = std::move((*contacts)[i].contacts);
+                        state.vehicles[i].on_drivable = (*contacts)[i].on_drivable;
+                    }
+                }
+                // State k: requests answer from it from now on (05 §3.1)
+                step.state = std::make_shared<const composed_state>(std::move(state));
+                states_.compose(step.state);
+
+                enter_phase(*run, protocol::world_phase::sensors);
+                if (run->outputs->sensors)
+                {
+                    auto produced = run->outputs->sensors->produce(*step.state);
+                    if (!produced)
+                    {
+                        fault(
+                            *run,
+                            control::step_status::world_fault,
+                            {},
+                            std::format("the sensors failed: {}", produced.error().message));
+                        return;
+                    }
+                    step.sensors = std::move(*produced);
+                }
+                else
+                {
+                    // No sensor produces: every subscribed sensor's range is empty (its key's sequence stays 0)
+                    step.sensors = {};
+                    for (const run_state::host& host : run->hosts)
+                    {
+                        auto& ranges = step.sensors.ranges.emplace_back();
+                        for (const run_sensor& sensor : host.sensors)
+                        {
+                            ranges.push_back({ .sensor_id = sensor.sensor_id });
+                        }
+                    }
+                }
+                step.sensors.ranges.resize(run->hosts.size());
+                // Lockstep samples go out before observe k (05 §3)
+                for (const produced_sample& sample : step.sensors.samples)
+                {
+                    run->outputs->samples->publish(sample.key, sample.frame.span());
+                }
+
+                enter_phase(*run, protocol::world_phase::observe);
+                step.observes.clear();
+                for (std::size_t i = 0; i < run->hosts.size(); ++i)
+                {
+                    const composed_vehicle& vehicle = step.state->vehicles[i];
+                    step.observes.push_back(
+                        { .step_index = request.step_index,
+                          .simulation_time_ns = request.simulation_time_ns,
+                          .sensor_ranges = step.sensors.ranges[i],
+                          .contacts = vehicle.contacts,
+                          .on_drivable = vehicle.on_drivable });
+                }
+                const std::uint64_t id = run->id;
+                run->outputs->coordinator->observe(
+                    step.observes,
+                    [this, id](phase_result observed)
+                    {
+                        queue_->post([this, id, observed = std::move(observed)]() mutable
+                                     { after_observe(id, std::move(observed)); });
+                    });
+            });
+    }
+
+    // 6. The World's scene stream; 7. the step_result
+    void step_executor::after_observe(const std::uint64_t run_id, phase_result result)
+    {
+        run_state* run = current_run(run_id);
+        if (run == nullptr)
+        {
+            return;
+        }
+        if (result.status != control::step_status::ok)
+        {
+            fault(*run, result.status, std::move(result.host_id), std::move(result.message));
+            return;
+        }
+        guarded(
+            *run,
+            [&]
+            {
+                step_context& step = *run->step;
+                const std::vector<wh::observe_reply> observed = result.observe_replies();
+
+                enter_phase(*run, protocol::world_phase::publishing);
+                const std::uint64_t world_first = run->publisher.next_sequence();
+                auto frames = run->publisher.step_messages(*step.state);
+                if (!frames)
+                {
+                    fault(
+                        *run,
+                        control::step_status::data_error,
+                        {},
+                        std::format("the scene stream couldn't be framed: {}", frames.error().message));
+                    return;
+                }
+                for (const scene_frame& frame : *frames)
+                {
+                    run->outputs->scene->publish(frame.channel, frame.frame.span());
+                    const std::scoped_lock lock{ mutex_ };
+                    ++stream_published_;
+                    bytes_published_ += frame.frame.size();
+                }
+
+                const control::step_request& request = step.request;
+                control::step_result reply{ .step_index = request.step_index,
+                                            .status =
+                                                completed_step_status(request.step_index, run->loaded.step_count) };
+                reply.sources.push_back(
+                    { .source = {}, .stream_first = world_first, .stream_end = run->publisher.next_sequence() });
+                for (std::size_t i = 0; i < run->hosts.size(); ++i)
+                {
+                    const std::string& host_id = run->loaded.hosts[i].request.host_id;
+                    reply.sources.push_back(
+                        { .source = host_id,
+                          .stream_first = observed[i].stream_first,
+                          .stream_end = observed[i].stream_end });
+                }
+                for (std::size_t i = 0; i < run->hosts.size(); ++i)
+                {
+                    for (const wh::sensor_range& range : step.sensors.ranges[i])
+                    {
+                        reply.sensor_ranges.push_back(
+                            { .host_id = run->loaded.hosts[i].request.host_id,
+                              .sensor_id = range.sensor_id,
+                              .first = range.first,
+                              .end = range.end });
+                    }
+                }
+                step.close_phase(clock::now());
+                reply.timings.push_back({ .process = {}, .phases = std::move(step.timings) });
+                for (std::size_t i = 0; i < run->hosts.size(); ++i)
+                {
+                    control::process_timings host{ .process = run->loaded.hosts[i].request.host_id,
+                                                   .phases = step.advance_replies[i].timings };
+                    host.phases.insert(host.phases.end(), observed[i].timings.begin(), observed[i].timings.end());
+                    reply.timings.push_back(std::move(host));
+                }
+
+                // The retry cache: this step is the last committed one now
+                run->last = retry_cache{ .result = reply,
+                                         .scene = std::move(*frames),
+                                         .samples = std::move(step.sensors.samples),
+                                         .observes = std::move(step.observes) };
+                run->next_step = request.step_index + 1;
+                step_completion done = std::move(step.done);
+                run->step.reset();
+                finish_operation();
+                if (done)
+                {
+                    done(std::move(reply));
+                }
+            });
+    }
+
+    // ---- resume (02a §3.5): the pending phase to the silent hosts, then the rest of the step
+
+    void step_executor::start_resume(control::step_request request, step_completion done)
+    {
+        run_state* run = run_.get();
+        const auto refuse = [&](std::string message)
+        {
+            finish_operation();
+            log::get("world")->warn("step {}: {}", request.step_index, message);
+            done(
+                control::step_result{ .step_index = request.step_index,
+                                      .status = control::step_status::world_fault,
+                                      .fault = { .message = std::move(message) } });
+        };
+        if (run == nullptr || !run->step || !run->outputs)
+        {
+            refuse("there's no faulted step to resume");
+            return;
+        }
+        if (run->step->request.step_index != request.step_index)
+        {
+            refuse(
+                std::format("step {} isn't the faulted step, {}", request.step_index, run->step->request.step_index));
+            return;
+        }
+        const auto pending = run->outputs->coordinator->pending();
+        if (!pending)
+        {
+            refuse(std::format("step {} has no host phase to resume", request.step_index));
+            return;
+        }
+        step_context& step = *run->step;
+        step.done = std::move(done);
+        const bool advancing = pending->first == wh::host_phase::advance;
+        enter_phase(*run, advancing ? protocol::world_phase::advance : protocol::world_phase::observe);
+        const std::uint64_t run_id = run->id;
+        run->outputs->coordinator->resume(
+            [this, run_id, advancing](phase_result result)
+            {
+                queue_->post(
+                    [this, run_id, advancing, result = std::move(result)]() mutable
+                    {
+                        if (advancing)
+                        {
+                            after_advance(run_id, std::move(result));
+                        }
+                        else
+                        {
+                            after_observe(run_id, std::move(result));
+                        }
+                    });
+            });
+    }
+
+    // ---- replay (02 §7.2 rule 2): the cache again, with the original sequences
+
+    void step_executor::start_replay(control::step_request request, step_completion done)
+    {
+        run_state* run = run_.get();
+        if (run == nullptr || !run->last || run->last->result.step_index != request.step_index || !run->outputs)
+        {
+            finish_operation();
+            done(
+                control::step_result{
+                    .step_index = request.step_index,
+                    .status = control::step_status::world_fault,
+                    .fault = { .message = std::format("step {} isn't the last committed step", request.step_index) } });
+            return;
+        }
+        log::get("world")->info("step {}: re-publishing for a retry", request.step_index);
+        for (const produced_sample& sample : run->last->samples)
+        {
+            run->outputs->samples->publish(sample.key, sample.frame.span());
+        }
+        run->step = std::make_unique<step_context>();
+        run->step->request = request;
+        run->step->done = std::move(done);
+        {
+            const std::scoped_lock lock{ mutex_ };
+            phase_ = protocol::world_phase::observe;
+            phase_start_ = clock::now();
+        }
+        const std::uint64_t run_id = run->id;
+        run->outputs->coordinator->observe(
+            run->last->observes,
+            [this, run_id](phase_result result)
+            {
+                queue_->post([this, run_id, result = std::move(result)]() mutable
+                             { after_replay_observe(run_id, std::move(result)); });
+            });
+    }
+
+    void step_executor::after_replay_observe(const std::uint64_t run_id, phase_result result)
+    {
+        run_state* run = current_run(run_id);
+        if (run == nullptr)
+        {
+            return;
+        }
+        if (result.status != control::step_status::ok)
+        {
+            log::get("world")->warn(
+                "step {}: the hosts' re-publication failed: {}{}",
+                run->step->request.step_index,
+                result.host_id.empty() ? std::string{} : std::format("host {}: ", result.host_id),
+                result.message);
+        }
+        {
+            const std::scoped_lock lock{ mutex_ };
+            phase_ = protocol::world_phase::publishing;
+            phase_start_ = clock::now();
+        }
+        for (const scene_frame& frame : run->last->scene)
+        {
+            run->outputs->scene->publish(frame.channel, frame.frame.span());
+            const std::scoped_lock lock{ mutex_ };
+            ++stream_published_;
+            bytes_published_ += frame.frame.size();
+        }
+        step_completion done = std::move(run->step->done);
+        run->step.reset();
+        finish_operation();
+        if (done)
+        {
+            done(run->last->result);
+        }
     }
 
     // ---- unload (02 §5.7)
@@ -367,8 +1071,24 @@ namespace avis::world
     void step_executor::unload()
     {
         (void)wait_first_active_set();
-        const std::scoped_lock lock{ mutex_ };
-        run_.reset();
+        const auto drop = [this]
+        {
+            std::unique_ptr<run_state> run;
+            {
+                const std::scoped_lock lock{ mutex_ };
+                run = std::move(run_);
+            }
+            run.reset(); // its channels and sinks, outside the lock
+            states_.clear();
+        };
+        if (queue_->on_queue_thread())
+        {
+            drop();
+        }
+        else
+        {
+            queue_->run(drop);
+        }
     }
 
     bool step_executor::hosts_ready() const
@@ -380,13 +1100,18 @@ namespace avis::world
     run_progress step_executor::progress() const
     {
         const std::scoped_lock lock{ mutex_ };
-        run_progress progress{ .phase = protocol::world_phase::loading };
-        if (loading_)
+        run_progress progress{ .phase = phase_,
+                               .stream_published = stream_published_,
+                               .bytes_published = bytes_published_ };
+        if (operating_)
         {
-            progress.phase_elapsed_ms =
-                static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                               std::chrono::steady_clock::now() - operation_start_)
-                                               .count());
+            progress.phase_elapsed_ms = static_cast<std::uint32_t>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - phase_start_).count());
+            if (run_ && run_->outputs &&
+                (phase_ == protocol::world_phase::advance || phase_ == protocol::world_phase::observe))
+            {
+                progress.waiting_for = run_->outputs->coordinator->waiting_for();
+            }
         }
         return progress;
     }
@@ -402,7 +1127,8 @@ namespace avis::world
                              .frame = run_->loaded.frame,
                              .active_radius_m = run_->active_radius_m,
                              .far_radius_m = run_->far_radius_m,
-                             .registration_closed = run_->registration_closed };
+                             .registration_closed = run_->registration_closed,
+                             .next_step = run_->next_step };
         for (std::size_t i = 0; i < run_->hosts.size(); ++i)
         {
             const run_state::host& host = run_->hosts[i];
