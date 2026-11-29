@@ -29,15 +29,16 @@ namespace avis::driver_host
     struct step_executor_options
     {
         const model::model_registry* models = nullptr; // nullptr: the built-in ones
-        run_interfaces interfaces;
+        output_interfaces output;
+        tile_payload_cache* tiles = nullptr; // not nullptr
         unsigned suggested_thread_count = 1;
     };
 
     class step_executor final : public run_executor
     {
     public:
-        // Starts the executor's thread on `pool`. `session`, the models and the interfaces outlive it. Fails with the
-        // pool's errors.
+        // Starts the executor's thread on `pool`. `session`, the models, the interfaces and the tiles outlive it. Fails
+        // with the pool's errors.
         static result<std::unique_ptr<step_executor>>
             start(network::session& session, threading::thread_pool& pool, step_executor_options options);
 

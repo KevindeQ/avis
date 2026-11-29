@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace avis::driver_host
@@ -61,12 +62,17 @@ namespace avis::driver_host
             return std::move(decoded->second);
         }
 
+        // The reply to a session-independent key of the World's (02a §7.2), which takes no request. Fails with the
+        // query's errors or generic_error_kind::cancelled.
+        result<network::message_buffer> fetch(std::string_view key) const;
+
         const std::string& world_id() const noexcept
         {
             return world_id_;
         }
 
     private:
+        result<network::message_buffer> query(std::string_view key, network::message_buffer payload) const;
         result<network::message_buffer> send(network::keys::world_method method, network::message_buffer frame) const;
 
         network::session* session_;

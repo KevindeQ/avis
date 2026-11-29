@@ -82,7 +82,8 @@ namespace avis::driver_host
                         std::move(request),
                         { .session = session_,
                           .models = options_.models,
-                          .interfaces = options_.interfaces,
+                          .output = options_.output,
+                          .tiles = options_.tiles,
                           .suggested_thread_count = options_.suggested_thread_count,
                           .stop = stop_.get_token() });
                 }

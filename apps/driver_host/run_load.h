@@ -9,7 +9,9 @@
 #include "driver_host/model/model.h"
 #include "driver_host/model/registry.h"
 #include "driver_host/run_executor.h"
+#include "driver_host/tile_payload_cache.h"
 #include "driver_host/world_connection.h"
+#include "driver_host/zenoh_world_client.h"
 
 #include "avis/network/protocol/host/control.h"
 #include "avis/network/protocol/world_host/registration.h"
@@ -24,11 +26,9 @@
 
 namespace avis::driver_host
 {
-    // What a model's context is made of; outlives the runs
-    struct run_interfaces
+    // Where a model's output goes; outlives the runs
+    struct output_interfaces
     {
-        model::world_services* world = nullptr;
-        model::privileged_world* privileged = nullptr;
         model::belief_writer* belief = nullptr;
         model::debug_draw* debug = nullptr;
         model::signal_sink* signals = nullptr;
@@ -39,7 +39,8 @@ namespace avis::driver_host
     {
         network::session* session = nullptr;
         const model::model_registry* models = nullptr;
-        run_interfaces interfaces;
+        output_interfaces output;
+        tile_payload_cache* tiles = nullptr;
         unsigned suggested_thread_count = 1; // for a model's own threads (05a §5.1)
         stdexec::inplace_stop_token stop; // ends a World request in progress
     };
@@ -60,7 +61,8 @@ namespace avis::driver_host
         std::vector<network::protocol::world_host::sensor_subscription> subscriptions;
         std::vector<network::protocol::world_host::subscribed_sensor> sensors;
 
-        // The model goes before its context
+        // The model goes before its context, and that before the client it asks the World through
+        std::unique_ptr<zenoh_world_client> client;
         std::unique_ptr<model::context> context;
         std::unique_ptr<model::driving_model> model;
     };

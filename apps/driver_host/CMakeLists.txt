@@ -35,8 +35,12 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	run_load.h
 	step_executor.cpp
 	step_executor.h
+	tile_payload_cache.cpp
+	tile_payload_cache.h
 	world_connection.cpp
-	world_connection.h)
+	world_connection.h
+	zenoh_world_client.cpp
+	zenoh_world_client.h)
 
 target_compile_features(AVIS_DRIVER_HOST_COMPONENTS PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
 set_target_properties(AVIS_DRIVER_HOST_COMPONENTS
@@ -52,7 +56,11 @@ target_link_libraries(AVIS_DRIVER_HOST_COMPONENTS
 		AVIS_APPLICATION
 		AVIS_LIB
 		AVIS_YAML_READING
-		yaml-cpp::yaml-cpp)
+		yaml-cpp::yaml-cpp
+
+	# The cached tile payloads' checksums
+	PRIVATE
+		xxHash::xxhash)
 
 # The executable lives in its own directory, <bin>/driver_host/, with its configuration and logs, apart from the
 # Workbench's and the World's (12 §13 starts it from there)

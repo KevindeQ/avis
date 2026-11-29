@@ -114,11 +114,18 @@ flowchart LR
 ## 20.5 World client and tile cache
 05a §5.2, 02a §6, §7.
 
-- [ ] `zenoh_world_client.*` implements `world_services` and `privileged_world` with synchronous calls on the step executor; numbers requests per step (the request index, reset at each phase's start, reported as `request_count`); returns a `refused` reply as an error; never builds tile keys itself (02a §7.1).
-- [ ] `tile_payload_cache.*`: tile payloads cached on disk by key (`tile_cache.path`, `size_limit`, LRU), across steps and runs; a payload is fetched only once per key.
-- [ ] `ground` is batched by the model (D-226); the client sends one request per call.
+- [x] `zenoh_world_client.*` implements `world_services` and `privileged_world` with synchronous calls on the step executor; numbers requests per step (the request index, across both phases; `request_count` starts over at each phase); returns a `refused` reply as an error; never builds tile keys itself (02a §7.1).
+  - *As implemented:* the details are in 05a §5.2. The request index was to start over at each phase here, but 02a §6.1 counts it across both, and two requests of one step would have shared a noise seed. 20.6 calls `begin_phase` before each phase.
+  - One client per run, the `loaded_run`'s; `placeholder_world` is gone, and `run_interfaces` became `output_interfaces`.
+  - No `known_keys`. A key is fetched only if the run's World handed it out.
+  - *Open:* privileged requests in `create` and `reset` are declined, since the vehicle isn't registered yet, although 02a §6.1 speaks of a mesh fetched while loading. Registering before creating the model would allow them.
+- [x] `tile_payload_cache.*`: tile payloads cached on disk by key (`tile_cache.path`, `size_limit`, LRU), across steps and runs; a payload is fetched only once per key.
+  - *As implemented:* by the key without the World's and the tile's id, since the hash, LOD and filter say what the payload is. Also in memory (512 MiB, not configurable), so a model that asks for its corridor every step doesn't decode it every step. A corridor's missing tiles are fetched one after another.
+- [x] `ground` is batched by the model (D-226); the client sends one request per call.
 
 **Tests** (`test_world_client.cpp`, `[driver_host]`, fake World): request indices count from 0 per step; a refused `ideal_objects` is an error the model sees; a tile fetched twice comes from the cache the second time; a cache over its limit evicts the oldest.
+
+*As implemented: 9 cases, two of them on the cache alone, and one more in `test_host_load.cpp` (a model that asks while it loads). The fake World answers `route`, `world_geometry` and `tile` too, and its answers can be scripted.*
 
 ## 20.6 Step executor and samples
 05a §5.1, 02a §3.2, §3.3, §3.5, §5.2.

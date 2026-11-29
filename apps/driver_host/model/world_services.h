@@ -161,7 +161,8 @@ namespace avis::driver_host::model
         // every wheel at once (D-226).
         virtual result<std::vector<std::optional<ground_sample>>> ground(std::span<const Eigen::Vector3d> points) = 0;
 
-        // The ground faces of every tile around a run-frame polyline, `width` metres wide in total; by tile id
+        // The ground faces of every tile around a run-frame polyline, `width` metres wide in total; by tile id. A tile
+        // without ground has an empty mesh.
         virtual result<std::vector<placed_tile>>
             ground_corridor(std::span<const Eigen::Vector3d> polyline, float width) = 0;
 

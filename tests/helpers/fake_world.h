@@ -94,6 +94,22 @@ namespace avis::tests
         // Files named by their hash (16 lowercase hex characters), served on the asset keys (02 §5.10)
         std::filesystem::path asset_directory;
 
+        // Answers to the hosts' requests (02a §6, §7), on the service thread. Without one: a description with the
+        // World's id, flat drivable ground under every point, no tiles, an unknown route, no objects. A privileged
+        // request that the host's registration switched off is refused before.
+        std::function<network::protocol::world_host::world_info_reply()> world_info;
+        std::function<network::protocol::world_host::ground_reply(const network::protocol::world_host::ground_request&)>
+            ground;
+        std::function<network::protocol::world_host::route_reply(const network::protocol::world_host::route_request&)>
+            route;
+        std::function<network::protocol::world_host::world_geometry_reply(
+            const network::protocol::world_host::world_geometry_request&)>
+            world_geometry;
+        std::function<network::protocol::world_host::ideal_objects_reply(
+            const network::protocol::world_host::ideal_objects_request&)>
+            ideal_objects;
+        std::map<std::string, network::protocol::world_host::tile_payload> tiles; // by key; another is an error reply
+
         bool sensor_shared_memory = false; // sensor publishers with shared_memory (02 §2.1)
     };
 
@@ -124,6 +140,7 @@ namespace avis::tests
         int loads() const;
         int describes() const; // describe queries answered
         std::vector<world_request_record> requests() const; // world services and privileged requests
+        std::vector<std::string> tile_fetches() const; // the keys, in arrival order
         // "register_vehicle host-a", "subscribe host-a", in arrival order
         std::vector<std::string> registration_requests() const;
         std::optional<network::protocol::world_host::register_vehicle_request> last_registration() const;

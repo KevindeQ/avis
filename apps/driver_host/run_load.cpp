@@ -190,14 +190,16 @@ namespace avis::driver_host
 
             bool create_model()
             {
-                const run_interfaces& interfaces = environment_.interfaces;
+                const output_interfaces& output = environment_.output;
+                run_->client =
+                    std::make_unique<zenoh_world_client>(run_->world, *environment_.tiles, run_->binding.host_id);
                 run_->context = std::make_unique<model::context>(
-                    model::context_interfaces{ .world = *interfaces.world,
-                                               .privileged = *interfaces.privileged,
-                                               .belief = *interfaces.belief,
-                                               .debug = *interfaces.debug,
-                                               .signals = *interfaces.signals,
-                                               .events = *interfaces.events,
+                    model::context_interfaces{ .world = *run_->client,
+                                               .privileged = *run_->client,
+                                               .belief = *output.belief,
+                                               .debug = *output.debug,
+                                               .signals = *output.signals,
+                                               .events = *output.events,
                                                .log = log::get(std::format("model.{}", info_->name)) },
                     model::run_facts{ .seed = request_.random_seed,
                                       .timestep_ns = request_.timestep_ns,

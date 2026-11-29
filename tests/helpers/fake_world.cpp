@@ -164,6 +164,7 @@ namespace avis::tests
         int load_count = 0;
         int describe_count = 0;
         std::vector<world_request_record> request_log;
+        std::vector<std::string> tile_log;
         std::vector<std::string> registrations;
         std::optional<wh::register_vehicle_request> last_registration;
         std::optional<wh::subscribe_request> last_subscription;
@@ -226,6 +227,9 @@ namespace avis::tests
             discovery.push_back(declare(
                 checked_key(keys::world_rpc(options.world_id, keys::discovery_method::connect)),
                 [this](incoming_query query) { on_connect(std::move(query)); }));
+            assets.push_back(declare(
+                checked_key(keys::all_world_tiles(options.world_id)),
+                [this](incoming_query query) { on_tile(std::move(query)); }));
             if (!options.asset_directory.empty())
             {
                 for (std::string key : { checked_key(keys::all_world_asset_tiles(options.world_id)),
@@ -384,6 +388,8 @@ namespace avis::tests
             add(keys::world_method::subscribe, &impl::on_subscribe);
             add(keys::world_method::world_info, &impl::on_world_info);
             add(keys::world_method::ground, &impl::on_ground);
+            add(keys::world_method::route, &impl::on_route);
+            add(keys::world_method::world_geometry, &impl::on_world_geometry);
             add(keys::world_method::ideal_objects, &impl::on_ideal_objects);
 
             for (const keys::world_scene_channel channel : world_channels)
@@ -796,7 +802,8 @@ namespace avis::tests
             {
                 record_request(keys::world_method::world_info, request->prefix);
             }
-            reply_with(query, wh::world_info_reply{ .name = options.world_id });
+            reply_with(
+                query, options.world_info ? options.world_info() : wh::world_info_reply{ .name = options.world_id });
         }
 
         void on_ground(incoming_query query)
@@ -809,11 +816,75 @@ namespace avis::tests
             }
             record_request(keys::world_method::ground, request->prefix);
             wh::ground_reply reply;
-            if (const auto* points = std::get_if<wh::ground_points>(&request->query))
+            if (options.ground)
+            {
+                reply = options.ground(*request);
+            }
+            else if (const auto* points = std::get_if<wh::ground_points>(&request->query))
             {
                 reply.samples.resize(points->points.size(), wh::ground_sample{ .class_id = 1, .drivable = true });
             }
             reply_with(query, reply, request->prefix.step_index);
+        }
+
+        void on_route(incoming_query query)
+        {
+            const auto request = decode_frame<wh::route_request>(query.payload());
+            if (!request)
+            {
+                reply_with(query, wh::route_reply{ .status = wh::request_status::invalid_request });
+                return;
+            }
+            record_request(keys::world_method::route, request->prefix);
+            reply_with(
+                query,
+                options.route ? options.route(*request) : wh::route_reply{ .status = wh::request_status::not_found },
+                request->prefix.step_index);
+        }
+
+        void on_world_geometry(incoming_query query)
+        {
+            const auto request = decode_frame<wh::world_geometry_request>(query.payload());
+            if (!request)
+            {
+                reply_with(query, wh::world_geometry_reply{ .status = wh::request_status::invalid_request });
+                return;
+            }
+            record_request(keys::world_method::world_geometry, request->prefix);
+            const run_host* host = find_host(request->prefix.host_id);
+            wh::world_geometry_reply reply;
+            if (host == nullptr)
+            {
+                reply.status = wh::request_status::not_found;
+            }
+            else if (!host->privileged.world_geometry)
+            {
+                reply.status = wh::request_status::refused;
+                reply.diagnostics.push_back(
+                    { .severity = protocol::severity::error,
+                      .message = "world_geometry is switched off for this host" });
+            }
+            else if (options.world_geometry)
+            {
+                reply = options.world_geometry(*request);
+            }
+            reply_with(query, reply, request->prefix.step_index);
+        }
+
+        void on_tile(incoming_query query)
+        {
+            const std::string key{ query.key() };
+            {
+                const std::scoped_lock lock{ shared_mutex };
+                tile_log.push_back(key);
+            }
+            const auto found = options.tiles.find(key);
+            if (found == options.tiles.end())
+            {
+                (void)query.reply_error(message_buffer{});
+                return;
+            }
+            reply_with(query, found->second);
         }
 
         void on_ideal_objects(incoming_query query)
@@ -840,6 +911,10 @@ namespace avis::tests
             }
             else
             {
+                if (options.ideal_objects)
+                {
+                    reply = options.ideal_objects(*request);
+                }
                 // Every answer is published on objects/{host_id} with the World's stream sequence (02 §7.3)
                 const std::uint64_t sequence = world_sequence.fetch_add(1);
                 message_buffer frame = encode_frame(sequence, wh::ideal_objects_record{ *request, reply });
@@ -1636,6 +1711,12 @@ namespace avis::tests
     {
         const std::scoped_lock lock{ impl_->shared_mutex };
         return impl_->request_log;
+    }
+
+    std::vector<std::string> fake_world::tile_fetches() const
+    {
+        const std::scoped_lock lock{ impl_->shared_mutex };
+        return impl_->tile_log;
     }
 
     std::vector<std::string> fake_world::registration_requests() const

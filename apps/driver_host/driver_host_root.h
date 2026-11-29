@@ -20,7 +20,7 @@
 namespace avis::driver_host
 {
     class placeholder_output;
-    class placeholder_world;
+    class tile_payload_cache;
 
     struct driver_host_root_options
     {
@@ -58,7 +58,7 @@ namespace avis::driver_host
         driver_host_root();
 
         std::optional<network::session> session_;
-        std::unique_ptr<placeholder_world> world_; // until task 20.5
+        std::unique_ptr<tile_payload_cache> tiles_;
         std::unique_ptr<placeholder_output> output_; // until task 20.7
         std::unique_ptr<run_executor> executor_;
         std::unique_ptr<host_service> service_;

@@ -3,6 +3,7 @@
 #include "application/executable.h"
 #include "driver_host/placeholder_interfaces.h"
 #include "driver_host/step_executor.h"
+#include "driver_host/tile_payload_cache.h"
 
 #include "avis/runtime.h"
 
@@ -52,18 +53,18 @@ namespace avis::driver_host
         root->session_.emplace(std::move(*session));
 
         const model::model_registry& models = options.models != nullptr ? *options.models : model::built_in_models();
-        root->world_ = std::make_unique<placeholder_world>();
+        root->tiles_ =
+            std::make_unique<tile_payload_cache>(configuration.tile_cache.path, configuration.tile_cache.size_limit);
         root->output_ = std::make_unique<placeholder_output>();
         auto executor = step_executor::start(
             *root->session_,
             runtime::thread_pool(),
             { .models = &models,
-              .interfaces = { .world = root->world_.get(),
-                              .privileged = root->world_.get(),
-                              .belief = root->output_.get(),
-                              .debug = root->output_.get(),
-                              .signals = root->output_.get(),
-                              .events = root->output_.get() },
+              .output = { .belief = root->output_.get(),
+                          .debug = root->output_.get(),
+                          .signals = root->output_.get(),
+                          .events = root->output_.get() },
+              .tiles = root->tiles_.get(),
               .suggested_thread_count = static_cast<unsigned>(runtime::configuration().parallel.workers) });
         if (!executor)
         {

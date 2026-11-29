@@ -9,6 +9,7 @@
 #include "helpers/fake_support.h"
 #include "helpers/network_fixture.h"
 #include "helpers/network_ports.h"
+#include "helpers/temporary_directory.h"
 
 #include "avis/network/key_expressions.h"
 #include "avis/network/protocol/diagnostics.h"
@@ -1078,6 +1079,8 @@ TEST_CASE_METHOD(avis::tests::network_fixture, "driver_host_root makes the host 
     open_sessions(0, 0);
     driver_host_configuration configuration;
     configuration.host_id = "host-9";
+    const avis::tests::temporary_directory cache_directory;
+    configuration.tile_cache.path = cache_directory.path() / "tiles";
     avis::network::session_configuration zenoh;
     zenoh.scouting.multicast_enabled = false;
     zenoh.scouting.autoconnect = std::vector<std::string>{};

@@ -281,6 +281,7 @@ Each task document has an **Open points** section. They are collected here so th
 | 19 | `window.frames` is refused at load; no task has it yet (recommended: before task 21) |
 | 19 | *(Recorded in 05 §11)* A removed GPU device refuses every later load until the World is restarted |
 | 20 | *(Done in 20.2)* Model-facing value types in `avis::driver_host::model`, converted from the protocol by the host (proposed) |
+| 20 | Privileged requests in a model's creation and `reset`, which come before the vehicle's registration (20.5) |
 | 20 | *(Done in 20.2: static init)* Static-init model registration in an object library, or a generated list |
 | 20 | Detecting wall-clock reads in models: bit-identical outputs under different wall-clock speeds (proposed) |
 | 20 | SEH fault tests excluded from the ASan run |

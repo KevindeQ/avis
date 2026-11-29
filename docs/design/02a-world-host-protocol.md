@@ -86,7 +86,7 @@ sequenceDiagram
 | `status` | enum | `ok`, `host_fault`, `out_of_order` |
 | `fault_message` | string | When status ≠ ok |
 | `vehicle_state` | `vehicle_state` | Exactly one vehicle per host (D-239) |
-| `request_count` | u32 | World requests the model made during this phase (for the per-step request index, §6.3) |
+| `request_count` | u32 | World requests the model made during this phase (a step's request index goes on across both, §6.1); without tile fetches |
 | `timings` | `{phases[] {name, microseconds}}` | Diagnostics only; excluded from determinism and `--record-hashes` ([03 §6](03-simulation-core.md#6-determinism-rules)) |
 
 `vehicle_state`:
@@ -276,7 +276,7 @@ There's one mark per host, request kind and step. A mesh fetched while loading, 
 
 A mark in the Workbench therefore always means that the model used something a real car wouldn't have.
 
-Every request from a host carries `host_id`, `step_index` and a **request index** (the host counts its World requests per step, from 0, across both phases), in a common prefix. Every reply of both groups starts with `status (ok | refused | not_found | invalid_request | failed)` and `diagnostics[]`; a switched-off privileged request is `refused`. The World answers requests in any state of a run, from the **latest composed state** where it matters: during phase 1 of step `k` that's state `k−1`, during phase 2 state `k`, so a model never sees the others at `t_k` before reporting its own pose (§3).
+Every request from a host carries `host_id`, `step_index` and a **request index** (the host counts its World requests per step, from 0, across both phases; the load's requests are the first of step 0), in a common prefix. Every reply of both groups starts with `status (ok | refused | not_found | invalid_request | failed)` and `diagnostics[]`; a switched-off privileged request is `refused`. The World answers requests in any state of a run, from the **latest composed state** where it matters: during phase 1 of step `k` that's state `k−1`, during phase 2 state `k`, so a model never sees the others at `t_k` before reporting its own pose (§3).
 
 ### 6.2 World services
 

@@ -122,6 +122,7 @@ target_sources(AVIS_TESTS
 		driver_host/test_host_service.cpp
 		driver_host/test_model_headers.cpp
 		driver_host/test_model_registry.cpp
+		driver_host/test_world_client.cpp
 		geo/test_geo_cell_id.cpp
 		geo/test_geo_frames.cpp
 		geo/test_geo_golden_vectors.cpp

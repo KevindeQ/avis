@@ -1,66 +1,16 @@
 #ifndef AVIS_DRIVER_HOST_PLACEHOLDER_INTERFACES_H
 #define AVIS_DRIVER_HOST_PLACEHOLDER_INTERFACES_H
 
-// What a model reaches the World and the Workbench through until zenoh_world_client (task 20.5) and belief_publisher
-// (task 20.7) exist: every World request fails, and what's written or drawn goes nowhere.
+// What a model reaches the Workbench through until belief_publisher (task 20.7) exists: what's written or drawn goes
+// nowhere.
 
 #include "driver_host/model/belief_writer.h"
 #include "driver_host/model/debug_draw.h"
 #include "driver_host/model/event_sink.h"
-#include "driver_host/model/privileged_world.h"
-#include "driver_host/model/request_error.h"
 #include "driver_host/model/signal_sink.h"
-#include "driver_host/model/world_services.h"
 
 namespace avis::driver_host
 {
-    class placeholder_world final : public model::world_services, public model::privileged_world
-    {
-    public:
-        result<model::world_description> world_info() override
-        {
-            return unavailable();
-        }
-
-        result<std::vector<std::optional<model::ground_sample>>> ground(std::span<const Eigen::Vector3d>) override
-        {
-            return unavailable();
-        }
-
-        result<std::vector<model::placed_tile>> ground_corridor(std::span<const Eigen::Vector3d>, float) override
-        {
-            return unavailable();
-        }
-
-        result<model::route> route(std::optional<std::string_view>, bool) override
-        {
-            return unavailable();
-        }
-
-        result<std::vector<model::tile_handle>>
-            world_geometry(const model::region&, model::tile_filter, std::uint8_t) override
-        {
-            return unavailable();
-        }
-
-        result<std::shared_ptr<const model::tile_mesh>> tile(const model::tile_handle&) override
-        {
-            return unavailable();
-        }
-
-        result<model::ideal_objects> ideal_objects(const model::ideal_objects_request&) override
-        {
-            return unavailable();
-        }
-
-    private:
-        static std::unexpected<error> unavailable()
-        {
-            return std::unexpected{ model::make_error(
-                model::request_error_kind::failed, "this Driver Host can't make World requests yet (task 20.5)") };
-        }
-    };
-
     class placeholder_output final :
         public model::belief_writer,
         public model::debug_draw,

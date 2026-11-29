@@ -3,7 +3,8 @@
 
 // What a real vehicle couldn't know (docs/design/05a-driver-host.md §2.1, §5.2, 02a §6.3, §7): the mesh itself and
 // perfect perception. Every use is marked on the timeline, and a host setup may switch each off: the call then fails
-// with request_error_kind::refused. Implemented by zenoh_world_client (task 20.5) and model_testing::fake_world
+// with request_error_kind::refused. Not yet in create and reset, where the vehicle isn't registered: the World answers
+// request_error_kind::invalid_request. Implemented by zenoh_world_client (task 20.5) and model_testing::fake_world
 // (20.10).
 
 #include "driver_host/model/types.h"
@@ -104,11 +105,12 @@ namespace avis::driver_host::model
     public:
         virtual ~privileged_world() = default;
 
-        // The tiles of a region that have faces passing the filter, by tile id
+        // A region's tiles, by tile id; `lod` 0 for the tile level. A tile's mesh has only the faces that pass the
+        // filter, maybe none.
         virtual result<std::vector<tile_handle>>
             world_geometry(const region& region, tile_filter filter, std::uint8_t lod) = 0;
 
-        // A tile's mesh; cached by the host across steps and runs
+        // The mesh of a handle this run got; cached by the host across steps and runs
         virtual result<std::shared_ptr<const tile_mesh>> tile(const tile_handle& handle) = 0;
 
         virtual result<model::ideal_objects> ideal_objects(const ideal_objects_request& request) = 0;

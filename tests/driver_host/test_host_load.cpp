@@ -6,9 +6,11 @@
 #include "driver_host/model_conversions.h"
 #include "driver_host/placeholder_interfaces.h"
 #include "driver_host/step_executor.h"
+#include "driver_host/tile_payload_cache.h"
 #include "helpers/fake_support.h"
 #include "helpers/fake_world.h"
 #include "helpers/network_fixture.h"
+#include "helpers/temporary_directory.h"
 
 #include "avis/geo/cell_id.h"
 #include "avis/network/framing.h"
@@ -137,6 +139,15 @@ namespace
                 last_record.initial = initial;
                 last_record.sensors_in_reset = context_.sensors().size();
             }
+            if (failure_ == "ask_world") // no failure
+            {
+                const auto info = context_.world().world_info();
+                const auto ground = context_.world().ground(std::vector{ Eigen::Vector3d{ 1.0, 2.0, 3.0 } });
+                if (!info || info->name != "world-0" || !ground || ground->size() != 1)
+                {
+                    return std::unexpected{ make_error(avis::generic_error_kind::logic_error, "no answer") };
+                }
+            }
             if (failure_ == "reset_throws")
             {
                 throw std::runtime_error{ "reset threw" };
@@ -190,7 +201,7 @@ fields:
   target_speed: { type: number, default: 8.0, minimum: 0.0, maximum: 40.0 }
   failure:
     type: enum
-    values: [none, create_throws, create_nothing, wrong_parameter, reset_throws, reset_fails]
+    values: [none, create_throws, create_nothing, wrong_parameter, reset_throws, reset_fails, ask_world]
     default: none
 )",
         .create = create_recording,
@@ -278,12 +289,8 @@ fields:
                 host(),
                 avis::runtime::thread_pool(),
                 { .models = &registry,
-                  .interfaces = { .world = &no_world,
-                                  .privileged = &no_world,
-                                  .belief = &no_output,
-                                  .debug = &no_output,
-                                  .signals = &no_output,
-                                  .events = &no_output },
+                  .output = { .belief = &no_output, .debug = &no_output, .signals = &no_output, .events = &no_output },
+                  .tiles = &tiles,
                   .suggested_thread_count = 3 });
             REQUIRE(started_executor);
             executor = std::move(*started_executor);
@@ -362,7 +369,8 @@ fields:
         }
 
         model::model_registry registry;
-        placeholder_world no_world;
+        tests::temporary_directory cache_directory;
+        tile_payload_cache tiles{ cache_directory.path(), 1 << 20 };
         placeholder_output no_output;
         std::unique_ptr<tests::fake_world> world_process;
         std::unique_ptr<step_executor> executor;
@@ -472,6 +480,24 @@ TEST_CASE_METHOD(load_fixture, "a model without parameters, and a host without s
     // An empty subscription still completes the registration
     CHECK(world_process->registration_requests().back() == "subscribe host-a");
     CHECK(tests::wait_for([&] { return world_process->state() == protocol::world_state::ready; }));
+}
+
+TEST_CASE_METHOD(load_fixture, "a model asks the World while it loads", "[driver_host]")
+{
+    tests::fake_world_options options;
+    options.world_info = [this] { return wh::world_info_reply{ .name = "world-0", .run_frame = request().run_frame }; };
+    start(std::move(options));
+    const control::load_reply reply = load(setup_text("{ name: recording, parameters: { failure: ask_world } }", ""));
+    INFO(reply.message);
+    REQUIRE(reply.status == load_status::ok);
+    const auto requests = world_process->requests();
+    REQUIRE(requests.size() == 2);
+    for (std::uint32_t i = 0; i < 2; ++i)
+    {
+        CHECK(requests[i].prefix.host_id == host_id);
+        CHECK(requests[i].prefix.step_index == 0);
+        CHECK(requests[i].prefix.request_index == i);
+    }
 }
 
 TEST_CASE_METHOD(load_fixture, "a load that fails before the World is asked", "[driver_host]")
