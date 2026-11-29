@@ -1,14 +1,16 @@
-#include "world/crash_handler.h"
+#include "application/crash_handler.h"
+
+#include "application/executable.h"
 
 #include "avis/io/error.h"
 
 #include <chrono>
-#include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <format>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 #ifndef NOMINMAX
@@ -22,7 +24,7 @@
 // After Windows.h
 #include <DbgHelp.h>
 
-namespace avis::world
+namespace avis::application
 {
     namespace
     {
@@ -31,7 +33,8 @@ namespace avis::world
         {
             std::mutex mutex; // dbghelp isn't thread-safe: one dump at a time
             std::filesystem::path directory;
-            std::string prefix{ "world" };
+            std::string program;
+            std::string prefix;
         };
 
         crash_settings& settings()
@@ -40,24 +43,23 @@ namespace avis::world
             return instance;
         }
 
-        std::string utf8(const std::filesystem::path& path)
+        // Writes the dump with what install_crash_handler was given, and says where
+        void dump_and_report(const std::string_view what, void* const exception)
         {
-            const std::u8string text = path.generic_u8string();
-            return std::string{ reinterpret_cast<const char*>(text.data()), text.size() };
-        }
-
-        void report(const result<std::filesystem::path>& dump, const std::string_view what)
-        {
-            if (dump)
+            std::filesystem::path directory;
+            std::string program;
+            std::string prefix;
             {
-                std::fputs(std::format("avis_world: {}; minidump written to {}\n", what, utf8(*dump)).c_str(), stderr);
+                const std::scoped_lock lock{ settings().mutex };
+                directory = settings().directory;
+                program = settings().program;
+                prefix = settings().prefix;
             }
-            else
-            {
-                std::fputs(
-                    std::format("avis_world: {}; no minidump: {}\n", what, dump.error().message).c_str(), stderr);
-            }
-            std::fflush(stderr);
+            const auto dump = write_minidump(directory, prefix, exception);
+            print_error(
+                program,
+                dump ? std::format("{}; minidump written to {}", what, utf8(*dump)) :
+                       std::format("{}; no minidump: {}", what, dump.error().message));
         }
 
         LONG WINAPI unhandled_exception_filter(EXCEPTION_POINTERS* const exception)
@@ -65,16 +67,7 @@ namespace avis::world
             const DWORD code = exception != nullptr && exception->ExceptionRecord != nullptr ?
                                    exception->ExceptionRecord->ExceptionCode :
                                    0;
-            std::filesystem::path directory;
-            std::string prefix;
-            {
-                const std::scoped_lock lock{ settings().mutex };
-                directory = settings().directory;
-                prefix = settings().prefix;
-            }
-            report(
-                write_minidump(directory, prefix, exception),
-                std::format("unhandled exception 0x{:08X}", static_cast<unsigned long>(code)));
+            dump_and_report(std::format("unhandled exception 0x{:08X}", static_cast<unsigned long>(code)), exception);
             return EXCEPTION_EXECUTE_HANDLER; // ends the process with the exception's code
         }
 
@@ -96,22 +89,17 @@ namespace avis::world
                     what = "uncaught exception of unknown type";
                 }
             }
-            std::filesystem::path directory;
-            std::string prefix;
-            {
-                const std::scoped_lock lock{ settings().mutex };
-                directory = settings().directory;
-                prefix = settings().prefix;
-            }
-            report(write_minidump(directory, prefix), what);
+            dump_and_report(what, nullptr);
             std::abort();
         }
     } // namespace
 
-    void install_crash_handler(const std::filesystem::path& directory, const std::string_view prefix)
+    void install_crash_handler(
+        const std::string_view program, const std::filesystem::path& directory, const std::string_view prefix)
     {
         {
             const std::scoped_lock lock{ settings().mutex };
+            settings().program = std::string{ program };
             settings().directory = directory;
             settings().prefix = std::string{ prefix };
         }
@@ -178,4 +166,4 @@ namespace avis::world
         }
         return path;
     }
-} // namespace avis::world
+} // namespace avis::application

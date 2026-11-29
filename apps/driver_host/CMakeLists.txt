@@ -1,0 +1,54 @@
+# The Driver Host application (docs/design/05a-driver-host.md, docs/tasks/20-driver-host.md): a headless console
+# executable. Everything but main() is in AVIS_DRIVER_HOST_COMPONENTS, an object library that the executable and
+# AVIS_TESTS both link (13 §2.1.1), so the components are tested without the process. Models are directories under
+# models/ whose sources are added here (task 20.11). Sources include each other as "driver_host/<file>.h" from apps/.
+add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
+	command_line.cpp
+	command_line.h
+	driver_host_configuration.cpp
+	driver_host_configuration.h)
+
+target_compile_features(AVIS_DRIVER_HOST_COMPONENTS PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
+set_target_properties(AVIS_DRIVER_HOST_COMPONENTS
+	PROPERTIES
+		CXX_STANDARD_REQUIRED ON
+		CXX_EXTENSIONS OFF
+		AUTOMOC OFF)
+target_include_directories(AVIS_DRIVER_HOST_COMPONENTS PUBLIC "${AVIS_SRC_DIR}/apps")
+target_link_libraries(AVIS_DRIVER_HOST_COMPONENTS
+	PUBLIC
+		AVIS_APPLICATION
+		AVIS_LIB
+		AVIS_YAML_READING
+		yaml-cpp::yaml-cpp)
+
+# The executable lives in its own directory, <bin>/driver_host/, with its configuration and logs, apart from the
+# Workbench's and the World's (12 §13 starts it from there)
+set(AVIS_DRIVER_HOST_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/driver_host")
+
+add_executable(AVIS_DRIVER_HOST main.cpp)
+target_compile_features(AVIS_DRIVER_HOST PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
+set_target_properties(AVIS_DRIVER_HOST
+	PROPERTIES
+		OUTPUT_NAME "avis_driver_host"
+		RUNTIME_OUTPUT_DIRECTORY "${AVIS_DRIVER_HOST_OUTPUT_DIRECTORY}"
+		CXX_STANDARD_REQUIRED ON
+		CXX_EXTENSIONS OFF
+		AUTOMOC OFF)
+target_link_libraries(AVIS_DRIVER_HOST PRIVATE AVIS_DRIVER_HOST_COMPONENTS)
+avis_deploy_runtime_dependencies(AVIS_DRIVER_HOST)
+
+# The default configuration (05a §10): checked in as data/driver_host.yaml and deployed next to the executable, the only
+# place the host looks without --configuration. The host never writes it.
+set(AVIS_DRIVER_HOST_CONFIGURATION_SOURCE "${AVIS_SRC_DIR}/data/driver_host.yaml")
+set(AVIS_DRIVER_HOST_CONFIGURATION_OUTPUT "${AVIS_DRIVER_HOST_OUTPUT_DIRECTORY}/driver_host.yaml")
+add_custom_command(
+	OUTPUT "${AVIS_DRIVER_HOST_CONFIGURATION_OUTPUT}"
+	COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+		"${AVIS_DRIVER_HOST_CONFIGURATION_SOURCE}"
+		"${AVIS_DRIVER_HOST_CONFIGURATION_OUTPUT}"
+	DEPENDS "${AVIS_DRIVER_HOST_CONFIGURATION_SOURCE}"
+	COMMENT "Deploying the default driver_host.yaml"
+	VERBATIM)
+add_custom_target(AVIS_DRIVER_HOST_CONFIGURATION DEPENDS "${AVIS_DRIVER_HOST_CONFIGURATION_OUTPUT}")
+add_dependencies(AVIS_DRIVER_HOST AVIS_DRIVER_HOST_CONFIGURATION)

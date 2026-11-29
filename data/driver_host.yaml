@@ -1,0 +1,32 @@
+# Avis Driver Host configuration (docs/design/01-system-architecture.md §7, 05a §10): per machine, deployed next to
+# avis_driver_host.exe. Relative paths are relative to this file's directory. Durations: <integer><ms|s|min|h>; sizes:
+# <integer>[B|KiB|MiB|GiB|TiB]. An unknown key is an error, except under runtime and logging.
+
+host_id: host-a                             # avis/host/{host_id}, for discovery only; --host-id overrides it
+zenoh:
+  mode: peer                                # peer | client
+  connect: []
+  listen: []
+  scouting:
+    multicast:
+      enabled: true                         # answer scouting requests
+      autoconnect: []                       # never initiate; the Workbench scouts and connects
+  shared_memory:
+    enabled: false                          # 02 §2.1; on once the World and the hosts run end to end (task 21)
+    provider_size: 256MiB                   # the shared-memory pool; a full pool falls back to the heap
+runtime:
+  io_threads: 1
+  parallel_workers: 0                       # 0 = max(1, hardware_concurrency - 2)
+  thread_pool_capacity: 0                   # 0 = computed
+logging:
+  level: info
+  file: "./logs/driver_host.log"
+  console: true
+tile_cache:
+  path: "./cache/tiles"                     # tile payloads fetched from the World, by key (05a §5.2)
+  size_limit: 4GiB
+debug:
+  enabled: false                            # also --debug, or starting under a debugger (05a §9)
+  zenoh_lease: 1h
+watchdog:
+  hang_dump_after: 60s                      # a minidump when one model call runs this long; off in debug mode (05a §8)

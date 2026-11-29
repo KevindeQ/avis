@@ -41,11 +41,12 @@ namespace avis
 
 namespace avis::log
 {
-    // Component loggers registered at initialisation. Other names, such as "plugin.<name>",
+    // Component loggers registered at initialisation. Other names, such as "model.<name>",
     // are created on first use.
-    inline constexpr std::array<std::string_view, 12> component_loggers{ "core",       "io",    "network", "rhi",
-                                                                         "graphics",   "graph", "render",  "scene",
-                                                                         "simulation", "ui",    "driver",  "world" };
+    inline constexpr std::array<std::string_view, 12> component_loggers{
+        "core",   "io",    "network",    "rhi", "graphics",    "graph",
+        "render", "scene", "simulation", "ui",  "driver_host", "world"
+    };
 
     // Returns the named logger. Safe to call at any time and from any thread: before initialisation and
     // after shutdown the logger has no output sinks and drops every message.

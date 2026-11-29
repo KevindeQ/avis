@@ -10,32 +10,20 @@
 // main() reads it first: --configuration says which world.yaml to load, and the other options override what it says
 // (apply_command_line). There's no session flag: the World waits to be discovered and connected (02 §2).
 
+#include "application/command_line.h"
 #include "world/world_configuration.h"
 
 #include "avis/error.h"
-#include "avis/log.h"
 
-#include <filesystem>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 
 namespace avis::world
 {
-    struct command_line_options
-    {
-        std::optional<std::filesystem::path> configuration; // --configuration <path>
-        std::optional<std::string> world_id; // --world-id <id>
-        std::optional<log_level> level; // --log-level <level>
-        std::optional<std::filesystem::path> record_hashes; // --record-hashes <file> (05 §13, task 19.16)
-        bool debug = false; // --debug (05 §10)
-        bool help = false; // --help: print the usage and exit
-    };
+    using command_line_options = application::command_line; // `id` is --world-id
 
-    // Reads the options from the command line's arguments, without the program name. "--option <value>" and
-    // "--option=<value>" are both accepted, and the last one wins. An unknown argument, a missing value, an invalid
-    // world id or level is generic_error_kind::invalid_configuration with a message naming the option.
+    // application::parse_command_line with --world-id
     result<command_line_options> parse_command_line(std::span<const std::wstring> arguments);
 
     // The usage text --help prints

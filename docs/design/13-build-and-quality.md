@@ -24,9 +24,9 @@ external/CMakeLists.txt         # vendored dependencies (EXCLUDE_FROM_ALL)
 lib/avis/CMakeLists.txt         # AVIS_LIB: the single Avis library target (all library features)
 apps/workbench/CMakeLists.txt  # AVIS_WORKBENCH (Qt, AVIS_LIB)
 apps/world/CMakeLists.txt       # AVIS_WORLD and AVIS_WORLD_COMPONENTS (AVIS_LIB, AVIS_SHADER_LOADING; AVIS_WORKBENCH_RENDERING from milestone 2)
-apps/driver_host/CMakeLists.txt # AVIS_DRIVER_HOST (AVIS_LIB; models built in)
+apps/driver_host/CMakeLists.txt # AVIS_DRIVER_HOST and AVIS_DRIVER_HOST_COMPONENTS (AVIS_LIB, AVIS_APPLICATION; models built in)
 apps/stepper/CMakeLists.txt     # AVIS_STEPPER (headless lockstep CLI for tests, AVIS_LIB)
-apps/shared/CMakeLists.txt      # AVIS_YAML_READING (typed YAML reads, AVIS_LIB + yaml-cpp) and AVIS_SHADER_LOADING (shader manifest parser)
+apps/shared/CMakeLists.txt      # AVIS_YAML_READING (typed YAML reads, AVIS_LIB + yaml-cpp), AVIS_SHADER_LOADING (shader manifest parser) and AVIS_APPLICATION (the headless applications' processes)
 tests/CMakeLists.txt            # AVIS_TESTS (Catch2)
 ```
 
@@ -58,10 +58,11 @@ Sources mirror the headers under `lib/avis/<feature>/`.
 | Target | Kind | Namespace | Links | Document |
 |---|---|---|---|---|
 | `AVIS_WORKBENCH` | executable | `avis::workbench` | `AVIS_LIB`, `AVIS_SHADER_LOADING`, Qt | [12](12-workbench.md), [11](11-renderer.md) |
-| `AVIS_WORLD` | console executable `avis_world.exe` in `<bin>/world/`, with its `world.yaml`, shaders and logs | `avis::world` | `AVIS_WORLD_COMPONENTS` (`AVIS_LIB`, `AVIS_SHADER_LOADING`, `AVIS_YAML_READING`, dbghelp); `AVIS_WORKBENCH_RENDERING` for camera sensors | [05](05-world.md) |
+| `AVIS_WORLD` | console executable `avis_world.exe` in `<bin>/world/`, with its `world.yaml`, shaders and logs | `avis::world` | `AVIS_WORLD_COMPONENTS` (`AVIS_LIB`, `AVIS_APPLICATION`, `AVIS_SHADER_LOADING`, `AVIS_YAML_READING`); `AVIS_WORKBENCH_RENDERING` for camera sensors | [05](05-world.md) |
 | `AVIS_SHADER_LOADING` | static library (applications only) | `avis::shader_loading` | `AVIS_LIB`, `AVIS_YAML_READING` | [12 §10](12-workbench.md#10-shader-loading) |
 | `AVIS_YAML_READING` | static library (applications only) | `avis::yaml_reading` | `AVIS_LIB`, yaml-cpp (public) | §2.1 |
-| `AVIS_DRIVER_HOST` | executable | `avis::driver_host` (models in `avis::driver_host::models::*`) | `AVIS_LIB` | [05a](05a-driver-host.md) |
+| `AVIS_APPLICATION` | static library (the World and the Driver Host only) | `avis::application` | `AVIS_LIB`, `AVIS_YAML_READING` (both public), dbghelp | Command line, the configuration's common sections, crash handler, stop signal: [05 §12](05-world.md), [05a §10](05a-driver-host.md#10-configuration-and-cli) |
+| `AVIS_DRIVER_HOST` | console executable `avis_driver_host.exe` in `<bin>/driver_host/`, with its `driver_host.yaml` and logs | `avis::driver_host` (models in `avis::driver_host::models::*`) | `AVIS_DRIVER_HOST_COMPONENTS` (`AVIS_LIB`, `AVIS_APPLICATION`, `AVIS_YAML_READING`) | [05a](05a-driver-host.md) |
 | `AVIS_STEPPER` | executable (headless test CLI) | `avis::stepper` | `AVIS_LIB` | §6 |
 | `AVIS_TESTS` | executable | test code | `AVIS_LIB`, `AVIS_WORKBENCH_RENDERING`, Catch2; the World's and Driver Host's components through object libraries of their apps | §6 |
 

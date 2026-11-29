@@ -16,6 +16,7 @@
 | World state and scene publisher | `avis::world` | `AVIS_WORLD` | `apps/world/world_state.*`, `apps/world/scene_publisher.*` |
 | World asset pack reader, `avis::geo` | `avis::world_asset`, `avis::geo` | `AVIS_LIB` | [04a](04a-mesh-world.md) |
 | Ray tracing in the RHI | `avis::rhi` | `AVIS_LIB` | [19](19-rhi-ray-tracing.md) |
+| Command line, the configuration's common sections, crash handler, stop signal (shared with the Driver Host) | `avis::application` | `AVIS_APPLICATION` | `apps/shared/application/` |
 | Shader loading (lidar shaders, the renderer's copy) | `avis::shader_loading` | `AVIS_SHADER_LOADING` | [12 §10](12-workbench.md#10-shader-loading) |
 
 The executable is `world` (`avis_world.exe`).

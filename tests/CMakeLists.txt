@@ -11,7 +11,8 @@ add_executable(AVIS_TESTS)
 # The Workbench's Qt-free libraries are tested here (docs/tasks/11-renderer.md §11.1, docs/tasks/12-workbench.md
 # §12.1); they're defined with the apps
 foreach(workbench_library IN ITEMS
-		AVIS_WORKBENCH_RENDERING AVIS_WORKBENCH_REPRESENTATION AVIS_WORKBENCH_SIMULATION AVIS_WORLD_COMPONENTS)
+		AVIS_WORKBENCH_RENDERING AVIS_WORKBENCH_REPRESENTATION AVIS_WORKBENCH_SIMULATION AVIS_WORLD_COMPONENTS
+		AVIS_DRIVER_HOST_COMPONENTS)
 	if(NOT TARGET ${workbench_library})
 		message(FATAL_ERROR "The tests need the applications' libraries (${workbench_library}): configure with AVIS_INCLUDE_APPS=ON")
 	endif()
@@ -38,7 +39,9 @@ target_link_libraries(AVIS_TESTS
 		AVIS_WORKBENCH_REPRESENTATION
 		AVIS_WORKBENCH_SIMULATION
 
-		# The applications' shared libraries (apps/shared/) and the World's components (apps/world/)
+		# The applications' shared libraries (apps/shared/), and the World's and the Driver Host's components
+		AVIS_APPLICATION
+		AVIS_DRIVER_HOST_COMPONENTS
 		AVIS_SHADER_LOADING
 		AVIS_WORLD_COMPONENTS
 		AVIS_YAML_READING
@@ -81,6 +84,7 @@ target_sources(AVIS_TESTS
 		helpers/graphics_fixture.cpp
 		helpers/renderer_fixture.cpp
 		helpers/rhi_fixture.cpp
+		test_application.cpp
 		test_asio_senders_receivers.cpp
 		test_async_file.cpp
 		test_check.cpp
@@ -113,6 +117,7 @@ target_sources(AVIS_TESTS
 		dataset/test_dataset_boxes.cpp
 		dataset/test_dataset_manifest.cpp
 		dataset/test_dataset_pack_file.cpp
+		driver_host/test_driver_host_configuration.cpp
 		geo/test_geo_cell_id.cpp
 		geo/test_geo_frames.cpp
 		geo/test_geo_golden_vectors.cpp

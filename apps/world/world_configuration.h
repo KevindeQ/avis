@@ -20,6 +20,8 @@
 // Unlike workbench.yaml, which the Workbench rewrites, world.yaml is only read, so it's strict: an unknown key is an
 // error, anywhere but under `runtime` and `logging` (runtime_configuration::parse's sections).
 
+#include "application/configuration.h"
+
 #include "avis/error.h"
 #include "avis/network/session_configuration.h"
 #include "avis/runtime_configuration.h"
@@ -27,13 +29,14 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace avis::world
 {
+    using application::debug_settings;
+
     // `lockstep` (02a §3, 02 §5.11)
     struct lockstep_settings
     {
@@ -66,15 +69,6 @@ namespace avis::world
         friend bool operator==(const gpu_settings&, const gpu_settings&) = default;
     };
 
-    // `debug` (05 §10, 05a §9)
-    struct debug_settings
-    {
-        bool enabled = false; // also on with --debug, or when started under a debugger
-        std::chrono::milliseconds zenoh_lease{ 3'600'000 }; // the Zenoh lease in debug mode
-
-        friend bool operator==(const debug_settings&, const debug_settings&) = default;
-    };
-
     struct world_configuration
     {
         // The id in avis/world/{world_id} (02 §3): network::keys::is_valid_id
@@ -84,7 +78,7 @@ namespace avis::world
         std::vector<std::filesystem::path> dataset_roots; // datasets.roots: sequence packs as <root>/<recording id>/
         // `zenoh`. A World answers scouting but connects to nobody (02 §2), so scouting.multicast.autoconnect is []
         // unless the file says otherwise.
-        network::session_configuration zenoh = default_session_configuration();
+        network::session_configuration zenoh = application::default_session_configuration();
         lockstep_settings lockstep;
         world_store_settings world_store;
         gpu_settings gpu;
@@ -97,7 +91,6 @@ namespace avis::world
         static constexpr std::size_t default_io_threads = 2;
         static constexpr std::string_view default_log_file = "logs/world.log";
 
-        static network::session_configuration default_session_configuration();
         static runtime_configuration default_runtime_configuration();
 
         friend bool operator==(const world_configuration& left, const world_configuration& right);

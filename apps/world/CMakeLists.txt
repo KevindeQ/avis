@@ -12,8 +12,6 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	contact_report.h
 	contacts.cpp
 	contacts.h
-	crash_handler.cpp
-	crash_handler.h
 	diagnostics_publisher.cpp
 	diagnostics_publisher.h
 	geometry/bvh.cpp
@@ -125,12 +123,11 @@ target_include_directories(AVIS_WORLD_COMPONENTS PUBLIC "${AVIS_SRC_DIR}/apps")
 target_compile_definitions(AVIS_WORLD_COMPONENTS PRIVATE AVIS_WORLD_VERSION="${PACKAGE_VERSION}")
 target_link_libraries(AVIS_WORLD_COMPONENTS
 	PUBLIC
+		AVIS_APPLICATION
 		AVIS_LIB
 		AVIS_SHADER_LOADING
 		AVIS_YAML_READING
-		yaml-cpp::yaml-cpp
-		# crash_handler.cpp: MiniDumpWriteDump
-		dbghelp)
+		yaml-cpp::yaml-cpp)
 
 # The executable lives in its own directory, <bin>/world/, with its configuration, shaders and logs, apart from the
 # Workbench's (12 §13 starts it from there)

@@ -72,6 +72,7 @@ flowchart LR
   - *Threads:* `application_threads` is 5: the service, the step executor, two request threads and the GPU completion thread. `world_root` (19.2) and the service (19.3) are still to come, between the start and the wait.
 - [x] `crash_handler.*`: an unhandled-exception filter that writes a minidump to `logs/` (05 §11).
   - *As implemented:* `install_crash_handler(directory)` sets the unhandled-exception filter and a `std::terminate` handler, so an uncaught C++ exception leaves a dump too. Both write `<log directory>/world_<yyyymmdd>_<hhmmss>_<pid>.dmp` (threads, stacks, data segments, handles, indirectly referenced memory) and print its path on stderr. The filter then ends the process with the exception's code; the terminate handler calls `abort`. `write_minidump` is callable on its own.
+  - *Moved by 20.1:* the crash handler, the stop signal, the command line's parsing and the configuration's common sections are in `apps/shared/application/` (`AVIS_APPLICATION`), shared with the Driver Host.
 
 **Tests** (`test_world_configuration.cpp`, `[world][unit]`): the example parses; defaults; key-path errors; the CLI overrides the file.
 

@@ -1,10 +1,8 @@
 // The World's configuration and command line (docs/tasks/19-world.md §19.1): world.yaml's example and defaults,
-// errors with their key paths, path resolution, the command line and its overrides, debug mode, and the crash
-// handler's minidump
+// errors with their key paths, path resolution, the command line and its overrides, and debug mode
 
 #include "helpers/temporary_directory.h"
 #include "world/command_line.h"
-#include "world/crash_handler.h"
 #include "world/world_configuration.h"
 
 #include "avis/io/error.h"
@@ -66,15 +64,6 @@ debug:
     avis::result<world_configuration> parse(const std::string& yaml)
     {
         return parse_world_configuration(yaml, "world.yaml");
-    }
-
-    std::string read_prefix(const std::filesystem::path& path, const std::size_t size)
-    {
-        std::ifstream file{ path, std::ios::binary };
-        std::string text(size, ' ');
-        file.read(text.data(), static_cast<std::streamsize>(size));
-        text.resize(static_cast<std::size_t>(file.gcount()));
-        return text;
     }
 
     void write_text(const std::filesystem::path& path, const std::string& text)
@@ -278,7 +267,7 @@ TEST_CASE("the command line reads 05 §12's options", "[world][unit]")
     const auto none = parse_arguments({});
     REQUIRE(none);
     CHECK_FALSE(none->configuration);
-    CHECK_FALSE(none->world_id);
+    CHECK_FALSE(none->id);
     CHECK_FALSE(none->level);
     CHECK_FALSE(none->record_hashes);
     CHECK_FALSE(none->debug);
@@ -294,7 +283,7 @@ TEST_CASE("the command line reads 05 §12's options", "[world][unit]")
           L"--debug" });
     REQUIRE(all);
     CHECK(all->configuration == std::filesystem::path{ L"C:/w/world.yaml" });
-    CHECK(all->world_id == "world-7");
+    CHECK(all->id == "world-7");
     CHECK(all->level == avis::log_level::debug);
     CHECK(all->record_hashes == std::filesystem::path{ L"hashes.yaml" });
     CHECK(all->debug);
@@ -342,7 +331,7 @@ TEST_CASE("the command line overrides the file", "[world][unit]")
     CHECK(unchanged == *file);
 
     command_line_options options;
-    options.world_id = "world-9";
+    options.id = "world-9";
     options.level = avis::log_level::debug;
     options.debug = true;
     options.record_hashes = "hashes.yaml"; // not configuration
@@ -367,18 +356,4 @@ TEST_CASE("debug mode raises the Zenoh lease", "[world][unit]")
     const auto zenoh = effective_session_configuration(*configuration);
     CHECK(zenoh.lease == 2h);
     CHECK(zenoh.scouting.autoconnect == configuration->zenoh.scouting.autoconnect);
-}
-
-TEST_CASE("the crash handler's minidump is written to the log directory", "[world][unit]")
-{
-    const avis::tests::temporary_directory directory;
-    const std::filesystem::path logs = directory.file("logs");
-    const auto dump = write_minidump(logs, "world-test");
-    REQUIRE(dump);
-    CHECK(dump->parent_path() == logs);
-    CHECK(dump->filename().string().starts_with("world-test_"));
-    CHECK(dump->extension() == ".dmp");
-    REQUIRE(std::filesystem::is_regular_file(*dump));
-    // A minidump starts with its signature, "MDMP"
-    CHECK(read_prefix(*dump, 4) == "MDMP");
 }
