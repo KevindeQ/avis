@@ -51,6 +51,18 @@ namespace avis::world
             return "unknown";
         }
 
+        void publish_frame(scene_sink& sink, const scene_frame& frame)
+        {
+            if (frame.objects_of)
+            {
+                sink.publish_objects(*frame.objects_of, frame.frame.span());
+            }
+            else
+            {
+                sink.publish(frame.channel, frame.frame.span());
+            }
+        }
+
         std::uint64_t microseconds_between(const clock::time_point from, const clock::time_point to) noexcept
         {
             return static_cast<std::uint64_t>(
@@ -69,6 +81,7 @@ namespace avis::world
         std::unique_ptr<sample_sink> samples;
         std::unique_ptr<contact_stage> contacts; // null: none
         std::unique_ptr<sensor_stage> sensors; // null: none
+        std::unique_ptr<capture_stage> captures; // null: none
     };
 
     // The step in progress, or the faulted one that a resume completes
@@ -106,13 +119,14 @@ namespace avis::world
 
     struct step_executor::run_state
     {
-        loaded_run loaded;
+        std::shared_ptr<const loaded_run> shared; // also the request handlers' (run_view)
+        const loaded_run& loaded;
         std::string session_id;
         std::uint64_t id = 0; // which load
 
         struct host
         {
-            std::optional<registered_vehicle> vehicle;
+            std::shared_ptr<const registered_vehicle> vehicle;
             bool subscribed = false;
             std::vector<run_sensor> sensors;
         };
@@ -128,9 +142,11 @@ namespace avis::world
         std::uint64_t next_step = 0;
         std::unique_ptr<step_context> step; // in progress, or faulted
         std::optional<retry_cache> last; // next_step − 1's
+        std::shared_ptr<const composed_state> committed; // next_step − 1's
 
         run_state(loaded_run run, std::string session, const std::uint64_t run_id) :
-            loaded{ std::move(run) },
+            shared{ std::make_shared<const loaded_run>(std::move(run)) },
+            loaded{ *shared },
             session_id{ std::move(session) },
             id{ run_id }
         {
@@ -151,7 +167,7 @@ namespace avis::world
 
         bool every_host_subscribed() const noexcept
         {
-            return std::ranges::all_of(hosts, [](const host& h) { return h.vehicle.has_value() && h.subscribed; });
+            return std::ranges::all_of(hosts, [](const host& h) { return h.vehicle != nullptr && h.subscribed; });
         }
     };
 
@@ -233,6 +249,7 @@ namespace avis::world
         {
             const std::scoped_lock lock{ mutex_ };
             previous = std::move(run_);
+            publish_view(nullptr);
         }
         previous.reset(); // its channels and sinks, outside the lock
         states_.clear();
@@ -246,6 +263,7 @@ namespace avis::world
             if (outcome.run)
             {
                 run_ = std::make_unique<run_state>(std::move(*outcome.run), std::move(session_id), ++run_count_);
+                publish_view(run_.get());
             }
             operating_ = false;
         }
@@ -297,11 +315,12 @@ namespace avis::world
             return std::move(outcome.reply);
         }
         run_state::host& host = run_->hosts[index];
-        host.vehicle = std::move(outcome.vehicle);
+        host.vehicle = std::make_shared<const registered_vehicle>(std::move(*outcome.vehicle));
         host.subscribed = false; // a registration starts the host's again
         host.sensors.clear();
         run_->active_radius_m.reset();
         run_->far_radius_m.reset();
+        publish_view(run_.get());
         outcome.reply.vehicle_entity = run_->loaded.hosts[index].vehicle;
         log::get("world")->info(
             "host {} registered its vehicle ({} contact triangles)",
@@ -394,6 +413,7 @@ namespace avis::world
             setup_radius = *metres;
         }
         run.active_radius_m = active_radius(lidars, cameras, setup_radius);
+        publish_view(&run);
         if (!cameras.empty())
         {
             run.far_radius_m = *std::ranges::max_element(cameras);
@@ -548,7 +568,9 @@ namespace avis::world
         for (std::size_t i = 0; i < run.hosts.size(); ++i)
         {
             outputs->hosts.push_back(
-                { .host = &run.loaded.hosts[i], .vehicle = &*run.hosts[i].vehicle, .sensors = run.hosts[i].sensors });
+                { .host = &run.loaded.hosts[i],
+                  .vehicle = run.hosts[i].vehicle.get(),
+                  .sensors = run.hosts[i].sensors });
         }
         const wired_run view{
             .session_id = run.session_id, .world_id = options_.world_id, .run = &run.loaded, .hosts = outputs->hosts
@@ -591,6 +613,12 @@ namespace avis::world
             return std::unexpected{ std::move(sensors).error() };
         }
         outputs->sensors = std::move(*sensors);
+        auto captures = wiring_.capture_stage_for(view);
+        if (!captures)
+        {
+            return std::unexpected{ std::move(captures).error() };
+        }
+        outputs->captures = std::move(*captures);
 
         const std::scoped_lock lock{ mutex_ };
         run.outputs = std::move(outputs);
@@ -644,6 +672,7 @@ namespace avis::world
         run->step = std::make_unique<step_context>();
         run->step->request = request;
         run->step->done = std::move(done);
+        journal_.begin_step(request.step_index);
         guarded(*run, [&] { ensure_active_set(*run); });
     }
 
@@ -870,7 +899,10 @@ namespace avis::world
 
                 enter_phase(*run, protocol::world_phase::publishing);
                 const std::uint64_t world_first = run->publisher.next_sequence();
-                auto frames = run->publisher.step_messages(step.state, step.sensors.events);
+                step_requests requests = journal_.end_step();
+                std::vector<protocol::timeline_event_entry> markers = std::move(step.sensors.events);
+                markers.insert(markers.end(), requests.events.begin(), requests.events.end());
+                auto frames = run->publisher.step_messages(step.state, markers, requests.objects);
                 if (!frames)
                 {
                     fault(
@@ -882,7 +914,7 @@ namespace avis::world
                 }
                 for (const scene_frame& frame : *frames)
                 {
-                    run->outputs->scene->publish(frame.channel, frame.frame.span());
+                    publish_frame(*run->outputs->scene, frame);
                     const std::scoped_lock lock{ mutex_ };
                     ++stream_published_;
                     bytes_published_ += frame.frame.size();
@@ -929,6 +961,7 @@ namespace avis::world
                                          .samples = std::move(step.sensors.samples),
                                          .observes = std::move(step.observes) };
                 run->next_step = request.step_index + 1;
+                run->committed = std::move(step.state);
                 step_completion done = std::move(step.done);
                 run->step.reset();
                 finish_operation();
@@ -1061,7 +1094,7 @@ namespace avis::world
         }
         for (const scene_frame& frame : run->last->scene)
         {
-            run->outputs->scene->publish(frame.channel, frame.frame.span());
+            publish_frame(*run->outputs->scene, frame);
             const std::scoped_lock lock{ mutex_ };
             ++stream_published_;
             bytes_published_ += frame.frame.size();
@@ -1072,6 +1105,64 @@ namespace avis::world
         if (done)
         {
             done(run->last->result);
+        }
+    }
+
+    // ---- The requests' view, and captures (02a §9)
+
+    void step_executor::publish_view(const run_state* const run)
+    {
+        if (run == nullptr)
+        {
+            view_.store(nullptr);
+            journal_.reset(nullptr);
+            return;
+        }
+        auto view = std::make_shared<run_view>(run_view{ .session_id = run->session_id,
+                                                         .run = run->shared,
+                                                         .vehicles = {},
+                                                         .active_radius_m = run->active_radius_m });
+        for (const run_state::host& host : run->hosts)
+        {
+            view->vehicles.push_back(host.vehicle);
+        }
+        if (const auto previous = view_.load(); !previous || previous->run != run->shared)
+        {
+            journal_.reset(run->shared.get());
+        }
+        view_.store(std::move(view));
+    }
+
+    void step_executor::capture(wh::capture_request request, capture_completion done)
+    {
+        queue_->post([this, request = std::move(request), done = std::move(done)]() mutable
+                     { done(run_capture(request)); });
+    }
+
+    capture_outcome step_executor::run_capture(const wh::capture_request& request)
+    {
+        const auto failed = [](std::string message)
+        {
+            return capture_outcome{ .status = wh::request_status::failed,
+                                    .diagnostics = { error_diagnostic(std::move(message)) } };
+        };
+        const run_state* run = run_.get();
+        if (run == nullptr || !run->committed || !run->outputs)
+        {
+            return failed(run == nullptr ? "no run is loaded" : "no step is committed yet");
+        }
+        if (!run->outputs->captures)
+        {
+            return failed("the run has no sensors to capture with");
+        }
+        try
+        {
+            return run->outputs->captures->capture(request, *run->committed);
+        }
+        catch (const std::exception& e)
+        {
+            log::get("world")->error("the capture threw: {}", e.what());
+            return failed(std::format("internal_error: {}", e.what()));
         }
     }
 
@@ -1086,6 +1177,7 @@ namespace avis::world
             {
                 const std::scoped_lock lock{ mutex_ };
                 run = std::move(run_);
+                publish_view(nullptr);
             }
             run.reset(); // its channels and sinks, outside the lock
             states_.clear();
@@ -1146,7 +1238,7 @@ namespace avis::world
                 { .host_id = loaded.request.host_id,
                   .vehicle = loaded.vehicle,
                   .initial_state = loaded.initial_state,
-                  .registered = host.vehicle.has_value(),
+                  .registered = host.vehicle != nullptr,
                   .subscribed = host.subscribed,
                   .contact_triangles = host.vehicle ? host.vehicle->contact_mesh.triangle_count() : 0,
                   .privileged = host.vehicle ? host.vehicle->privileged : wh::privileged_switches{},

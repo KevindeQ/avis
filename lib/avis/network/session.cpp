@@ -526,6 +526,23 @@ namespace avis::network
         return message_buffer{ size };
     }
 
+    result<message_buffer> session::allocate_reply(const std::size_t size)
+    {
+        if (!is_open())
+        {
+            return std::unexpected{ closed_error("allocate_reply") };
+        }
+        if (state_->shared_memory && size > 0)
+        {
+            if (auto buffer = state_->shared_memory->try_allocate(size))
+            {
+                return *std::move(buffer);
+            }
+            log::get("network")->debug("allocate_reply: the shared-memory pool is full, {} bytes go on the heap", size);
+        }
+        return message_buffer{ size };
+    }
+
     std::string session::zenoh_id() const
     {
         if (!is_open())

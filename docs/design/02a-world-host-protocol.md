@@ -263,6 +263,8 @@ Decided in D-236:
 | **World services** | `world_info`, `ground`, `route`; later `map` | Always available, never privileged: a real vehicle has their equivalent. Logged by the World at debug level, not marked. |
 | **Privileged** | `world_geometry` and `tile` (the mesh itself, §7), `ideal_objects` (§6.3) | Allowed by default, flagged `privileged` in the catalogue, and **marked**: the World publishes a `privileged_use` timeline event ([02 §6.8](02-communication.md#68-timeline_event)) at every step a host uses one (for the mesh: when `world_geometry` hands out tile keys, §7.1), and the host panel shows it. A host setup can switch each off (`privileged: { ideal_objects: false, world_geometry: false }`); a switched-off request is refused with a diagnostic. |
 
+There's one mark per host, request kind and step. A mesh fetched while loading, or between two steps, is marked in the next step.
+
 A mark in the Workbench therefore always means that the model used something a real car wouldn't have.
 
 Every request from a host carries `host_id`, `step_index` and a **request index** (the host counts its World requests per step, from 0, across both phases), in a common prefix. Every reply of both groups starts with `status (ok | refused | not_found | invalid_request | failed)` and `diagnostics[]`; a switched-off privileged request is `refused`. The World answers requests in any state of a run, from the **latest composed state** where it matters: during phase 1 of step `k` that's state `k−1`, during phase 2 state `k`, so a model never sees the others at `t_k` before reporting its own pose (§3).
@@ -286,14 +288,15 @@ Perfect perception on request (D-229), the successor of the iteration-1 ground-t
 | `origin` | `vehicle` (the requesting host's vehicle, the default) or a run-frame pose |
 | `range` | Maximum distance from the origin, or unlimited |
 | `classes` | A class filter on Avis's class table |
-| `occlusion` | `mesh`: an object counts only if rays from the origin reach at least `min_visible` (default 0.1) of the sample points on its box; or `none`. With `mesh`, the effective range is at most the active-set radius `R` ([05 §5.2](05-world.md#52-active-set-and-far-ring)): the reply reports the effective range, with a diagnostic when the request asked for more (D-245). `none` keeps an unlimited range. |
+| `occlusion` | `mesh` (the rays start at the origin; without one, at the top of the vehicle's contact mesh, since the vehicle's own origin lies on the road; the own vehicle hides nothing; the sample points are a 3×3×3 grid over nine tenths of the box): an object counts only if rays from the origin reach at least `min_visible` (default 0.1) of the sample points on its box; or `none`. With `mesh`, the effective range is at most the active-set radius `R` ([05 §5.2](05-world.md#52-active-set-and-far-ring)): the reply reports the effective range, with a diagnostic when the request asked for more (D-245). `none` keeps an unlimited range. |
 | `frame` | `vehicle` (default) or `run` |
 | `noise` | Optional and seeded: position and yaw noise, random dropouts, a constant size bias per track |
 
 **Reply** (an object list): `step_index`, `simulation_time_ns`, `effective_range`, and per object `track_id`, `class`, box (`centre f64x3`, `extent f32x3`, `yaw f32`), `velocity f32x3`, `acceleration f32x3`, `confidence` (1 without noise), and `origin_type` (`recorded_actor`, `stationary_actor`, `hosted_vehicle`).
 
-- **Determinism**: the answer depends only on the state and the request; noise is seeded from the host's seed, the step index and the request index.
-- **Inspection**: every request and answer is published on `objects/{host_id}` with the World's stream sequence, inside the step's range ([02 §7.3](02-communication.md#73-stream-sequencing-and-commit-per-source)), so the Workbench shows exactly the objects the model got.
+- **Values**: `track_id` is the object's entity id, unique in the run (a recording's track ids aren't: actors can be added, and stationary ones come from several drives). A hosted vehicle's box is its contact mesh's bounds and its class `car`; an added actor counts as stationary. `velocity` and `acceleration` are over ground, along the frame's axes; a recorded actor's come from its track within ±100 ms. The range counts to the box's centre.
+- **Determinism**: the answer depends only on the state and the request; noise is seeded from the host's seed, the step index and the request index, and the object, so it doesn't depend on which other objects there are. The size bias is seeded from the host's seed and the object. With noise, `confidence` is 1 − the dropout probability.
+- **Inspection**: every request and answer (not a refused or invalid one) is published on `objects/{host_id}` with the World's stream sequence, in request-index order at the end of the step's range ([02 §7.3](02-communication.md#73-stream-sequencing-and-commit-per-source)), so the Workbench shows exactly the objects the model got.
 - **Visibility groups** apply: ghosts don't appear in each other's answers.
 - **The exact world** is the same request with `occlusion: none`, no range and `frame: run`.
 - Occlusion rays run on the CPU BVH with the fixed tie-break of [05 §5.3](05-world.md#53-cpu-bvh), against the mesh and the other vehicles' contact meshes.
@@ -327,5 +330,5 @@ A one-shot, read-only sensor query against the **committed** state, for the Work
 
 - **Request**: `kind`, `model`, a `world` pose (the binding is always `world`), `kind_parameters`, `parameters`, and `recorded_frame` (optional: also return the recorded frame of that sensor at that time, for the sensor check, [05 §8.5](05-world.md#85-sensor-checks)).
 - **Reply**: the sample's header, a `capture_id`, and the keys `…/capture/{capture_id}/sample` and, if asked, `…/capture/{capture_id}/recorded` from which to fetch the payloads (bulk reply class; large results are never in the reply). The World keeps a capture's results until the next `capture` or `unload`.
-- **Refused for hosts**, so a host's inputs stay its fixed subscriptions and its requests. Results are marked non-lockstep, belong to no step's commit, and come from the same sensor models as subscriptions.
+- **Not for hosts**, so a host's inputs stay its fixed subscriptions and its requests. A request doesn't say who asks, so like the `tile` fetch (§7.1) this relies on a trusted LAN: the Driver Host doesn't offer it. Results are marked non-lockstep, belong to no step's commit, and come from the same sensor models as subscriptions.
 - Uses: checking the sensor models against recorded frames, "what would it see from here", and views from another vehicle's current pose.

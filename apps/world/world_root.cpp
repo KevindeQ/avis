@@ -6,6 +6,7 @@
 #include "world/sensors/built_in_models.h"
 #include "world/sensors/raycast_mesh.h"
 #include "world/sensors/sample_publisher.h"
+#include "world/sensors/sensor_capturer.h"
 #include "world/sensors/sensor_producer.h"
 #include "world/step_executor.h"
 #include "world/world_catalogue.h"
@@ -78,7 +79,7 @@ namespace avis::world
 
             result<std::unique_ptr<scene_sink>> scene_sink_for(const wired_run& run) override
             {
-                auto sink = zenoh_scene_sink::create(session_, run.session_id, run.world_id);
+                auto sink = zenoh_scene_sink::create(session_, run);
                 if (!sink)
                 {
                     return std::unexpected{ std::move(sink).error() };
@@ -103,13 +104,7 @@ namespace avis::world
 
             result<std::unique_ptr<sensor_stage>> sensor_stage_for(const wired_run& run) override
             {
-                std::unique_ptr<sensors::sensor_gpu> gpu;
-                if (tile_shapes_ != nullptr)
-                {
-                    gpu = std::make_unique<sensors::acceleration_scene>(
-                        sensors::acceleration_views{ *device_ }, *tile_shapes_, run);
-                }
-                auto producer = sensors::sensor_producer::create(sensor_models_, run, std::move(gpu));
+                auto producer = sensors::sensor_producer::create(sensor_models_, run, gpu_for(run));
                 if (!producer)
                 {
                     return std::unexpected{ std::move(producer).error() };
@@ -117,13 +112,33 @@ namespace avis::world
                 return std::unique_ptr<sensor_stage>{ std::move(*producer) };
             }
 
+            result<std::unique_ptr<capture_stage>> capture_stage_for(const wired_run& run) override
+            {
+                return std::make_unique<sensors::sensor_capturer>(sensor_models_, tiles_, run, gpu_for(run));
+            }
+
         private:
+            // The run's GPU scene, shared by its sensors and captures; null without DXR 1.1. An earlier run's is gone
+            // by the time another is wired.
+            std::shared_ptr<sensors::sensor_gpu> gpu_for(const wired_run& run)
+            {
+                std::shared_ptr<sensors::sensor_gpu> gpu = gpu_.lock();
+                if (!gpu && tile_shapes_ != nullptr)
+                {
+                    gpu = std::make_shared<sensors::acceleration_scene>(
+                        sensors::acceleration_views{ *device_ }, *tile_shapes_, run);
+                    gpu_ = gpu;
+                }
+                return gpu;
+            }
+
             network::session& session_;
             tile_source& tiles_;
             const sensors::sensor_model_registry& sensor_models_;
             sensors::tile_shapes* tile_shapes_; // null without DXR 1.1
             rhi::render_hardware_interface* device_;
             std::chrono::milliseconds host_timeout_;
+            std::weak_ptr<sensors::sensor_gpu> gpu_;
         };
 
 #ifndef AVIS_WORLD_VERSION
@@ -400,6 +415,8 @@ namespace avis::world
             .host_name = computer_name(),
             .worlds = std::move(worlds.catalogue),
             .sensor_models = root->sensor_models_.catalogue(),
+            .world_services = world_service_names(),
+            .privileged_requests = privileged_request_names(),
             .gpu = root->gpu_.to_protocol(),
             .debug_mode = { .enabled = configuration.debug.enabled,
                             .lease_ms = configuration.debug.enabled ?
@@ -447,7 +464,7 @@ namespace avis::world
             *root->cache_,
             *root->wiring_,
             { .world_id = configuration.world_id,
-              .worlds = std::move(worlds.locations),
+              .worlds = worlds.locations,
               .gpu_supported = root->gpu_.features_ok(),
               .gpu_missing = std::move(missing),
               .mesh_directory = options.vehicle_mesh_directory.empty() ?
@@ -459,8 +476,25 @@ namespace avis::world
             return std::unexpected{ std::move(executor).error() };
         }
         root->executor_ = std::move(*executor);
-        auto service =
-            world_service::start(*root->session_, *root->executor_, runtime::thread_pool(), std::move(description));
+        root->requests_ =
+            std::make_unique<world_requests>(request_dependencies{ .world_id = configuration.world_id,
+                                                                   .run = root->executor_.get(),
+                                                                   .journal = &root->executor_->journal(),
+                                                                   .tiles = root->store_.get(),
+                                                                   .cache = root->cache_.get(),
+                                                                   .worlds = std::move(worlds.locations) });
+        auto server = request_server::create(*root->session_, runtime::thread_pool(), *root->requests_);
+        if (!server)
+        {
+            return std::unexpected{ std::move(server).error() };
+        }
+        root->request_server_ = std::move(*server);
+        auto service = world_service::start(
+            *root->session_,
+            *root->executor_,
+            runtime::thread_pool(),
+            std::move(description),
+            { .endpoints = root->request_server_.get() });
         if (!service)
         {
             return std::unexpected{ std::move(service).error() };
@@ -471,10 +505,13 @@ namespace avis::world
 
     world_root::~world_root()
     {
-        // 05 §2.1: the service first, so the World disappears and takes no more requests, then the step executor.
+        // 05 §2.1: the service first, so the World disappears and takes no more steps; then the request threads, whose
+        // handlers read the executor's run (a capture waits for its thread); then the step executor.
         // Then the GPU goes idle, so no completion is left for the completion thread, which stops before the device
         // it drives. The session closes last.
         service_.reset();
+        request_server_.reset();
+        requests_.reset();
         executor_.reset();
         tile_shapes_.reset();
         store_.reset();

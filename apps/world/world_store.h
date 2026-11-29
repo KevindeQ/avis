@@ -74,7 +74,8 @@ namespace avis::world
         void read(geo::cell_id tile, read_completion done) override;
 
         // tile_residency
-        void open(world_asset::world_asset_pack pack, const geo::run_frame& frame) override;
+        using tile_residency::open;
+        void open(std::shared_ptr<const world_asset::world_asset_pack> pack, const geo::run_frame& frame) override;
         void set_active_radius(double radius_m) override;
         void ensure_active(std::span<const active_centre> centres, ensure_completion done) override;
         void close() override;

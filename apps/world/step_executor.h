@@ -12,7 +12,7 @@
 //      (contact_stage), and state k composed: from here requests answer from k (composed_state.h);
 //   4. the lockstep samples at t_k (sensor_stage), published before observe;
 //   5. observe k to every host, with its sensor ranges and contacts;
-//   6. the World's scene stream (scene_publisher);
+//   6. the World's scene stream (scene_publisher), with what the hosts' requests added to it (request_journal);
 //   7. the step_result: sources (the World, then each host in host-index order), sensor ranges and timings.
 // What a step is wired to (the host channels, the sinks, the stages) step_wiring makes at step 0, once the hosts and
 // their subscriptions are fixed. The last step's result, scene stream messages, samples and observe requests are
@@ -27,6 +27,8 @@
 
 #include "world/composed_state.h"
 #include "world/host_coordinator.h"
+#include "world/requests/request_journal.h"
+#include "world/requests/run_access.h"
 #include "world/run_executor.h"
 #include "world/run_loader.h"
 #include "world/sensors/sensor_model_registry.h"
@@ -40,6 +42,7 @@
 #include "avis/error.h"
 #include "avis/threading/thread_pool.h"
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -97,7 +100,7 @@ namespace avis::world
         std::uint64_t next_step = 0; // the step the executor runs next
     };
 
-    class step_executor final : public run_executor
+    class step_executor final : public run_executor, public run_access
     {
     public:
         // `tiles` and `residency` are the world store's two interfaces; everything given outlives the executor
@@ -160,6 +163,26 @@ namespace avis::world
             return states_.latest();
         }
 
+        // run_access, what the requests see (requests/run_access.h)
+        std::shared_ptr<const run_view> view() const override
+        {
+            return view_.load();
+        }
+
+        std::shared_ptr<const composed_state> latest_state() const override
+        {
+            return states_.latest();
+        }
+
+        // On the executor's thread, between two stages. failed before a step is committed, or without a capture stage.
+        void capture(network::protocol::world_host::capture_request request, capture_completion done) override;
+
+        // What the requests add to the steps; the executor's for its lifetime
+        request_journal& journal() noexcept
+        {
+            return journal_;
+        }
+
         // Waits until the first active sets that the last subscription started are resident (or failed); returns
         // at once when none is pending
         result<void> wait_first_active_set();
@@ -179,6 +202,8 @@ namespace avis::world
 
         void run_load(std::string session_id, network::protocol::world::load_request request, load_completion done);
         void fix_active_radius(run_state& run);
+        void publish_view(const run_state* run);
+        capture_outcome run_capture(const network::protocol::world_host::capture_request& request);
 
         // The pipeline's stages, each on the executor's thread; `run_id` drops a completion of an earlier run
         void start_step(network::protocol::world::step_request request, step_completion done);
@@ -211,6 +236,8 @@ namespace avis::world
         const step_executor_options options_;
         std::unique_ptr<work_queue> queue_;
         composed_states states_;
+        std::atomic<std::shared_ptr<const run_view>> view_;
+        request_journal journal_;
 
         mutable std::mutex mutex_;
         std::unique_ptr<run_state> run_; // null without a run

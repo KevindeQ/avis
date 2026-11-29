@@ -23,7 +23,7 @@ namespace avis::tests
 {
     struct recorded_message
     {
-        std::string destination; // "scene/{channel}", or the sensor key
+        std::string destination; // "scene/{channel}", "objects/{host_id}", or the sensor key
         std::vector<std::byte> bytes; // the frame
         network::protocol::message_type type{}; // from its header
         std::uint64_t sequence = 0;
@@ -36,6 +36,7 @@ namespace avis::tests
     public:
         void publish(network::keys::world_scene_channel channel, std::span<const std::byte> frame) override;
         void publish(std::string_view key, std::span<const std::byte> frame) override;
+        void publish_objects(std::string_view host_id, std::span<const std::byte> frame) override;
 
         std::vector<recorded_message> messages() const;
         std::size_t size() const;
@@ -57,6 +58,7 @@ namespace avis::tests
         std::function<void(std::size_t host_index, fake_host_channel& channel)> on_channel;
         std::function<std::unique_ptr<world::contact_stage>(const world::wired_run& run)> contacts;
         std::function<std::unique_ptr<world::sensor_stage>(const world::wired_run& run)> sensors;
+        std::function<std::unique_ptr<world::capture_stage>(const world::wired_run& run)> captures;
         // The samples' sink instead of the recording one
         std::function<std::unique_ptr<world::sample_sink>(const world::wired_run& run)> samples;
 
@@ -73,6 +75,7 @@ namespace avis::tests
         result<std::unique_ptr<world::sample_sink>> sample_sink_for(const world::wired_run& run) override;
         result<std::unique_ptr<world::contact_stage>> contact_stage_for(const world::wired_run& run) override;
         result<std::unique_ptr<world::sensor_stage>> sensor_stage_for(const world::wired_run& run) override;
+        result<std::unique_ptr<world::capture_stage>> capture_stage_for(const world::wired_run& run) override;
 
     private:
         recording_scene_sink& sink_;

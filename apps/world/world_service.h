@@ -28,6 +28,7 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace avis::world
@@ -47,8 +48,20 @@ namespace avis::world
         network::protocol::debug_mode_info debug_mode; // 05 §10
     };
 
+    // Queryables that come and go with the binding, besides the service's own: the hosts' and the Workbench's requests
+    // (requests/request_server.h). Called on the service thread.
+    class session_endpoints
+    {
+    public:
+        virtual ~session_endpoints() = default;
+
+        virtual result<void> bind(std::string_view session_id) = 0;
+        virtual void unbind() = 0;
+    };
+
     struct world_service_options
     {
+        session_endpoints* endpoints = nullptr; // outlives the service
         std::chrono::milliseconds heartbeat_interval{ 500 }; // world_status while a load or a step runs (02 §5.11)
     };
 

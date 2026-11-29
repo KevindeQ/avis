@@ -154,6 +154,38 @@ namespace avis::world
         return span;
     }
 
+    actor_motion motion_of(const world_actor& actor, const std::int64_t t_ns)
+    {
+        constexpr std::int64_t reach_ns = 100'000'000;
+        if (actor.track.size() < 2)
+        {
+            return {};
+        }
+        const std::int64_t first = actor.track.front().time_ns;
+        const std::int64_t last = actor.track.back().time_ns;
+        const std::int64_t now_ns = std::clamp(t_ns, first, last);
+        const std::int64_t before_ns = std::max(first, now_ns - reach_ns);
+        const std::int64_t after_ns = std::min(last, now_ns + reach_ns);
+        const auto before = world_asset::pose_at(actor.track, before_ns);
+        const auto now = world_asset::pose_at(actor.track, now_ns);
+        const auto after = world_asset::pose_at(actor.track, after_ns);
+        if (!before || !now || !after)
+        {
+            return {};
+        }
+        const double to_now = static_cast<double>(now_ns - before_ns) * 1e-9;
+        const double from_now = static_cast<double>(after_ns - now_ns) * 1e-9;
+        actor_motion motion;
+        motion.velocity = (after->translation - before->translation) / (to_now + from_now);
+        if (to_now > 0.0 && from_now > 0.0)
+        {
+            const Eigen::Vector3d arriving = (now->translation - before->translation) / to_now;
+            const Eigen::Vector3d leaving = (after->translation - now->translation) / from_now;
+            motion.acceleration = (leaving - arriving) / (0.5 * (to_now + from_now));
+        }
+        return motion;
+    }
+
     network::protocol::entity_operation actors_group_operation(const actor_track_player& player)
     {
         return { .kind = protocol::entity_operation_kind::create,

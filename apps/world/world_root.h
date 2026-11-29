@@ -12,9 +12,10 @@
 //
 // Thread: created and destroyed on the main thread, with avis::runtime alive.
 
-#include "world/run_executor.h"
+#include "world/requests/request_server.h"
 #include "world/sensors/acceleration_scene.h"
 #include "world/sensors/sensor_model_registry.h"
+#include "world/step_executor.h"
 #include "world/step_wiring.h"
 #include "world/world_configuration.h"
 #include "world/world_service.h"
@@ -98,15 +99,15 @@ namespace avis::world
     public:
         // Creates everything in startup order (05 §12): the RHI device on gpu.adapter (or the report of why there's
         // none), the GPU completion thread, the shader library, the catalogue of worlds.roots, the world store, the
-        // sensor models and the step executor, the Zenoh session, then the service, which makes the World
+        // sensor models and the step executor, the Zenoh session, the requests, then the service, which makes the World
         // discoverable. Fails, ending the process, when gpu.adapter names no
         // adapter, when device creation fails for another reason than the capability gate, when the shaders can't be
         // loaded (a missing or broken manifest, a missing blob, a hash mismatch), or when the session can't open.
         static result<std::unique_ptr<world_root>>
             create(const world_configuration& configuration, world_root_options options);
 
-        // 05 §2.1's order: the service (the World disappears), the step executor, then the GPU goes idle, the
-        // completion thread stops, the device goes, and the session closes last
+        // 05 §2.1's order: the service (the World disappears), the request threads, the step executor, then the GPU
+        // goes idle, the completion thread stops, the device goes, and the session closes last
         ~world_root();
 
         world_root(const world_root&) = delete;
@@ -154,7 +155,9 @@ namespace avis::world
         sensors::sensor_model_registry sensor_models_;
         std::unique_ptr<sensors::tile_shapes> tile_shapes_; // null without DXR 1.1
         std::unique_ptr<step_wiring> wiring_; // the Zenoh channels and sinks of each run
-        std::unique_ptr<run_executor> executor_;
+        std::unique_ptr<step_executor> executor_;
+        std::unique_ptr<world_requests> requests_;
+        std::unique_ptr<request_server> request_server_;
         std::unique_ptr<world_service> service_;
         // Destroyed bottom-up: shaders, then the completion thread, then the device (the destructor idles the GPU
         // first)

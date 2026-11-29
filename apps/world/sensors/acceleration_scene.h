@@ -79,7 +79,7 @@ namespace avis::world::sensors
     };
 
     // The rays of host `host_index`'s sensor: the static world, the actors, and the vehicles its group sees, without
-    // its own when skip_own_vehicle is set
+    // its own when skip_own_vehicle is set. An index past the vehicles is nobody's (a capture): it sees every group.
     ray_visibility visible_from(const composed_state& state, std::size_t host_index, bool skip_own_vehicle) noexcept;
 
     // ---- Shapes

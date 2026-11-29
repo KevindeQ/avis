@@ -707,7 +707,8 @@ namespace avis::world
             world_actors = std::move(*actors);
         }
         const scene::aabb bounds = world_asset::world_bounds(*pack, run.frame);
-        residency.open(std::move(*pack), run.frame);
+        run.pack = std::make_shared<const world_asset::world_asset_pack>(std::move(*pack));
+        residency.open(run.pack, run.frame);
         if (!resolve_routes(setup, pack_routes ? &*pack_routes : nullptr, run.frame, tiles, bounds, run, report))
         {
             return std::move(report).finish();

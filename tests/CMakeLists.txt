@@ -257,10 +257,12 @@ target_sources(AVIS_TESTS
 		world/recorded_pack.h
 		world/sensor_bench.cpp
 		world/sensor_bench.h
+		world/requests_fixture.h
 		world/synthetic_world.cpp
 		world/synthetic_world.h
 		world/test_host_coordinator.cpp
 		world/test_ideal_gnss_imu.cpp
+		world/test_ideal_objects.cpp
 		world/test_raycast_mesh.cpp
 		world/test_recorded_frames.cpp
 		world/test_sample_publisher.cpp
@@ -269,6 +271,7 @@ target_sources(AVIS_TESTS
 		world/test_world_actors.cpp
 		world/test_world_contacts.cpp
 		world/test_world_load.cpp
+		world/test_world_requests.cpp
 		world/test_world_service.cpp
 		world/test_world_store.cpp)
 

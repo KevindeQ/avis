@@ -96,7 +96,7 @@ namespace avis::world
         // The world a load opened, shared with the loads in progress
         struct world_context
         {
-            world_asset::world_asset_pack pack;
+            std::shared_ptr<const world_asset::world_asset_pack> pack;
             geo::run_frame frame;
             std::map<geo::cell_id, world_asset::tile_entry> leaves; // the full-detail entries
             std::vector<leaf_box> boxes; // sorted by tile
@@ -110,11 +110,11 @@ namespace avis::world
         };
 
         std::shared_ptr<const world_context>
-            make_context(world_asset::world_asset_pack pack, const geo::run_frame& frame)
+            make_context(std::shared_ptr<const world_asset::world_asset_pack> pack, const geo::run_frame& frame)
         {
             auto context = std::make_shared<world_context>(world_context{ .pack = std::move(pack), .frame = frame });
             std::vector<std::pair<geo::cell_id, geo::rigid_transform>> transforms; // per anchor, few
-            for (world_asset::tile_entry& entry : context->pack.index().tiles()) // sorted by (tile, lod)
+            for (world_asset::tile_entry& entry : context->pack->index().tiles()) // sorted by (tile, lod)
             {
                 if (entry.lod != geo::leaf_level)
                 {
@@ -256,7 +256,7 @@ namespace avis::world
         result<world_asset::run_tile> load_run_tile(const world_context& world, const world_asset::tile_entry& entry)
         {
             result<world_asset::tile_mesh> mesh =
-                threading::sync_wait_result(world_asset::load_tile(cache, world.pack, entry));
+                threading::sync_wait_result(world_asset::load_tile(cache, *world.pack, entry));
             if (!mesh)
             {
                 return std::unexpected{ std::move(mesh).error() };
@@ -721,15 +721,15 @@ namespace avis::world
         impl_->slots.at(tile).readers.push_back(std::move(done));
     }
 
-    void world_store::open(world_asset::world_asset_pack pack, const geo::run_frame& frame)
+    void world_store::open(std::shared_ptr<const world_asset::world_asset_pack> pack, const geo::run_frame& frame)
     {
         std::vector<callback> callbacks;
         {
             const std::scoped_lock lock{ impl_->mutex };
             const impl& state = *impl_;
             const bool same_world = state.world && state.world->frame == frame &&
-                                    state.world->pack.directory() == pack.directory() &&
-                                    state.world->pack.manifest().manifest_hash == pack.manifest().manifest_hash;
+                                    state.world->pack->directory() == pack->directory() &&
+                                    state.world->pack->manifest().manifest_hash == pack->manifest().manifest_hash;
             if (same_world)
             {
                 // A restart: the tiles stay, the active set starts empty
@@ -743,7 +743,7 @@ namespace avis::world
                 impl_->active_ids.clear();
                 impl_->active_tiles = std::make_shared<active_set>();
                 log::get("world")->info(
-                    "world '{}' reopened: {} tiles stay resident", pack.manifest().world_id, impl_->slots.size());
+                    "world '{}' reopened: {} tiles stay resident", pack->manifest().world_id, impl_->slots.size());
             }
             else
             {
@@ -752,8 +752,8 @@ namespace avis::world
                 impl_->world = make_context(std::move(pack), frame);
                 log::get("world")->info(
                     "world '{}' opened from {}: {} tiles at full detail",
-                    impl_->world->pack.manifest().world_id,
-                    utf8(impl_->world->pack.directory()),
+                    impl_->world->pack->manifest().world_id,
+                    utf8(impl_->world->pack->directory()),
                     impl_->world->leaves.size());
             }
         }

@@ -31,7 +31,8 @@ namespace avis::world
 
     result<std::vector<scene_frame>> scene_publisher::step_messages(
         std::shared_ptr<const composed_state> state,
-        const std::span<const network::protocol::timeline_event_entry> sensor_events)
+        const std::span<const network::protocol::timeline_event_entry> other_events,
+        const std::span<const network::protocol::world_host::ideal_objects_record> objects)
     {
         std::vector<scene_frame> frames;
         std::uint64_t sequence = next_sequence_;
@@ -73,7 +74,7 @@ namespace avis::world
                 events.events.push_back(std::move(entry));
             }
         }
-        events.events.insert(events.events.end(), sensor_events.begin(), sensor_events.end());
+        events.events.insert(events.events.end(), other_events.begin(), other_events.end());
         if (!properties.updates.empty())
         {
             if (auto added = add(network::keys::world_scene_channel::properties, properties); !added)
@@ -87,6 +88,17 @@ namespace avis::world
             {
                 return std::unexpected{ std::move(added).error() };
             }
+        }
+
+        for (const network::protocol::world_host::ideal_objects_record& record : objects)
+        {
+            auto frame = network::encode_message(sequence, record);
+            if (!frame)
+            {
+                return std::unexpected{ std::move(frame).error() };
+            }
+            frames.push_back({ .objects_of = record.request.prefix.host_id, .frame = std::move(*frame) });
+            ++sequence;
         }
 
         next_sequence_ = sequence;

@@ -240,7 +240,8 @@ namespace avis::world::sensors
     ray_visibility
         visible_from(const composed_state& state, const std::size_t host_index, const bool skip_own_vehicle) noexcept
     {
-        const visibility_group group = state.vehicles[host_index].group;
+        const visibility_group group =
+            host_index < state.vehicles.size() ? state.vehicles[host_index].group : visibility_group::every();
         ray_visibility visible{
             .reject_candidates = vehicles_share_bits(state.vehicles.size()),
             .own_host = skip_own_vehicle ? static_cast<std::uint32_t>(host_index) : no_host,

@@ -1,6 +1,6 @@
 #include "world/sensors/sensor_producer.h"
 
-#include "avis/network/framing.h"
+#include "world/sensors/sample_framing.h"
 
 #include <cstddef>
 #include <format>
@@ -24,38 +24,6 @@ namespace avis::world::sensors
             return { .translation = pose.position, .rotation = pose.orientation.cast<double>().normalized() };
         }
 
-        protocol::pose to_pose(const geo::rigid_transform& transform)
-        {
-            return { .position = transform.translation, .orientation = transform.rotation.cast<float>().normalized() };
-        }
-
-        sample_payload empty_payload(const wh::sensor_kind kind)
-        {
-            switch (kind)
-            {
-            case wh::sensor_kind::camera:
-                return wh::camera_image{};
-            case wh::sensor_kind::lidar:
-                return wh::lidar_points{};
-            case wh::sensor_kind::gnss_imu:
-                return wh::gnss_imu_record{};
-            }
-            return wh::gnss_imu_record{};
-        }
-
-        // Fails for a payload of another kind than the header's
-        result<network::message_buffer>
-            framed(sample_payload payload, const wh::sensor_sample_header& header, const std::uint64_t sequence)
-        {
-            return std::visit(
-                [&](auto& message)
-                {
-                    message.header = header;
-                    return network::encode_message(sequence, message);
-                },
-                payload);
-        }
-
         // A capture due in this step
         struct due_capture
         {
@@ -73,7 +41,7 @@ namespace avis::world::sensors
     }
 
     result<std::unique_ptr<sensor_producer>> sensor_producer::create(
-        const sensor_model_registry& registry, const wired_run& run, std::unique_ptr<sensor_gpu> gpu)
+        const sensor_model_registry& registry, const wired_run& run, std::shared_ptr<sensor_gpu> gpu)
     {
         std::unique_ptr<sensor_producer> producer{ new sensor_producer{ std::move(gpu) } };
         for (const wired_host& host : run.hosts)
@@ -174,26 +142,8 @@ namespace avis::world::sensors
             auto produced =
                 cpu != nullptr ? (*cpu)->produce(d.capture) : std::get<gpu_model>(producing.model)->finish(d.capture);
             auto frame = produced.and_then(
-                [&](sensor_output& output) -> result<network::message_buffer>
-                {
-                    if (!output.payload)
-                    {
-                        output.status = wh::sample_status::no_data;
-                    }
-                    const wh::sensor_sample_header header{ .sensor_id = sensor.sensor_id,
-                                                           .kind = sensor.kind,
-                                                           .model = sensor.model,
-                                                           .step_index = state.step_index,
-                                                           .capture_time_ns = state.simulation_time_ns,
-                                                           .capture_end_time_ns = std::nullopt,
-                                                           .sensor_pose = to_pose(output.pose.value_or(d.capture.pose)),
-                                                           .status = output.status,
-                                                           .status_message = output.status_message };
-                    return framed(
-                        output.payload ? std::move(*output.payload) : empty_payload(sensor.kind),
-                        header,
-                        producing.next_sequence);
-                });
+                [&](sensor_output& output)
+                { return frame_sample(output, sensor, state, d.capture.pose, producing.next_sequence); });
             if (!frame)
             {
                 error failure = std::move(frame).error();
@@ -201,7 +151,7 @@ namespace avis::world::sensors
                     std::format("host {}'s sensor '{}': {}", vehicle.host_id, sensor.name, failure.message);
                 return std::unexpected{ std::move(failure) };
             }
-            step.samples.push_back({ .key = sensor.key, .frame = std::move(*frame) });
+            step.samples.push_back({ .key = sensor.key, .frame = std::move(frame->frame) });
             d.output = std::move(*produced);
 
             const auto mark = [&](const protocol::timeline_event_kind kind, const std::string_view message)

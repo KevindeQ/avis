@@ -22,9 +22,29 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	geometry/ray_caster.h
 	geometry/two_level_bvh.cpp
 	geometry/two_level_bvh.h
+	gaussian.h
 	host_channel.h
 	host_coordinator.cpp
 	host_coordinator.h
+	requests/capture_requests.cpp
+	requests/capture_requests.h
+	requests/ideal_objects.cpp
+	requests/ideal_objects.h
+	requests/privilege_gate.h
+	requests/request_dispatcher.cpp
+	requests/request_dispatcher.h
+	requests/request_handler.h
+	requests/request_journal.cpp
+	requests/request_journal.h
+	requests/request_server.cpp
+	requests/request_server.h
+	requests/run_access.h
+	requests/tile_handles.cpp
+	requests/tile_handles.h
+	requests/tile_requests.cpp
+	requests/tile_requests.h
+	requests/world_services.cpp
+	requests/world_services.h
 	run_executor.h
 	run_loader.cpp
 	run_loader.h
@@ -46,13 +66,19 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	sensors/raycast_mesh.h
 	sensors/recorded_frames.cpp
 	sensors/recorded_frames.h
+	sensors/sample_framing.cpp
+	sensors/sample_framing.h
 	sensors/sample_publisher.cpp
 	sensors/sample_publisher.h
+	sensors/sensor_capturer.cpp
+	sensors/sensor_capturer.h
 	sensors/sensor_model.h
 	sensors/sensor_model_registry.cpp
 	sensors/sensor_model_registry.h
 	sensors/sensor_producer.cpp
 	sensors/sensor_producer.h
+	step_bvh.cpp
+	step_bvh.h
 	step_executor.cpp
 	step_executor.h
 	step_wiring.h

@@ -24,6 +24,7 @@
 #include "avis/world_asset/world_asset_pack.h"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -58,7 +59,8 @@ namespace avis::world
     struct loaded_run
     {
         simulation::world_setup setup; // as the request gave it
-        world_asset::manifest manifest; // the world's (its pack is the store's)
+        world_asset::manifest manifest; // the world's
+        std::shared_ptr<const world_asset::world_asset_pack> pack; // the world's, shared with the store
         geo::run_frame frame;
         network::protocol::run_frame protocol_frame; // as the reply gives it
 

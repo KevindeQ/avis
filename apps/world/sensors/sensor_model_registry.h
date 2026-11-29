@@ -13,8 +13,10 @@
 #include "avis/network/protocol/world_host/sensors.h"
 #include "avis/simulation/parameter_schema.h"
 
+#include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,13 +32,22 @@ namespace avis::world::sensors
         std::vector<std::string> errors; // why it can't deliver at all: the subscription is refused
     };
 
+    // The recorded frame a capture asks for (02a §9)
+    struct recorded_request
+    {
+        const loaded_run& run;
+        std::int64_t simulation_time_ns = 0;
+        geo::rigid_transform pose; // the capture's: the recorded sensor is the one measuring nearest to it
+        const network::protocol::world_host::kind_parameters& kind_parameters;
+    };
+
     struct sensor_model_descriptor
     {
         network::protocol::world_host::sensor_model_info info; // as describe advertises it
 
         // The subscription as the model will deliver it on `world`, from its kind parameters and its parameters with
-        // the schema's defaults filled in (YAML text). It may read files, nothing else. Empty for a model that honours whatever its schema
-        // accepts; a camera's calibration is then the requested one.
+        // the schema's defaults filled in (YAML text). It may read files, nothing else. Empty for a model that honours
+        // whatever its schema accepts; a camera's calibration is then the requested one.
         std::function<effective_sensor(
             const network::protocol::world_host::kind_parameters& kind_parameters,
             std::string_view parameters,
@@ -45,6 +56,10 @@ namespace avis::world::sensors
 
         // The model, for a run (sensor_model.h). Empty for a catalogue entry without one (tests).
         std::function<result<sensor_model>(const sensor_creation& creation)> create;
+
+        // For a model that serves recordings: the recorded frame of its kind, whose payload is empty when the recording
+        // has none then. Fails when there's no recording. Empty otherwise.
+        std::function<result<sensor_output>(const recorded_request& request)> recorded;
 
         // The radius of world around the sensor that its samples read (05 §8, its tile radius), from its effective
         // parameters (YAML text, the schema's fields filled in): a lidar's range. It sizes the active set (05 §5.2).
@@ -67,6 +82,12 @@ namespace avis::world::sensors
 
         // nullptr when there's no model of that name
         const entry* find(std::string_view name) const noexcept;
+
+        // By name
+        std::span<const entry> entries() const noexcept
+        {
+            return entries_;
+        }
 
         // describe's sensor models, by name
         std::vector<network::protocol::world_host::sensor_model_info> catalogue() const;

@@ -29,6 +29,7 @@
 
 #include "world/geometry/bvh.h"
 #include "world/geometry/ground_rule.h"
+#include "world/step_bvh.h"
 #include "world/step_wiring.h"
 #include "world/tile_source.h"
 
@@ -68,10 +69,6 @@ namespace avis::world
     // The footprint of a contact mesh's bounds: its four horizontal corners at z = 0, in (−x −y, +x −y, +x +y, −x +y)
     std::array<Eigen::Vector3d, 4> footprint_of(const scene::aabb& bounds) noexcept;
 
-    // A closed box mesh of `extent` around `centre`, its faces outward: an actor's box (centred on its frame's origin)
-    std::shared_ptr<const geometry::mesh_bvh>
-        box_mesh(const Eigen::Vector3f& extent, const Eigen::Vector3f& centre = Eigen::Vector3f::Zero());
-
     class contact_checker final : public contact_stage
     {
     public:
@@ -93,7 +90,7 @@ namespace avis::world
     private:
         tile_source* tiles_;
         std::vector<contact_vehicle> vehicles_;
-        std::vector<contact_actor> actors_;
+        step_shapes shapes_;
         contact_settings settings_;
     };
 } // namespace avis::world

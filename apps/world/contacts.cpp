@@ -93,29 +93,6 @@ namespace avis::world
                  Eigen::Vector3d{ x0, y1, 0.0 } };
     }
 
-    std::shared_ptr<const geometry::mesh_bvh> box_mesh(const Eigen::Vector3f& extent, const Eigen::Vector3f& centre)
-    {
-        const Eigen::Vector3f half = 0.5F * extent;
-        std::vector<Eigen::Vector3f> positions;
-        for (int corner = 0; corner < 8; ++corner)
-        {
-            positions.push_back(
-                centre + Eigen::Vector3f{ (corner & 1) != 0 ? half.x() : -half.x(),
-                                          (corner & 2) != 0 ? half.y() : -half.y(),
-                                          (corner & 4) != 0 ? half.z() : -half.z() });
-        }
-        // Two triangles per side, wound so (b − a) × (c − a) points out
-        const std::vector<std::uint32_t> indices{
-            0, 4, 6, 0, 6, 2, // −x
-            1, 3, 7, 1, 7, 5, // +x
-            0, 1, 5, 0, 5, 4, // −y
-            2, 6, 7, 2, 7, 3, // +y
-            0, 2, 3, 0, 3, 1, // −z
-            4, 5, 7, 4, 7, 6, // +z
-        };
-        return std::make_shared<const geometry::mesh_bvh>(geometry::mesh_bvh::build(positions, indices));
-    }
-
     contact_checker::contact_checker(
         tile_source& tiles,
         std::vector<contact_vehicle> vehicles,
@@ -123,9 +100,17 @@ namespace avis::world
         const contact_settings settings) :
         tiles_{ &tiles },
         vehicles_{ std::move(vehicles) },
-        actors_{ std::move(actors) },
         settings_{ settings }
-    {}
+    {
+        for (const contact_vehicle& vehicle : vehicles_)
+        {
+            shapes_.vehicles.push_back(vehicle.contact_mesh);
+        }
+        for (contact_actor& actor : actors)
+        {
+            shapes_.actors.push_back(std::move(actor.box));
+        }
+    }
 
     std::unique_ptr<contact_checker>
         contact_checker::for_run(tile_source& tiles, const wired_run& run, const contact_settings settings)
@@ -148,48 +133,14 @@ namespace avis::world
 
     result<std::vector<vehicle_contacts>> contact_checker::check(const composed_state& state)
     {
-        // The step's two-level BVH: the active tiles, the actors at t_k, the vehicles as placed
-        std::vector<geometry::bvh_instance> instances;
-        if (state.active_tiles)
-        {
-            for (const tile_handle& tile : state.active_tiles->tiles)
-            {
-                instances.push_back(
-                    { .kind = geometry::instance_kind::tile,
-                      .tile = tile->mesh.tile,
-                      .mesh = std::shared_ptr<const geometry::mesh_bvh>{ tile, &tile->bvh } });
-            }
-        }
-        for (const actor_state& actor : state.actors)
-        {
-            if (actor.actor < actors_.size())
-            {
-                instances.push_back(
-                    { .kind = geometry::instance_kind::entity,
-                      .entity = actor.entity,
-                      .visibility_group = visibility_group::every_index,
-                      .mesh = actors_[actor.actor].box,
-                      .to_run = actor.pose });
-            }
-        }
+        const geometry::two_level_bvh bvh = build_step_bvh(state, shapes_);
         std::set<protocol::entity_id> vehicle_entities;
         std::vector<geo::rigid_transform> poses;
-        for (std::size_t i = 0; i < state.vehicles.size(); ++i)
+        for (const composed_vehicle& vehicle : state.vehicles)
         {
-            const composed_vehicle& vehicle = state.vehicles[i];
             poses.push_back(to_transform(vehicle.state.pose));
             vehicle_entities.insert(vehicle.entity);
-            if (i < vehicles_.size())
-            {
-                instances.push_back(
-                    { .kind = geometry::instance_kind::entity,
-                      .entity = vehicle.entity,
-                      .visibility_group = vehicle.group.index,
-                      .mesh = vehicles_[i].contact_mesh,
-                      .to_run = poses.back() });
-            }
         }
-        const geometry::two_level_bvh bvh = geometry::two_level_bvh::build(std::move(instances));
 
         const world_asset::class_info* kerb = world_asset::avis_class_table().find("kerb");
         const geometry::ground_rule ground{ *tiles_, settings_.ground };

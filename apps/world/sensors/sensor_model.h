@@ -64,7 +64,9 @@ namespace avis::world::sensors
     {
         const composed_state& state; // k
         const composed_state* previous = nullptr; // k−1; null at step 0
-        std::size_t host_index = 0; // the subscriber's vehicle in state.vehicles
+        // The subscriber's vehicle in state.vehicles; past them for a one-shot capture, which has no host (02a §9) and
+        // whose binding is world
+        std::size_t host_index = 0;
         geo::rigid_transform pose; // the sensor frame in the run frame
     };
 

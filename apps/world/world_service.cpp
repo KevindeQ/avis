@@ -411,6 +411,13 @@ namespace avis::world
                 }
                 control_queryables.push_back(std::move(*declared));
             }
+            if (options.endpoints != nullptr)
+            {
+                if (auto bound = options.endpoints->bind(session_id); !bound)
+                {
+                    return bound;
+                }
+            }
 
             auto status_key = keys::world_status(session_id, description.world_id);
             if (!status_key)
@@ -456,6 +463,10 @@ namespace avis::world
         {
             drop_run();
             control_queryables.clear();
+            if (options.endpoints != nullptr)
+            {
+                options.endpoints->unbind();
+            }
             status_publisher.reset();
             workbench_watch.reset();
             if (!session_id.empty())

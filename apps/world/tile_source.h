@@ -25,6 +25,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace avis::world
@@ -101,7 +102,12 @@ namespace avis::world
         // Opens the world of a load in its run frame. A restart of the same world (the same pack and manifest) in
         // the same run frame keeps every resident tile; any other world or frame drops them. The active set is empty
         // until the next ensure_active. Never while an ensure_active is pending.
-        virtual void open(world_asset::world_asset_pack pack, const geo::run_frame& frame) = 0;
+        virtual void open(std::shared_ptr<const world_asset::world_asset_pack> pack, const geo::run_frame& frame) = 0;
+
+        void open(world_asset::world_asset_pack pack, const geo::run_frame& frame)
+        {
+            open(std::make_shared<const world_asset::world_asset_pack>(std::move(pack)), frame);
+        }
 
         // R, fixed once every host has subscribed (05 §4 step 7). Never while an ensure_active is pending.
         virtual void set_active_radius(double radius_m) = 0;

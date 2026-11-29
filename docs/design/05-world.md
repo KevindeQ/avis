@@ -68,7 +68,7 @@ apps/world/
 | IO threads (pool, long-running) | Async tile reads for prefetch ([07](07-io-layer.md)) |
 | Parallel workers (runtime's `exec::static_thread_pool`) | BVH builds, acceleration-structure inputs, QOI encoding, per-host fan-out ([15](15-parallel-scheduler.md)) |
 
-All threads except Main and Zenoh's are long-running threads on the default thread pool ([06](06-thread-pool.md)). Shutdown stops them in the order service → step executor → request threads → IO threads, then waits for the GPU to go idle and stops the GPU completion thread last, in line with the reverse-order rule of [01 §8](01-system-architecture.md#8-startup-and-shutdown).
+All threads except Main and Zenoh's are long-running threads on the default thread pool ([06](06-thread-pool.md)). Shutdown stops them in the order service → request threads → step executor → IO threads (the handlers read the executor's run, and a capture waits for its thread), then waits for the GPU to go idle and stops the GPU completion thread last, in line with the reverse-order rule of [01 §8](01-system-architecture.md#8-startup-and-shutdown).
 
 ### 2.2 Components and dependencies
 
@@ -98,12 +98,15 @@ flowchart TB
 |---|---|---|---|
 | `host_channel` | `advance(k)`, `observe(k, ranges, contacts)` for one host, completing through a callback (a virtual function can't return an unnamed sender, D-66); retries and timeouts live behind it | `zenoh_host_channel`; `fake_host_channel` for tests | The step executor depends on an abstraction, so it's tested without processes or a network (dependency inversion) |
 | `sensor_model` | Declares its world-content needs and tile radius; produces one sample for a pose and a composed state; may contribute GPU work to the step's submission | `raycast_mesh`, `ideal_gnss_imu`, `rasterized_camera`, `recorded_frames` | New models are added by registering them in `sensor_model_registry`, without touching the executor or the protocol (open/closed). Every model passes the same conformance tests (substitutability). |
-| `request_handler` | One request kind (`ground`, `route`, `world_info`, `world_geometry`, `tile`, `ideal_objects`, `capture`, `asset`) | One class each, registered in the `request_dispatcher` | One class per request (single responsibility); a new request is a new handler (open/closed) |
+| `request_handler` | One request kind (`ground`, `route`, `world_info`, `world_geometry`, `tile`, `ideal_objects`, `capture` and its payloads, `asset`), from a frame or a key to the reply's frame | One class each, put together in `world_requests`; the `request_dispatcher` runs them and `request_server` declares their queryables | One class per request (single responsibility); a new request is a new handler (open/closed) |
 | `privilege_gate` | Refuses switched-off privileged requests and emits `privileged_use` markers | A decorator around the privileged handlers | The privilege policy is in one place, not in every handler |
 | `ray_caster` | `cast(rays, filter) → hits` and `overlap(mesh, filter)` on the CPU BVH, with the fixed tie-break | `bvh_ray_caster` | `ground`, contacts and occlusion share one narrow interface (interface segregation) |
 | `tile_source` / `tile_residency` | Read access to tiles, loading a missing one for a read (`ground` outside the active set) / making the active set and far ring resident | Both implemented by `world_store`; consumers get only `tile_source` | Readers can't change the active set or far ring (interface segregation) |
 | `composed_state_view` | Immutable state `k−1` or `k` (§3.1) | A `composed_state` snapshot per step, shared as `shared_ptr<const composed_state>` and swapped atomically | Request threads read without locks and can't mutate the simulation |
-| `scene_sink` | Publish a scene stream message with its sequence; its sibling `sample_sink` publishes a lockstep sample on its sensor key | `zenoh_scene_sink`, `sample_publisher` (`sensors/`); `recording_scene_sink` for tests and, later, saved runs | The publisher doesn't know the transport |
+| `run_access` | What a request sees of the run: an immutable `run_view` (the loaded run, the registrations, `R`), the latest composed state, and one-shot captures | `step_executor`; fakes for tests | A handler keeps what it answers from, past an unload, without locks |
+| `request_journal` | What the requests add to a step: `privileged_use` markers and `ideal_objects` records, taken when the step's stream is published | One class, the step executor's | Both lie in the step's range, in host and request order |
+| `capture_stage` | One capture against the committed state ([02a §9](02a-world-host-protocol.md#9-capture)) | `sensor_capturer` (`sensors/`) | Shares the sensor stage's GPU scene; runs on the step executor's thread, between two stages |
+| `scene_sink` | Publish a scene stream message with its sequence, or an `ideal_objects` record; its sibling `sample_sink` publishes a lockstep sample on its sensor key | `zenoh_scene_sink`, `sample_publisher` (`sensors/`); `recording_scene_sink` for tests and, later, saved runs | The publisher doesn't know the transport |
 | `step_wiring` | Makes what a run's steps call, once per run at step 0: a `host_channel` per host, the sinks, the `contact_stage` (§7) and the `sensor_stage` (§8) | `world_root`'s Zenoh wiring; `fake_step_wiring` for tests | The executor creates nothing concrete (abstract factory); a stage the wiring doesn't give is none (no contacts, no samples) |
 
 The same rule holds inside: the step executor contains no sensor, contact or protocol logic; it calls the components in the order of §3 and nothing else. GPU components take only the RHI views they use ([09 §4.3](09-rhi.md#43-subsystem-views)): the acceleration scene takes `resources`, `command_lists`, `queue<compute>`, `ray_tracing` and, to wait for its submissions, `synchronization` ([19](19-rhi-ray-tracing.md)).
@@ -128,7 +131,7 @@ flowchart LR
 - **Asynchronous stages.** The pipeline runs on the step executor's thread one stage at a time; a stage that waits (the active set, a host phase) ends there, and its completion posts the next stage to the thread. The thread never blocks on a host, so the host channels' inactivity checks run on it too.
 
 ### 3.1 Which state answers a request
-The World keeps two composed states: `k−1` (committed) and `k` (being composed). During phase 1 of step `k` requests answer from `k−1`; once state `k` is composed (after step 3), from `k`. Static requests don't depend on either ([02a §7.3](02a-world-host-protocol.md#73-static-and-dynamic)).
+The World keeps two composed states: `k−1` (committed) and `k` (being composed). During phase 1 of step `k` requests answer from `k−1`; once state `k` is composed (after step 3), from `k`. An `ideal_objects` request must name the step in progress, and its answer is given only while that step can still publish it. Before step 0's state there's none to answer from (`failed`). A `capture` uses the last **committed** step's state, so during step `k` it's `k−1`. Static requests don't depend on either ([02a §7.3](02a-world-host-protocol.md#73-static-and-dynamic)).
 
 ## 4. Loading a run
 
@@ -244,7 +247,10 @@ Serves the recorded frames of a sequence pack at the recorded poses, for the `re
 - It serves the `vehicle` binding. The catalogue gives a model one kind, so the camera part (task 22) needs a second entry or a wider one.
 
 ### 8.5 Sensor checks
-To check the sensor models against the recording, the Workbench sends `capture` at a recorded sensor pose with `recorded_frame` set ([02a §9](02a-world-host-protocol.md#9-capture)); the World returns the synthetic sample and the recorded one, and the Workbench shows them side by side or overlaid ([12 §11.1](12-workbench.md#111-sensor-views)). It's a visual check of the world and the sensor models, not of a driving model; the World may log simple numbers (missing-return rate, point-to-mesh distance) to point at bad tiles.
+To check the sensor models against the recording, the Workbench sends `capture` at a recorded sensor pose with `recorded_frame` set ([02a §9](02a-world-host-protocol.md#9-capture)); the World returns the synthetic sample and the recorded one, and the Workbench shows them side by side or overlaid ([12 §11.1](12-workbench.md#111-sensor-views)). It's a visual check of the world and the sensor models, not of a driving model; the World logs simple numbers to point at bad tiles: a ray through every n-th recorded return (at most 4096), from where it was measured, gives the share that meets no mesh within 2 m past it, the mean distance between return and mesh along the ray, and the three tiles with the largest one.
+
+- **The recorded sensor** isn't named by the request: of the recording's lidars it's the one that measures nearest to the capture's pose at that time. Its `sensor_pose` is where it measured; a capture more than 5 cm or 1° from there makes it `degraded` (§8.4). No recording, or no sweep then, is a warning, not a failure.
+- **What a capture sees**: the tiles within the model's range of its pose, loaded if they aren't resident, every visibility group and no own vehicle. It's checked like a subscription with the `world` binding, so a model that doesn't serve it (`ideal_gnss_imu`, `recorded_frames`) is refused.
 
 ## 9. World state and scene publishing
 
@@ -261,7 +267,7 @@ As for the Driver Host ([05a §9](05a-driver-host.md#9-debug-mode)): `--debug`, 
 | Invalid vehicle report | `host_fault` for that host with the violation ([02a §3.2](02a-world-host-protocol.md#32-advance)) |
 | Corrupt tile, oversized message | `data_error` |
 | GPU device removed, out of GPU memory | `world_fault` with the RHI's error; the run pauses and needs a reload |
-| An exception in a request handler | The request is answered with `internal_error`; the run continues, and the World logs it |
+| An exception in a request handler | The request is answered with `internal_error` (status `failed`, the diagnostic `internal_error: …`; an error reply for a fetch by key); the run continues, and the World logs it |
 | An exception in the step executor | `world_fault` |
 | Crash | Process dies → liveliness lost → the Workbench pauses and the hosts unload. An unhandled-exception filter writes a minidump to `logs/` first. |
 

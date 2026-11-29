@@ -28,6 +28,11 @@ namespace avis::tests
                 static_cast<world::sample_sink&>(sink_).publish(key, frame);
             }
 
+            void publish_objects(const std::string_view host_id, const std::span<const std::byte> frame) override
+            {
+                sink_.publish_objects(host_id, frame);
+            }
+
         private:
             recording_scene_sink& sink_;
         };
@@ -42,6 +47,11 @@ namespace avis::tests
     void recording_scene_sink::publish(const std::string_view key, const std::span<const std::byte> frame)
     {
         record(std::string{ key }, frame);
+    }
+
+    void recording_scene_sink::publish_objects(const std::string_view host_id, const std::span<const std::byte> frame)
+    {
+        record(std::format("objects/{}", host_id), frame);
     }
 
     void recording_scene_sink::record(std::string destination, const std::span<const std::byte> frame)
@@ -115,6 +125,11 @@ namespace avis::tests
     result<std::unique_ptr<world::contact_stage>> fake_step_wiring::contact_stage_for(const world::wired_run& run)
     {
         return contacts ? contacts(run) : nullptr;
+    }
+
+    result<std::unique_ptr<world::capture_stage>> fake_step_wiring::capture_stage_for(const world::wired_run& run)
+    {
+        return captures ? captures(run) : nullptr;
     }
 
     result<std::unique_ptr<world::sensor_stage>> fake_step_wiring::sensor_stage_for(const world::wired_run& run)

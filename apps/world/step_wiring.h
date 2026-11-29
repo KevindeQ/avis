@@ -11,7 +11,9 @@
 // - contact_stage: step 3's contacts and drivable area (contacts.h's contact_checker). None: no contacts, every
 //   vehicle on drivable ground;
 // - sensor_stage: step 4's samples (sensors/sensor_producer.h). None: no sensor produces, so every subscribed
-//   sensor's range is empty.
+//   sensor's range is empty;
+// - capture_stage: one-shot captures against the committed state (sensors/sensor_capturer.h), which shares the sensor
+//   stage's GPU scene.
 //
 // Threads: the stages are called on the step executor's thread, one at a time.
 
@@ -25,11 +27,16 @@
 
 #include "avis/error.h"
 #include "avis/network/message_buffer.h"
+#include "avis/network/protocol/common_types.h"
 #include "avis/network/protocol/scene_stream.h"
+#include "avis/network/protocol/world_host/capture.h"
 #include "avis/network/protocol/world_host/lockstep.h"
+#include "avis/network/protocol/world_host/sensors.h"
+#include "avis/network/protocol/world_host/world_services.h"
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -81,6 +88,32 @@ namespace avis::world
         virtual result<sensor_step> produce(const composed_state& state) = 0;
     };
 
+    // ---- A one-shot capture (02a §9)
+
+    struct captured_frame
+    {
+        network::protocol::world_host::sensor_sample_header header;
+        network::message_buffer frame; // framed, of the kind's payload message, sequence 0
+    };
+
+    struct capture_outcome
+    {
+        network::protocol::world_host::request_status status = network::protocol::world_host::request_status::ok;
+        std::vector<network::protocol::diagnostic> diagnostics;
+        std::optional<captured_frame> sample; // with ok
+        std::optional<captured_frame> recorded; // when asked for and there's one
+    };
+
+    class capture_stage
+    {
+    public:
+        virtual ~capture_stage() = default;
+
+        // Against a committed state; never changes what the steps give
+        virtual capture_outcome
+            capture(const network::protocol::world_host::capture_request& request, const composed_state& committed) = 0;
+    };
+
     // ---- The run, as the wiring sees it
 
     struct wired_host
@@ -115,6 +148,12 @@ namespace avis::world
         }
 
         virtual result<std::unique_ptr<sensor_stage>> sensor_stage_for(const wired_run& /*run*/)
+        {
+            return nullptr;
+        }
+
+        // None: every capture fails
+        virtual result<std::unique_ptr<capture_stage>> capture_stage_for(const wired_run& /*run*/)
         {
             return nullptr;
         }

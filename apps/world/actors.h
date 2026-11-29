@@ -126,6 +126,17 @@ namespace avis::world
         std::uint64_t next_local_ = 0;
     };
 
+    // How an actor moves, in the run frame
+    struct actor_motion
+    {
+        Eigen::Vector3d velocity = Eigen::Vector3d::Zero();
+        Eigen::Vector3d acceleration = Eigen::Vector3d::Zero();
+    };
+
+    // From the track's positions up to 100 ms before and after run time t_ns: central differences, or one-sided
+    // without acceleration at the track's ends. Zero for an actor without a track.
+    actor_motion motion_of(const world_actor& actor, std::int64_t t_ns);
+
     // The scene-tree entries (02 §6.2): the actors group at the world root with an identity pose, and an actor under
     // it, a pickable box of its extent at its pose
     network::protocol::entity_operation actors_group_operation(const actor_track_player& player);

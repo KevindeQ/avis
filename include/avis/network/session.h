@@ -77,6 +77,11 @@ namespace avis::network
         // is gone.
         result<message_buffer> allocate(const publisher& publisher, std::size_t size);
 
+        // A writable payload of size bytes for a query's reply: in Zenoh shared memory when the session has
+        // shared_memory.enabled, on the heap otherwise. For bulk replies only: the pool is the samples' too.
+        // declaration_failed when the session is closed.
+        result<message_buffer> allocate_reply(std::size_t size);
+
         // A request on key with payload, answered by a queryable (query.h has the completions). The completion is
         // posted to the runtime's IO context, or to `context`. Nothing is sent until the sender starts; the sender
         // keeps what it needs of the session, so it may outlive this object (it then fails with declaration_failed

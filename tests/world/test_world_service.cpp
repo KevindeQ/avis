@@ -793,6 +793,46 @@ TEST_CASE_METHOD(service_fixture, "connect binds one session at a time", "[world
     }
 }
 
+TEST_CASE_METHOD(service_fixture, "The requests' endpoints come and go with the binding", "[world]")
+{
+    class recorded_endpoints final : public session_endpoints
+    {
+    public:
+        avis::result<void> bind(const std::string_view session_id) override
+        {
+            const std::scoped_lock lock{ mutex };
+            bound = session_id;
+            return {};
+        }
+
+        void unbind() override
+        {
+            const std::scoped_lock lock{ mutex };
+            bound.clear();
+        }
+
+        std::string session() const
+        {
+            const std::scoped_lock lock{ mutex };
+            return bound;
+        }
+
+    private:
+        mutable std::mutex mutex;
+        std::string bound;
+    };
+
+    recorded_endpoints endpoints;
+    start({ .endpoints = &endpoints });
+    CHECK(endpoints.session().empty());
+    bind();
+    CHECK(endpoints.session() == "0123456789abcdef");
+    load_ready();
+    CHECK(endpoints.session() == "0123456789abcdef");
+    service.reset();
+    CHECK(endpoints.session().empty());
+}
+
 TEST_CASE_METHOD(service_fixture, "steps and requests follow 02 §7.1's table", "[world]")
 {
     start();
