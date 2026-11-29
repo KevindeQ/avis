@@ -277,6 +277,7 @@ namespace avis::world
                     warnings.push_back(make_diagnostic(protocol::severity::warning, path, std::move(warning)));
                 }
             }
+            sensor.calibration = calibration;
             sensor.effective_parameters = effective_parameters_text(sensor.schedule, sensor.parameters);
             sensor.seed = simulation::sensor_seed(context.host_seed, sensor.name);
             if (const auto* camera = std::get_if<wh::camera_kind_parameters>(&sensor.kind_parameters))

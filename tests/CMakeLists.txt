@@ -266,6 +266,7 @@ target_sources(AVIS_TESTS
 		world/test_raycast_mesh.cpp
 		world/test_recorded_frames.cpp
 		world/test_sample_publisher.cpp
+		world/test_scene_publisher.cpp
 		world/test_sensor_conformance.cpp
 		world/test_step_executor.cpp
 		world/test_world_actors.cpp

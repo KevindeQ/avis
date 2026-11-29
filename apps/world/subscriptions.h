@@ -34,6 +34,7 @@ namespace avis::world
         std::string effective_parameters; // what the reply says (effective_parameters_text)
         sensors::capture_schedule schedule;
         std::uint64_t seed = 0; // simulation::sensor_seed(host seed, name) (14.7)
+        std::optional<network::protocol::world_host::camera_calibration> calibration; // cameras: the effective one
         // The world it reads around itself (05 §5.2): a lidar's range from its model, a camera's max_distance (the
         // far ring's, uncapped); nullopt for a sensor that reads no tiles
         std::optional<double> radius_m;
@@ -60,8 +61,9 @@ namespace avis::world
     // binding; the world content the model needs (02a §4.2); a unit mount orientation; a positive rate (the model's
     // default_rate_hz when none is given); camera kind parameters with a positive max_distance; the parameters
     // against the model's schema (15.7); whether the model can deliver it at all. Then the effective parameters, the
-    // capture schedule (a rate above the step rate is clamped, with a warning, A-91), sensor_id (the request index), the key and the seed. Any error refuses
-    // the whole subscription, with every error's diagnostic; warnings stay on their sensor.
+    // capture schedule (a rate above the step rate is clamped, with a warning, A-91), sensor_id (the request index),
+    // the key and the seed. Any error refuses the whole subscription, with every error's diagnostic; warnings stay on
+    // their sensor.
     subscription_outcome subscribe_sensors(
         const network::protocol::world_host::subscribe_request& request, const subscription_context& context);
 

@@ -478,6 +478,8 @@ TEST_CASE("A model's resolve says what a subscription will deliver", "[world][un
     CHECK_THAT(sensor.effective_parameters, ContainsSubstring("  quality: low"));
     REQUIRE(sensor.calibration.has_value());
     CHECK(sensor.calibration->width == 640);
+    REQUIRE(outcome.sensors[0].calibration.has_value()); // what the World publishes (05 §9)
+    CHECK(outcome.sensors[0].calibration->width == 640);
     REQUIRE(sensor.diagnostics.size() == 1);
     CHECK(sensor.diagnostics[0].severity == protocol::severity::warning);
     CHECK_THAT(sensor.diagnostics[0].message, ContainsSubstring("640"));

@@ -145,6 +145,10 @@ namespace avis::world
         }
         auto mesh = flatten(cache, *set);
         cache.release_all(*set);
+        if (mesh)
+        {
+            mesh->hash = world_asset::manifest_hash(std::as_bytes(bytes));
+        }
         return mesh;
     }
 
@@ -235,7 +239,7 @@ namespace avis::world
             return refuse("contact_mesh", "isn't closed: " + *problem);
         }
 
-        registered_vehicle vehicle{ .privileged = request.privileged };
+        registered_vehicle vehicle{ .display_hash = contact->hash, .privileged = request.privileged };
         if (request.display_model)
         {
             auto display = import_vehicle_mesh(cache, *request.display_model, settings.mesh_directory);
@@ -244,6 +248,7 @@ namespace avis::world
                 return refuse("display_model", std::format("doesn't import: {}", display.error().message));
             }
             vehicle.display_bounds = display->bounds;
+            vehicle.display_hash = display->hash;
             const Eigen::Vector3f low = (display->bounds.minimum - contact->bounds.minimum).cwiseAbs();
             const Eigen::Vector3f high = (display->bounds.maximum - contact->bounds.maximum).cwiseAbs();
             const float difference = std::max(low.maxCoeff(), high.maxCoeff());

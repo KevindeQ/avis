@@ -42,6 +42,7 @@ namespace avis::world
         std::vector<Eigen::Vector3f> positions;
         std::vector<std::uint32_t> indices; // three per triangle
         scene::aabb bounds;
+        std::uint64_t hash = 0; // xxh3 of the file's bytes, as the host setup pins it (04 §2.1)
 
         std::size_t triangle_count() const noexcept
         {
@@ -67,6 +68,7 @@ namespace avis::world
         vehicle_mesh contact_mesh;
         std::shared_ptr<const geometry::mesh_bvh> contact_bvh; // obstacle faces (05 §7.2)
         std::optional<scene::aabb> display_bounds; // the display model's, when there is one
+        std::uint64_t display_hash = 0; // the file it's drawn as (02 §6.2): the display model, or the contact mesh
         network::protocol::world_host::privileged_switches privileged;
     };
 

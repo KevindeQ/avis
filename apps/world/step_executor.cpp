@@ -77,6 +77,7 @@ namespace avis::world
         std::vector<wired_host> hosts;
         std::unique_ptr<host_coordinator> coordinator;
         std::vector<std::unique_ptr<host_channel>> channels;
+        scene_publisher publisher;
         std::unique_ptr<scene_sink> scene;
         std::unique_ptr<sample_sink> samples;
         std::unique_ptr<contact_stage> contacts; // null: none
@@ -138,7 +139,6 @@ namespace avis::world
 
         // The steps
         std::unique_ptr<run_outputs> outputs; // from step 0
-        scene_publisher publisher;
         std::uint64_t next_step = 0;
         std::unique_ptr<step_context> step; // in progress, or faulted
         std::optional<retry_cache> last; // next_step − 1's
@@ -589,6 +589,7 @@ namespace avis::world
         }
         outputs->coordinator = std::make_unique<host_coordinator>(std::move(coordinated));
 
+        outputs->publisher = scene_publisher{ world_state{ view } };
         auto scene = wiring_.scene_sink_for(view);
         if (!scene)
         {
@@ -898,11 +899,11 @@ namespace avis::world
                 const std::vector<wh::observe_reply> observed = result.observe_replies();
 
                 enter_phase(*run, protocol::world_phase::publishing);
-                const std::uint64_t world_first = run->publisher.next_sequence();
+                const std::uint64_t world_first = run->outputs->publisher.next_sequence();
                 step_requests requests = journal_.end_step();
                 std::vector<protocol::timeline_event_entry> markers = std::move(step.sensors.events);
                 markers.insert(markers.end(), requests.events.begin(), requests.events.end());
-                auto frames = run->publisher.step_messages(step.state, markers, requests.objects);
+                auto frames = run->outputs->publisher.step_messages(step.state, markers, requests.objects);
                 if (!frames)
                 {
                     fault(
@@ -925,7 +926,9 @@ namespace avis::world
                                             .status =
                                                 completed_step_status(request.step_index, run->loaded.step_count) };
                 reply.sources.push_back(
-                    { .source = {}, .stream_first = world_first, .stream_end = run->publisher.next_sequence() });
+                    { .source = {},
+                      .stream_first = world_first,
+                      .stream_end = run->outputs->publisher.next_sequence() });
                 for (std::size_t i = 0; i < run->hosts.size(); ++i)
                 {
                     const std::string& host_id = run->loaded.hosts[i].request.host_id;

@@ -445,7 +445,7 @@ Published by the World at step 0: the tiles of the loaded world, so the Workbenc
 | Field | Type | Notes |
 |---|---|---|
 | `anchors[]` | `{anchor_cell u64, anchor_to_run (f64x3 translation, f64x4 rotation)}` | One rigid transform per anchor cell of the world |
-| `tiles[]` | `{tile_id u64, anchor_cell u64, lods[] {lod u8, hash u64}, origin f64x3, bounds (f32x3 min, max)}` | Origin and bounds in the anchor frame |
+| `tiles[]` | `{tile_id u64, anchor_cell u64, lods[] {lod u8, hash u64}, origin f64x3, bounds (f32x3 min, max)}` | Origin and bounds in the anchor frame. One entry per stored mesh, sorted by `tile_id`: a coarser LOD is its own cell's mesh, with its own origin ([04a §3.2](04a-mesh-world.md#32-levels)), so it's an entry whose `tile_id` is that coarser cell and `lods[]` has one element. A leaf's coarser meshes are its ancestors' entries. |
 | `sun` | `{direction f32x3, color f32x3}` | The run's sun: a unit direction towards the sun in the run frame, and a linear-RGB colour ([04a §8](04a-mesh-world.md#8-appearance)); an intensity, if the Workbench's lighting needs one, is appended |
 
 The mesh itself never travels in the scene stream: the Workbench fetches missing tiles once with `asset` (§5.10).

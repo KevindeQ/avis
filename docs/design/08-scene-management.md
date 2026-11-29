@@ -143,8 +143,8 @@ The existing `scene_graph` (generational slot map, first-child/next-sibling link
 ```
 world (root, run frame)
 ├── world                  (group, World: world_tile entities [world_tile, mesh per LOD from the tile cache])
-├── routes                 (group, World)
-│   └── recorded_drive     [belief_geometry(line_strip)]
+├── recorded_drive         [belief_geometry(line_strip)]                                                           World entity (a route)
+├── world bounds           [belief_geometry(lines)]                                                                World entity
 ├── host-a vehicle         [vehicle(primary), display_shape(mesh_asset), properties(collision.*, control.*, planner.*)]   World entity
 │   ├── roof_lidar         [sensor(lidar), display_shape(axes), lidar_points]                                          World entity
 │   ├── front_camera       [sensor(camera), display_shape(frustum)]                                                    World entity

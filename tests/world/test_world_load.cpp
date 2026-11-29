@@ -43,6 +43,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -710,6 +711,12 @@ TEST_CASE_METHOD(load_fixture, "Hosts register their vehicles and subscribe", "[
     CHECK(registered.hosts[0].registered);
     CHECK(registered.hosts[0].privileged.world_geometry == false);
     CHECK(registered.hosts[1].contact_triangles == 4);
+    // Drawn as the display model, or without one as the contact mesh: the file's hash
+    const auto hash_of = [](const std::vector<std::uint8_t>& bytes)
+    { return world_asset::manifest_hash(std::as_bytes(std::span{ bytes })); };
+    const auto view = executor_->view();
+    CHECK(view->vehicles[0]->display_hash == hash_of(data_mesh));
+    CHECK(view->vehicles[1]->display_hash == hash_of(*b_request.display_model));
 
     // A refused subscription fails that host's load; the other host's subscription then completes the run
     CHECK(subscribe("host-a", { lidar("roof"), lidar("roof") }).status == wh::subscribe_status::refused);

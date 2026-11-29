@@ -13,6 +13,7 @@
 #include <cmath>
 #include <format>
 #include <map>
+#include <numbers>
 #include <set>
 #include <string_view>
 #include <utility>
@@ -572,6 +573,15 @@ namespace avis::world
                  .epoch = epoch };
     }
 
+    protocol::sun sun_at(const double azimuth_rad, const double elevation_rad) noexcept
+    {
+        const double horizontal = std::cos(elevation_rad);
+        const Eigen::Vector3d direction{ horizontal * std::sin(azimuth_rad),
+                                         horizontal * std::cos(azimuth_rad),
+                                         std::sin(elevation_rad) };
+        return { .direction = direction.cast<float>() };
+    }
+
     Eigen::Quaterniond orientation_on_ground(const Eigen::Vector3d& heading, const Eigen::Vector3d& normal)
     {
         const Eigen::Vector3d z = normal.normalized();
@@ -691,6 +701,16 @@ namespace avis::world
         }
         run.frame = *frame;
         run.protocol_frame = to_protocol(run.frame, pack->manifest().main_drive().epoch);
+        if (request.sun_override)
+        {
+            run.sun = sun_at(request.sun_override->azimuth, request.sun_override->elevation);
+        }
+        else
+        {
+            const world_asset::sun_position& recorded = pack->manifest().main_drive().sun;
+            constexpr double degree = std::numbers::pi / 180.0;
+            run.sun = sun_at(recorded.azimuth_deg * degree, recorded.elevation_deg * degree);
+        }
 
         // 4. The actors, then the world in the store in that frame (a restart keeps its tiles), and the routes on it
         const world_asset::manifest& manifest = run.manifest;

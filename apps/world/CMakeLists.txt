@@ -99,6 +99,8 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	world_root.h
 	world_service.cpp
 	world_service.h
+	world_state.cpp
+	world_state.h
 	world_store.cpp
 	world_store.h
 	zenoh_host_channel.cpp

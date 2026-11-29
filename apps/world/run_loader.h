@@ -17,6 +17,7 @@
 
 #include "avis/geo/frames.h"
 #include "avis/network/protocol/common_types.h"
+#include "avis/network/protocol/scene_stream.h"
 #include "avis/network/protocol/world/control.h"
 #include "avis/simulation/run_files.h"
 #include "avis/world_asset/actors.h"
@@ -71,6 +72,9 @@ namespace avis::world
         std::int64_t window_start_ns = 0;
         std::int64_t window_end_ns = 0;
 
+        // The main drive's sun, or the scenario's override of it (04a §8)
+        network::protocol::sun sun;
+
         std::vector<run_route> routes; // the setup's, in its order, in the run frame (drawn ones on the ground)
         actor_track_player actors; // on the run's clock, in the run frame
         visibility_groups groups; // the hosts' groups, in the order they first appear
@@ -116,6 +120,9 @@ namespace avis::world
 
     // The run frame as the protocol carries it (04a §2.3), with the main drive's epoch as the run's
     network::protocol::run_frame to_protocol(const geo::run_frame& frame, double epoch);
+
+    // The sun at an azimuth clockwise from north and an elevation, in the run frame (ENU), white
+    network::protocol::sun sun_at(double azimuth_rad, double elevation_rad) noexcept;
 
     // A vehicle frame on the ground: z along the ground normal, x along `heading` projected onto the ground plane
     // (heading needn't be horizontal or unit; one along the normal gives the run frame's x projected instead)

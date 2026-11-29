@@ -58,6 +58,10 @@ namespace
     constexpr double speed_mps = 10.0;
     constexpr double start_m = 20.0; // the spawn "start"
 
+    // Step 0's without an event: the entities, the tiles, the vehicle_state, the properties, and the geometry of the
+    // two routes and the world bounds (test_scene_publisher.cpp)
+    constexpr std::size_t step_0_messages = 7;
+
     control::step_request step_request(const std::uint64_t k)
     {
         return { .step_index = k, .simulation_time_ns = static_cast<std::int64_t>(k) * dt_ns, .delta_time_ns = dt_ns };
@@ -324,24 +328,27 @@ TEST_CASE_METHOD(step_fixture, "100 steps give the same scene stream and step re
     }
     CHECK(streams[0] == streams[1]);
 
-    // One vehicle_state per step, numbered from 0 after the load, and in step 0 the vehicle's first collision.*
-    // properties (without contacts, nothing changes after it); the World's range first, then the host's
-    REQUIRE(streams[0].size() == 101);
-    CHECK(streams[0][1].destination == "scene/properties");
-    CHECK(streams[0][1].type == protocol::message_type::entity_properties);
+    // One vehicle_state per step, the messages numbered from 0 after the load; the World's range first, then the
+    // host's
+    std::uint64_t next = 0;
+    std::size_t vehicle_states = 0;
     for (std::uint64_t k = 0; k < 100; ++k)
     {
-        const std::uint64_t first = k == 0 ? 0 : k + 1;
-        const recorded_message& message = streams[0][first];
-        CHECK(message.destination == "scene/vehicle");
-        CHECK(message.type == protocol::message_type::vehicle_state);
-        CHECK(message.sequence == first);
         const control::step_result& result = results[0][k];
         CHECK(result.step_index == k);
         REQUIRE(result.sources.size() == 2);
         CHECK(result.sources[0].source.empty());
-        CHECK(result.sources[0].stream_first == first);
-        CHECK(result.sources[0].stream_end == k + 2);
+        CHECK(result.sources[0].stream_first == next);
+        REQUIRE(result.sources[0].stream_end > next);
+        REQUIRE(result.sources[0].stream_end <= streams[0].size());
+        std::size_t of_step = 0;
+        for (; next < result.sources[0].stream_end; ++next)
+        {
+            CHECK(streams[0][next].sequence == next);
+            of_step += streams[0][next].type == protocol::message_type::vehicle_state ? 1 : 0;
+        }
+        CHECK(of_step == 1);
+        vehicle_states += of_step;
         CHECK(result.sources[1].source == "host-a");
         CHECK(result.sources[1].stream_first == 0); // fake_host_channel's default range
         CHECK(result.sources[1].stream_end == 1);
@@ -350,6 +357,8 @@ TEST_CASE_METHOD(step_fixture, "100 steps give the same scene stream and step re
         CHECK(result.timings[0].phases.size() >= 7);
         CHECK(result.timings[1].process == "host-a");
     }
+    CHECK(next == streams[0].size());
+    CHECK(vehicle_states == 100);
 
     // The vehicle drove 99 × 0.2 m along the route
     const auto state = executor_->current_state();
@@ -429,7 +438,7 @@ TEST_CASE_METHOD(step_fixture, "An invalid vehicle report is a host_fault with t
     CHECK_THAT(faulted.fault.message, ContainsSubstring(expected));
     // Nothing of step 2 was composed or published
     CHECK(executor_->current_state()->step_index == 1);
-    CHECK(sink_.size() == 3); // step 0's vehicle_state and properties, step 1's vehicle_state
+    CHECK(sink_.size() == step_0_messages + 1); // step 1's vehicle_state
 }
 
 TEST_CASE_METHOD(step_fixture, "Requests during advance k see state k−1, during observe k state k", "[world][unit]")
@@ -473,16 +482,17 @@ TEST_CASE_METHOD(
         results.push_back(step(k));
         REQUIRE(results.back().status == control::step_status::ok);
     }
-    // Each step: its sample before observe, then its vehicle_state; step 0 also the kerb contact's properties and
-    // its contact_start and left_drivable
+    // Each step: its sample before observe, then its vehicle_state; step 0 the whole scene, and the kerb contact's
+    // contact_start and left_drivable
     const std::vector<recorded_message> before = sink_.messages();
-    REQUIRE(before.size() == 8);
-    CHECK(before[2].destination == "scene/properties");
-    CHECK(before[3].destination == "scene/event");
-    CHECK(before[6].destination == "test/sensor/0");
-    CHECK(before[6].sequence == 2);
-    CHECK(before[7].destination == "scene/vehicle");
-    CHECK(before[7].sequence == 4);
+    REQUIRE(before.size() == 1 + step_0_messages + 1 + 2 + 2);
+    CHECK(before[0].destination == "test/sensor/0");
+    CHECK(before[step_0_messages + 1].destination == "scene/event");
+    const std::size_t step_2 = before.size() - 2;
+    CHECK(before[step_2].destination == "test/sensor/0");
+    CHECK(before[step_2].sequence == 2);
+    CHECK(before[step_2 + 1].destination == "scene/vehicle");
+    CHECK(before[step_2 + 1].sequence == step_0_messages + 2);
 
     // What the host was told: the stages' sensor range and contact
     fake_host_channel& host = wiring_.channel(0);
@@ -503,9 +513,9 @@ TEST_CASE_METHOD(
 
     // The same two messages again, byte for byte, with their sequences
     const std::vector<recorded_message> after = sink_.messages();
-    REQUIRE(after.size() == 10);
-    CHECK(after[8] == before[6]);
-    CHECK(after[9] == before[7]);
+    REQUIRE(after.size() == before.size() + 2);
+    CHECK(after[before.size()] == before[step_2]);
+    CHECK(after[before.size() + 1] == before[step_2 + 1]);
     // No stage ran again; the host got observe 2 again (it re-publishes from its cache), and no advance
     CHECK(contact_calls == 3);
     CHECK(sensor_calls == 3);
@@ -541,12 +551,12 @@ TEST_CASE_METHOD(step_fixture, "A resume after a silent host completes the step"
     CHECK(silent.fault.host_id == "host-a");
     // State 1 was composed before observe
     CHECK(executor_->current_state()->step_index == 1);
-    CHECK(sink_.size() == 2); // step 0's
+    CHECK(sink_.size() == step_0_messages);
 
     const control::step_result resumed = run(&step_executor::resume, 1);
     CHECK(resumed.status == control::step_status::ok);
-    CHECK(resumed.sources[0].stream_first == 2);
-    CHECK(sink_.size() == 3);
+    CHECK(resumed.sources[0].stream_first == step_0_messages);
+    CHECK(sink_.size() == step_0_messages + 1);
     const auto calls = wiring_.channel(0).calls();
     REQUIRE(calls.size() == 5); // advance 0, observe 0, advance 1, observe 1, then the retry
     CHECK(calls.back().retry);
