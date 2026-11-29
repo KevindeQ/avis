@@ -443,6 +443,8 @@ flowchart LR
 
 *As implemented: 10 cases in `test_step_executor.cpp` (faults, hashes), 3 in `test_diagnostics_publisher.cpp`, and the recorded requests in `test_world_requests.cpp`'s loopback case. The device removal is a scripted error, not a real removal. Not covered: a Workbench showing the logs (task 12, Part B), and `avis-hashdiff` reading the file (task 21.2).*
 
+*ASan (2026-11-29): the 156 `[world]` and 110 `[network]` cases pass without a report, on a manually configured Debug build (`/fsanitize=address`, without `/RTC1`) with `_DISABLE_OPTIONAL_ANNOTATION`. Without that define `recorded_frames` gets a false use-after-poison: this toolset's STL (14.51) poisons an empty `std::optional`, stdexec keeps an empty lambda (`no_unique_address`) at the address of `blob_read_sender`'s empty first optional, and MSVC copies the lambda as one byte. String and vector annotations stay on.*
+
 ## Acceptance criteria
 - The World starts headless, reports its GPU and catalogue in `describe`, binds to one session, and follows 02 §7.1's state machine and rules exactly.
 - It loads a world setup on the synthetic world and the first KITTI-360 world, registers and subscribes a host, and steps it in two phases with host replies in host-index order.
