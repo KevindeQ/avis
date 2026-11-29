@@ -34,7 +34,7 @@ namespace avis::driver_host::model
     struct observation
     {
         std::uint64_t step_index; std::int64_t time_ns;
-        std::span<const sensor_sample_view> samples;     // this step's samples, by sensor name (02a §5)
+        std::span<const sensor_sample_view> samples;     // this step's samples; sample(name) finds one (02a §5)
         std::span<const contact> contacts;               // the vehicle's current contacts (02a §3.3)
         bool on_drivable;
     };
@@ -48,21 +48,21 @@ namespace avis::driver_host::model
         debug_draw&    debug();                          // immediate-mode drawing, per layer (§6.2)
         signal_sink&   signals();                        // §6.3
         event_sink&    events();                         // §6.4
-        logger&        log();
+        spdlog::logger& log();                           // model.<name>
 
         std::uint64_t  seed() const;                     // SplitMix64(scenario seed, xxh3(host_id))
         std::int64_t   timestep_ns() const;
         std::uint32_t  actuation_delay_steps() const;    // from the host setup, default 0 (§5.3)
         const run_frame& frame() const;
         std::optional<std::string_view> route() const;  // the route the scenario assigned
-        std::span<const sensor_info> sensors() const;    // effective subscriptions
+        std::span<const sensor_info> sensors() const;    // effective subscriptions; empty before the first advance
         unsigned suggested_thread_count() const;
     };
 
-    class model
+    class driving_model
     {
     public:
-        virtual ~model() = default;
+        virtual ~driving_model() = default;
         virtual result<void>          reset(const vehicle_state& initial) = 0;        // at load (step 0's state)
         virtual result<vehicle_state> advance(const advance_input& input) = 0;        // phase 1: move over (t_{k−1}, t_k]
         virtual result<void>          observe(const observation& input) = 0;          // phase 2: perceive and decide
@@ -72,7 +72,7 @@ namespace avis::driver_host::model
     {
         std::string_view name, version, description;
         std::string_view parameters_schema;              // YAML text (§4)
-        std::unique_ptr<model> (*create)(context& context, const yaml_node& parameters);
+        std::unique_ptr<driving_model> (*create)(context& context, const parameter_node& parameters);
     };
 }
 ```
@@ -80,6 +80,9 @@ namespace avis::driver_host::model
 - **`reset(initial)`** is called at load with the spawn's state. `advance` for step 0 returns that state unchanged.
 - **`advance`** moves the vehicle by the model's own motion code over the interval and returns its state at `t_k` (pose, velocities, acceleration, speed, steering, discontinuity, [02a §3.2](02a-world-host-protocol.md#32-advance)). It may use the static world services (`ground`, the corridor mesh) and objects it got earlier, but never sees the others at `t_k` ([02a §6.1](02a-world-host-protocol.md#61-two-groups)).
 - **`observe`** gets the samples at `t_k`, perceives, plans and decides for `(t_k, t_{k+1}]`, and publishes belief, debug drawing, signals and events. There's no required control command; a model may publish its commands as `control.*` signals.
+- **Value types.** The types of the interface (`vehicle_state`, `contact`, `sensor_info`, `ideal_object`, …) are its own, in `avis::driver_host::model` (`model/types.h` and the headers of §2.1). The host converts them from and to the protocol, so models include no network header (checked by the build) and the protocol can change without touching models. Poses are in double precision; the host sends orientations in single precision. `run_frame` is `geo::run_frame`.
+- **Sensors** are subscribed after `reset` ([02a §3.1](02a-world-host-protocol.md#31-load-sequence)), so `sensors()` is empty in the creation and in `reset`.
+- **Samples** are views into the host's buffers, valid during the `observe` call only. Lidar positions are decoded whatever encoding they travelled in.
 - The interface is internal C++: no ABI to keep stable, models share Avis's toolchain, flags and dependencies.
 
 ### 2.1 Narrow interfaces for models
@@ -94,6 +97,8 @@ namespace avis::driver_host::model
 | `debug_draw` | Immediate-mode drawing per layer, `enabled(layer)` | `belief_publisher` | `recording_belief_writer` |
 | `signal_sink`, `event_sink` | `signal(name, value, unit)`, `event(name, message)` | `belief_publisher` | Recorders |
 
+**World requests** return `result`s; their errors are of `error_domain::model` with a `request_error_kind` (`refused`, `not_found`, `invalid_request`, `failed`, `unreachable`), so a model can tell a switched-off request from a failure. `ground` gives an `optional` per point. `ground_corridor` gives the tiles' meshes with their placements, already fetched: a model without `privileged_world` has no `tile` call. Writing belief or drawing never fails at the call; a mistake (an unknown entity, the vehicle's pose, a bad index) makes the step a `host_fault` (§5.1).
+
 `context::world()` returns the `world_services` part and `context::privileged()` the `privileged_world` part, so a model's use of privileged knowledge is visible in its code as well as on the timeline.
 
 - **Substitutability**: every registered model honours the same contract: `advance` for step 0 returns the initial state, reported times equal `t_k`, no wall-clock reads, identical outputs for identical inputs and seed. A **model conformance suite** runs every registered model against `fake_world` twice with the same seed and checks the contract and bit-identical outputs; a model that fails it fails the tests.
@@ -105,10 +110,12 @@ namespace avis::driver_host::model
 A compile-time registry lists every built-in model:
 
 ```cpp
-AVIS_REGISTER_MODEL(example_lane_follower::info);   // in the model's .cpp; collected by the registry at static init
+AVIS_REGISTER_MODEL(info);   // a constexpr model_info in the model's .cpp; collected by the registry at static init
 ```
 
-The host's `describe` reports the registry as `models[] {name, version, description, parameters_schema}` ([02 §5.3](02-communication.md#53-host_describe)); the scenario editor uses it. Two models with the same name are a build error (checked in a unit test over the registry).
+The components are an object library, whose objects the linker keeps whether or not anything refers to them. `info` has to be `constexpr`, so it's there whatever the order of static initialisation.
+
+The host's `describe` reports the registry as `models[] {name, version, description, parameters_schema}` ([02 §5.3](02-communication.md#53-host_describe)); the scenario editor uses it. Two models with the same name fail a unit test over the registry.
 
 ## 4. Parameter schemas
 
@@ -130,7 +137,7 @@ fields:
 
 - **Types:** `number`, `integer`, `boolean`, `text`, `enum` (with `values`), `vector3`, `map` (nested `fields`), `list` (of one scalar type). **Attributes:** `default` (required for every non-map field), `minimum` / `maximum`, `unit`, `description`.
 - **Validation at `load`**: wrong type, out of range or an unknown enum value → an **error** diagnostic with its path (`host.model.parameters.pid.kp`) and `invalid_parameters`; unknown keys → a **warning**, and the key is passed on untouched.
-- **Defaults** fill missing fields; the model gets the merged YAML, the Workbench gets it as `effective_parameters`.
+- **Defaults** fill missing fields; the model gets the merged YAML as a `parameter_node`, a read-only view with typed getters by dotted path (`parameters.number("pid.kp")`) that keeps yaml-cpp out of models. The block was validated against the model's own schema, so a getter that doesn't find its value is a mistake in the model: it throws `parameter_error`, which is reported like any exception of a model (§8). The Workbench gets it as `effective_parameters`.
 - A malformed schema is a build-time test failure (every registered schema is parsed in a unit test).
 
 ## 5. Step execution

@@ -280,8 +280,8 @@ Each task document has an **Open points** section. They are collected here so th
 | 19 | Lidar `time_offset` is written as 0: sweep duration and rolling shutter are ignored at first |
 | 19 | `window.frames` is refused at load; no task has it yet (recommended: before task 21) |
 | 19 | *(Recorded in 05 §11)* A removed GPU device refuses every later load until the World is restarted |
-| 20 | Model-facing value types in `avis::driver_host::model`, converted from the protocol by the host (proposed) |
-| 20 | Static-init model registration in an object library, or a generated list |
+| 20 | *(Done in 20.2)* Model-facing value types in `avis::driver_host::model`, converted from the protocol by the host (proposed) |
+| 20 | *(Done in 20.2: static init)* Static-init model registration in an object library, or a generated list |
 | 20 | Detecting wall-clock reads in models: bit-identical outputs under different wall-clock speeds (proposed) |
 | 20 | SEH fault tests excluded from the ASan run |
 | 21 | The stepper links `AVIS_WORKBENCH_SIMULATION`, or the coordinator moves to a smaller `AVIS_LOCKSTEP` library |

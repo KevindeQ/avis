@@ -6,7 +6,23 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	command_line.cpp
 	command_line.h
 	driver_host_configuration.cpp
-	driver_host_configuration.h)
+	driver_host_configuration.h
+	model/belief_writer.h
+	model/context.h
+	model/debug_draw.h
+	model/event_sink.h
+	model/model.h
+	model/parameter_node.cpp
+	model/parameter_node.h
+	model/privileged_world.h
+	model/registry.cpp
+	model/registry.h
+	model/request_error.h
+	model/sensor_sample_view.h
+	model/signal_sink.h
+	model/types.cpp
+	model/types.h
+	model/world_services.h)
 
 target_compile_features(AVIS_DRIVER_HOST_COMPONENTS PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
 set_target_properties(AVIS_DRIVER_HOST_COMPONENTS

@@ -60,13 +60,20 @@ flowchart LR
 ## 20.2 Model interface, registry, parameter schemas
 05a §2, §3, §4.
 
-- [ ] `model/model.h` and `context.h`: `advance_input`, `observation` (step, time, `samples` by sensor name, `contacts`, `on_drivable`), `model` (`reset`, `advance`, `observe`, each returning `result`), `model_info` (name, version, description, `parameters_schema` YAML text, `create(context&, const parameter_node&)`), and `context` as a facade over the narrow interfaces plus `seed()`, `timestep_ns()`, `actuation_delay_steps()`, `frame()`, `route()`, `sensors()`, `suggested_thread_count()`, `log()`.
-- [ ] The narrow interfaces (05a §2.1): `world_services` (`world_info`, `ground(points)`, `ground_corridor(polyline, width)`, `route(name, timed)`), `privileged_world` (`world_geometry`, `tile`, `ideal_objects`; each may return `refused`), `belief_writer`, `debug_draw` (`line`, `polyline`, `points`, `box`, `arrow`, `text`, each with layer, colour and size; `enabled(layer)`), `signal_sink`, `event_sink`; value types in the model's own namespace, so models don't include protocol headers (see Open points).
-- [ ] `sensor_sample_view`: the header fields and a typed view of the payload (lidar points with channels, a GNSS/IMU record; cameras from task 22).
-- [ ] `parameter_node`: a read-only view over the merged YAML (from task 15.7's effective parameters) with typed getters, so models don't include yaml-cpp.
-- [ ] `model/registry.*` and `AVIS_REGISTER_MODEL(info)`: a compile-time registry collected at static init (with a linker-safe pattern for the object library; see Open points); `find(name)` and `all()` for `describe`.
+- [x] `model/model.h` and `context.h`: `advance_input`, `observation` (step, time, `samples` by sensor name, `contacts`, `on_drivable`), `model` (`reset`, `advance`, `observe`, each returning `result`), `model_info` (name, version, description, `parameters_schema` YAML text, `create(context&, const parameter_node&)`), and `context` as a facade over the narrow interfaces plus `seed()`, `timestep_ns()`, `actuation_delay_steps()`, `frame()`, `route()`, `sensors()`, `suggested_thread_count()`, `log()`.
+  - *As implemented:* the abstract class is **`driving_model`**: a class `model` in a namespace `model` hides it, so `model::pose` no longer names a type there. `context` is concrete, over `context_interfaces` (references) and `run_facts`, so the host and the tests make one the same way. `sensors()` is filled by the host after `subscribe` (`set_sensors`): it's empty in the creation and `reset`, which come first (02a §3.1).
+- [x] The narrow interfaces (05a §2.1): `world_services` (`world_info`, `ground(points)`, `ground_corridor(polyline, width)`, `route(name, timed)`), `privileged_world` (`world_geometry`, `tile`, `ideal_objects`; each may return `refused`), `belief_writer`, `debug_draw` (`line`, `polyline`, `points`, `box`, `arrow`, `text`, each with layer, colour and size; `enabled(layer)`), `signal_sink`, `event_sink`; value types in the model's own namespace, so models don't include protocol headers (see Open points).
+  - *As implemented:* the value types are in `types.h` and next to their interfaces. Request errors are `request_error.h`'s (`error_domain::model`). `ground_corridor` returns placed meshes, since `tile` is privileged; `world_geometry` returns handles. `belief_writer` and `debug_draw` return nothing: mistakes become a `host_fault` (20.7). The conversions from and to the protocol come with their users (20.4–20.7).
+  - *Checked:* a configure-time check refuses an `avis/network/` include under `model/`, `model_library/` and `models/`, and `test_model_headers.cpp` refuses the network and yaml-cpp in what the interface's headers include in turn.
+- [x] `sensor_sample_view`: the header fields and a typed view of the payload (lidar points with channels, a GNSS/IMU record; cameras from task 22).
+- [x] `parameter_node`: a read-only view over the merged YAML (from task 15.7's effective parameters) with typed getters, so models don't include yaml-cpp.
+  - *As implemented:* an immutable copy of the YAML, so reading it is safe on any thread. A getter throws `parameter_error` with the path: the block is validated, so it's a mistake in the model (05a §4). Values the schema can't describe (unknown keys with nested lists, nulls) aren't readable.
+- [x] `model/registry.*` and `AVIS_REGISTER_MODEL(info)`: a compile-time registry collected at static init (with a linker-safe pattern for the object library; see Open points); `find(name)` and `all()` for `describe`.
+  - *As implemented:* `model_registry` keeps the infos sorted by name, duplicates included, so the test sees them; `built_in_models()` is the one the macro fills. `info` has to be `constexpr` (a `static_assert` checks it). Checked in Release with a temporary model in the object library: the linker kept it.
 
 **Tests** (`test_model_registry.cpp`, `[driver_host][unit]`): every registered model's schema parses (task 15.7); two models with the same name fail the test; `all()` is in name order.
+
+*As implemented: 8 cases, plus the header check. The test build registers one model, `test_parked`; the host has none until 20.11.*
 
 ## 20.3 Service and state machine
 02 §2, §5.3, §5.4, §5.9, 02a §3.4, §3.6, 05a §9, §10.
@@ -161,7 +168,7 @@ flowchart LR
 - All tests pass in Debug, Release and ASan (the SEH tests outside ASan).
 
 ## Open points
-- **Model-facing types.** 05a §2 names types (`contact`, `vehicle_state`, `run_frame`, `sensor_info`) without fixing where they live. Proposed: value types in `avis::driver_host::model`, converted from the protocol by the host, so models compile without network headers and the protocol can change without touching models.
-- **Static-init registration in an object library.** `AVIS_REGISTER_MODEL` relies on static initialisers, which an object library keeps (unlike a static library). If a model's registration is dropped by the linker anyway, a generated list of model `info` objects replaces it.
+- **Model-facing types.** *(Done in 20.2, as proposed.)* 05a §2 names types (`contact`, `vehicle_state`, `run_frame`, `sensor_info`) without fixing where they live. Proposed: value types in `avis::driver_host::model`, converted from the protocol by the host, so models compile without network headers and the protocol can change without touching models.
+- **Static-init registration in an object library.** *(Done in 20.2: the linker keeps it.)* `AVIS_REGISTER_MODEL` relies on static initialisers, which an object library keeps (unlike a static library). If a model's registration is dropped by the linker anyway, a generated list of model `info` objects replaces it.
 - **Detecting wall-clock reads.** The conformance suite can't intercept `std::chrono::steady_clock` in model code. Proposed: the suite checks bit-identical outputs under different wall-clock speeds (a model reading the clock for logic diverges), and code review covers the rest.
 - **SEH tests under ASan.** ASan intercepts access violations itself; the SEH tests are excluded from the ASan run and kept in Debug and Release.

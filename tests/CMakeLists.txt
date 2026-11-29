@@ -118,6 +118,8 @@ target_sources(AVIS_TESTS
 		dataset/test_dataset_manifest.cpp
 		dataset/test_dataset_pack_file.cpp
 		driver_host/test_driver_host_configuration.cpp
+		driver_host/test_model_headers.cpp
+		driver_host/test_model_registry.cpp
 		geo/test_geo_cell_id.cpp
 		geo/test_geo_frames.cpp
 		geo/test_geo_golden_vectors.cpp
@@ -488,6 +490,26 @@ foreach(protocol_file IN LISTS AVIS_WORLD_HOST_PROTOCOL_FILES)
 		REGEX "^[ \t]*#[ \t]*include[ \t]*[<\"](avis/network/)?protocol/(world|host)/")
 	if(forbidden_includes)
 		message(FATAL_ERROR "${protocol_file} includes another catalogue (02a §1): ${forbidden_includes}")
+	endif()
+endforeach()
+
+# The model interface, the model library and the models have their own value types (docs/tasks/20-driver-host.md
+# §20.2): nothing there includes the network. Checked at configure time; test_model_headers.cpp checks what the
+# interface's headers include in turn.
+file(GLOB_RECURSE AVIS_MODEL_FILES CONFIGURE_DEPENDS
+	"${CMAKE_SOURCE_DIR}/apps/driver_host/model/*.h"
+	"${CMAKE_SOURCE_DIR}/apps/driver_host/model/*.cpp"
+	"${CMAKE_SOURCE_DIR}/apps/driver_host/model_library/*.h"
+	"${CMAKE_SOURCE_DIR}/apps/driver_host/model_library/*.cpp"
+	"${CMAKE_SOURCE_DIR}/apps/driver_host/models/*.h"
+	"${CMAKE_SOURCE_DIR}/apps/driver_host/models/*.cpp")
+if(NOT AVIS_MODEL_FILES)
+	message(FATAL_ERROR "No model files found under ${CMAKE_SOURCE_DIR}/apps/driver_host")
+endif()
+foreach(model_file IN LISTS AVIS_MODEL_FILES)
+	file(STRINGS "${model_file}" network_includes REGEX "^[ \t]*#[ \t]*include[ \t]*[<\"]avis/network/")
+	if(network_includes)
+		message(FATAL_ERROR "${model_file} includes the network; models have their own types: ${network_includes}")
 	endif()
 endforeach()
 
