@@ -870,7 +870,7 @@ namespace avis::world
 
                 enter_phase(*run, protocol::world_phase::publishing);
                 const std::uint64_t world_first = run->publisher.next_sequence();
-                auto frames = run->publisher.step_messages(step.state);
+                auto frames = run->publisher.step_messages(step.state, step.sensors.events);
                 if (!frames)
                 {
                     fault(

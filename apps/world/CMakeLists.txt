@@ -33,10 +33,17 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	scene_publisher.cpp
 	scene_publisher.h
 	scene_sink.h
+	sensors/built_in_models.cpp
+	sensors/built_in_models.h
 	sensors/capture_schedule.cpp
 	sensors/capture_schedule.h
+	sensors/ideal_gnss_imu.cpp
+	sensors/ideal_gnss_imu.h
+	sensors/sensor_model.h
 	sensors/sensor_model_registry.cpp
 	sensors/sensor_model_registry.h
+	sensors/sensor_producer.cpp
+	sensors/sensor_producer.h
 	step_executor.cpp
 	step_executor.h
 	step_wiring.h

@@ -10,7 +10,9 @@
 #include "world/contacts.h"
 #include "world/recording_scene_sink.h"
 #include "world/routes.h"
+#include "world/sensors/built_in_models.h"
 #include "world/sensors/sensor_model_registry.h"
+#include "world/sensors/sensor_producer.h"
 #include "world/step_executor.h"
 #include "world/synthetic_world.h"
 #include "world/vehicle_report.h"
@@ -25,10 +27,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <future>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -157,7 +161,9 @@ namespace
         }
 
         // Loads one host on the synthetic world, registers and subscribes it, and has it drive along the route
-        run_summary start(std::vector<std::uint8_t> contact_mesh = avis::tests::contact_mesh())
+        run_summary start(
+            std::vector<std::uint8_t> contact_mesh = avis::tests::contact_mesh(),
+            std::vector<wh::sensor_subscription> sensors = {})
         {
             std::promise<control::load_reply> replied;
             executor_->load(
@@ -173,7 +179,9 @@ namespace
                           .world_host_api_minor = network::world_host_api.minor,
                           .contact_mesh = std::move(contact_mesh) })
                     .status == wh::register_status::ok);
-            REQUIRE(executor_->subscribe({ .host_id = "host-a" }).status == wh::subscribe_status::ok);
+            REQUIRE(
+                executor_->subscribe({ .host_id = "host-a", .sensors = std::move(sensors) }).status ==
+                wh::subscribe_status::ok);
             REQUIRE(executor_->wait_first_active_set().has_value());
             const run_summary run = *executor_->summary();
             wiring_.on_channel = [this, drive = route_driver(run, 0)](std::size_t, fake_host_channel& channel)
@@ -457,7 +465,7 @@ TEST_CASE_METHOD(
     std::atomic<int> contact_calls{ 0 };
     std::atomic<int> sensor_calls{ 0 };
     wiring_.contacts = [&](const wired_run&) { return std::make_unique<counting_contacts>(contact_calls); };
-    wiring_.sensors = [&] { return std::make_unique<counting_sensors>(sensor_calls); };
+    wiring_.sensors = [&](const wired_run&) { return std::make_unique<counting_sensors>(sensor_calls); };
     start();
     std::vector<control::step_result> results;
     for (std::uint64_t k = 0; k < 3; ++k)
@@ -585,4 +593,90 @@ TEST_CASE_METHOD(step_fixture, "A tile that fails during the contacts is a data_
     CHECK_THAT(failed.fault.message, ContainsSubstring("the tile is corrupt"));
     CHECK(executor_->current_state() == nullptr);
     CHECK(sink_.size() == 0);
+}
+
+TEST_CASE_METHOD(step_fixture, "A subscribed sensor's samples go out before observe", "[world][unit]")
+{
+    REQUIRE(sensors::add_built_in_models(models_).has_value());
+    wiring_.sensors = [&](const wired_run& run) -> std::unique_ptr<sensor_stage>
+    {
+        auto producer = sensors::sensor_producer::create(models_, run);
+        REQUIRE(producer.has_value());
+        return std::move(*producer);
+    };
+    (void)start(
+        avis::tests::car_contact_mesh(),
+        { { .name = "nav",
+            .kind = wh::sensor_kind::gnss_imu,
+            .model = "ideal_gnss_imu",
+            .rate_hz = 10.0f,
+            .kind_parameters = protocol::no_fields{} } });
+    std::uint64_t sequence = 0;
+    for (std::uint64_t k = 0; k < 11; ++k)
+    {
+        sink_.clear();
+        const control::step_result result = step(k);
+        REQUIRE(result.status == control::step_status::ok);
+        const bool captures = k % 5 == 0;
+        REQUIRE(result.sensor_ranges.size() == 1);
+        CHECK(result.sensor_ranges[0].host_id == "host-a");
+        CHECK(result.sensor_ranges[0].first == sequence);
+        sequence += captures ? 1 : 0;
+        CHECK(result.sensor_ranges[0].end == sequence);
+
+        std::vector<recorded_message> samples;
+        std::ranges::copy_if(
+            sink_.messages(),
+            std::back_inserter(samples),
+            [](const recorded_message& m) { return m.type == protocol::message_type::gnss_imu_record; });
+        REQUIRE(samples.size() == (captures ? 1 : 0));
+        if (captures)
+        {
+            const auto record = network::decode_message<wh::gnss_imu_record>(samples[0].bytes);
+            REQUIRE(record.has_value());
+            CHECK(record->first.sequence == sequence - 1);
+            CHECK(record->second.header.step_index == k);
+            CHECK(record->second.position_run == executor_->current_state()->vehicles[0].state.pose.position);
+            // A retry: the same bytes
+            const std::vector<recorded_message> published = sink_.messages();
+            sink_.clear();
+            REQUIRE(run(&step_executor::replay, k).status == control::step_status::ok);
+            CHECK(sink_.messages() == published);
+        }
+    }
+}
+
+TEST_CASE_METHOD(step_fixture, "A sensor's markers are on the scene stream", "[world][unit]")
+{
+    REQUIRE(sensors::add_built_in_models(models_).has_value());
+    wiring_.sensors = [&](const wired_run& run) -> std::unique_ptr<sensor_stage>
+    {
+        auto producer = sensors::sensor_producer::create(models_, run);
+        REQUIRE(producer.has_value());
+        return std::move(*producer);
+    };
+    (void)start(
+        avis::tests::car_contact_mesh(),
+        { { .name = "nav",
+            .kind = wh::sensor_kind::gnss_imu,
+            .model = "ideal_gnss_imu",
+            .kind_parameters = protocol::no_fields{} } });
+    // At rest in state 0, at 10 m/s in state 1 without an acceleration
+    REQUIRE(step(0).status == control::step_status::ok);
+    sink_.clear();
+    REQUIRE(step(1).status == control::step_status::ok);
+    std::vector<protocol::timeline_event_entry> markers;
+    for (const recorded_message& message : sink_.messages())
+    {
+        if (message.type == protocol::message_type::timeline_event)
+        {
+            auto events = network::decode_message<protocol::timeline_event>(message.bytes);
+            REQUIRE(events.has_value());
+            std::ranges::copy(events->second.events, std::back_inserter(markers));
+        }
+    }
+    REQUIRE(markers.size() == 1);
+    CHECK(markers[0].kind == protocol::timeline_event_kind::warning);
+    CHECK(markers[0].name == "nav");
+    CHECK_THAT(markers[0].message, ContainsSubstring("the reported acceleration"));
 }

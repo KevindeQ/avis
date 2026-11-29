@@ -252,6 +252,23 @@ namespace avis::world
                         sensor.schedule.rate_hz())));
             }
             sensor.parameters = validation.effective_yaml;
+            std::optional<wh::camera_calibration> calibration;
+            if (const auto* camera = std::get_if<wh::camera_kind_parameters>(&sensor.kind_parameters))
+            {
+                calibration = camera->calibration;
+            }
+            if (model->descriptor.resolve)
+            {
+                // What the model can't honour it reports (02a §4.3)
+                sensors::effective_sensor effective =
+                    model->descriptor.resolve(sensor.kind_parameters, sensor.parameters);
+                sensor.parameters = std::move(effective.parameters);
+                calibration = std::move(effective.calibration);
+                for (std::string& warning : effective.warnings)
+                {
+                    warnings.push_back(make_diagnostic(protocol::severity::warning, path, std::move(warning)));
+                }
+            }
             sensor.effective_parameters = effective_parameters_text(sensor.schedule, sensor.parameters);
             sensor.seed = simulation::sensor_seed(context.host_seed, sensor.name);
             if (const auto* camera = std::get_if<wh::camera_kind_parameters>(&sensor.kind_parameters))
@@ -276,10 +293,7 @@ namespace avis::world
                                               .key = sensor.key,
                                               .effective_parameters = sensor.effective_parameters,
                                               .diagnostics = std::move(warnings) };
-            if (const auto* camera = std::get_if<wh::camera_kind_parameters>(&sensor.kind_parameters))
-            {
-                subscribed.calibration = camera->calibration; // the camera model's own comes with task 22
-            }
+            subscribed.calibration = std::move(calibration);
             outcome.reply.sensors.push_back(std::move(subscribed));
             outcome.sensors.push_back(std::move(sensor));
         }

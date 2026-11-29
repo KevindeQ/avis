@@ -113,8 +113,8 @@ namespace avis::tests
         return contacts ? contacts(run) : nullptr;
     }
 
-    result<std::unique_ptr<world::sensor_stage>> fake_step_wiring::sensor_stage_for(const world::wired_run& /*run*/)
+    result<std::unique_ptr<world::sensor_stage>> fake_step_wiring::sensor_stage_for(const world::wired_run& run)
     {
-        return sensors ? sensors() : nullptr;
+        return sensors ? sensors(run) : nullptr;
     }
 } // namespace avis::tests

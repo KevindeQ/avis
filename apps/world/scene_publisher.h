@@ -8,9 +8,9 @@
 //
 // For now it publishes what the lockstep and the contacts need: a vehicle_state for every hosted vehicle every step,
 // in host-index order; then the vehicles' collision.* properties that changed (one entity_properties, when any did);
-// then their contact and drivable-area events (one timeline_event, when there are any), both from the state it
-// published last and this one (contact_report.h). The rest of the world state and its diff (entities, tiles,
-// transforms, geometry) come with task 19.15.
+// then one timeline_event when there are any events: the contact and drivable-area ones, then the sensors' markers.
+// The properties and the contact events come from the state it published last and this one (contact_report.h). The rest
+// of the world state and its diff (entities, tiles, transforms, geometry) come with task 19.15.
 //
 // Thread: the step executor's.
 
@@ -19,9 +19,11 @@
 #include "avis/error.h"
 #include "avis/network/key_expressions.h"
 #include "avis/network/message_buffer.h"
+#include "avis/network/protocol/scene_stream.h"
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace avis::world
@@ -35,9 +37,12 @@ namespace avis::world
     class scene_publisher
     {
     public:
-        // Step k's messages; the sequence moves past them, and `state` becomes the one the next step is compared
-        // with. payload_too_large and the framing's errors otherwise, which leave both as they were.
-        result<std::vector<scene_frame>> step_messages(std::shared_ptr<const composed_state> state);
+        // Step k's messages, with the sensors' markers of the step; the sequence moves past them, and `state` becomes
+        // the one the next step is compared with. payload_too_large and the framing's errors otherwise, which leave
+        // both as they were.
+        result<std::vector<scene_frame>> step_messages(
+            std::shared_ptr<const composed_state> state,
+            std::span<const network::protocol::timeline_event_entry> sensor_events = {});
 
         // The sequence of the next message: the end of the last step's range
         std::uint64_t next_sequence() const noexcept

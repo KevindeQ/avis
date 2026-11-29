@@ -29,7 +29,9 @@ namespace avis::world
         }
     } // namespace
 
-    result<std::vector<scene_frame>> scene_publisher::step_messages(std::shared_ptr<const composed_state> state)
+    result<std::vector<scene_frame>> scene_publisher::step_messages(
+        std::shared_ptr<const composed_state> state,
+        const std::span<const network::protocol::timeline_event_entry> sensor_events)
     {
         std::vector<scene_frame> frames;
         std::uint64_t sequence = next_sequence_;
@@ -71,6 +73,7 @@ namespace avis::world
                 events.events.push_back(std::move(entry));
             }
         }
+        events.events.insert(events.events.end(), sensor_events.begin(), sensor_events.end());
         if (!properties.updates.empty())
         {
             if (auto added = add(network::keys::world_scene_channel::properties, properties); !added)

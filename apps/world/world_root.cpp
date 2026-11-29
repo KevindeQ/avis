@@ -2,6 +2,8 @@
 
 #include "shader_loading/shader_directory_loading.h"
 #include "world/contacts.h"
+#include "world/sensors/built_in_models.h"
+#include "world/sensors/sensor_producer.h"
 #include "world/step_executor.h"
 #include "world/world_catalogue.h"
 #include "world/zenoh_host_channel.h"
@@ -34,14 +36,18 @@ namespace avis::world
         constexpr std::string_view deployment_hint = "was the World built and deployed with its shaders?";
 
         // A run's steps over Zenoh (step_wiring.h): a zenoh_host_channel per host, the World's scene channels and
-        // its sensor keys. Contacts and sensors come with tasks 19.10 to 19.13.
+        // its sensor keys, the contacts and the sensors
         class zenoh_step_wiring final : public step_wiring
         {
         public:
             zenoh_step_wiring(
-                network::session& session, tile_source& tiles, const std::chrono::milliseconds host_timeout) noexcept :
+                network::session& session,
+                tile_source& tiles,
+                const sensors::sensor_model_registry& sensor_models,
+                const std::chrono::milliseconds host_timeout) noexcept :
                 session_{ session },
                 tiles_{ tiles },
+                sensor_models_{ sensor_models },
                 host_timeout_{ host_timeout }
             {}
 
@@ -83,9 +89,20 @@ namespace avis::world
                 return std::unique_ptr<contact_stage>{ contact_checker::for_run(tiles_, run) };
             }
 
+            result<std::unique_ptr<sensor_stage>> sensor_stage_for(const wired_run& run) override
+            {
+                auto producer = sensors::sensor_producer::create(sensor_models_, run);
+                if (!producer)
+                {
+                    return std::unexpected{ std::move(producer).error() };
+                }
+                return std::unique_ptr<sensor_stage>{ std::move(*producer) };
+            }
+
         private:
             network::session& session_;
             tile_source& tiles_;
+            const sensors::sensor_model_registry& sensor_models_;
             std::chrono::milliseconds host_timeout_;
         };
 
@@ -337,6 +354,11 @@ namespace avis::world
             root->shaders_->size(),
             reinterpret_cast<const char*>(options.shader_directory.generic_u8string().c_str()));
 
+        if (auto added = sensors::add_built_in_models(root->sensor_models_); !added)
+        {
+            return std::unexpected{ std::move(added).error() };
+        }
+
         // The catalogue of worlds.roots, built once (05 §12)
         scanned_worlds worlds = scan_catalogue(configuration.world_roots);
         world_description description{
@@ -378,7 +400,7 @@ namespace avis::world
             missing += missing.empty() ? reason : "; " + reason;
         }
         root->wiring_ = std::make_unique<zenoh_step_wiring>(
-            *root->session_, *root->store_, configuration.lockstep.host_communication_timeout);
+            *root->session_, *root->store_, root->sensor_models_, configuration.lockstep.host_communication_timeout);
         auto executor = step_executor::create(
             runtime::thread_pool(),
             *root->store_,

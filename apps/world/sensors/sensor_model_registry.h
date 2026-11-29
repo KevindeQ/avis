@@ -3,12 +3,11 @@
 
 // The sensor models a World offers (docs/design/05-world.md §8, 02a §4.2): what describe advertises and what
 // subscribe checks a subscription against. A model is added by registering its descriptor here, without touching the
-// executor or the protocol (05 §2.2, open/closed).
-//
-// Task 19.6 needs only what subscribe checks: the model's catalogue entry, its parsed parameter schema and the radius
-// of world it reads. Task 19.11 adds creating the model itself from a subscription.
+// executor or the protocol (05 §2.2, open/closed). The built-in ones are built_in_models.h's.
 //
 // Threads: filled by world_root before the World starts; read-only afterwards, from any thread.
+
+#include "world/sensors/sensor_model.h"
 
 #include "avis/error.h"
 #include "avis/network/protocol/world_host/sensors.h"
@@ -16,14 +15,33 @@
 
 #include <functional>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace avis::world::sensors
 {
+    // What a model will actually deliver for a subscription (02a §4.3)
+    struct effective_sensor
+    {
+        std::string parameters; // its effective parameters (YAML text)
+        std::optional<network::protocol::world_host::camera_calibration> calibration; // cameras
+        std::vector<std::string> warnings; // what it can't honour, and what it delivers instead
+    };
+
     struct sensor_model_descriptor
     {
         network::protocol::world_host::sensor_model_info info; // as describe advertises it
+
+        // The subscription as the model will deliver it, from its kind parameters and its parameters with the schema's
+        // defaults filled in (YAML text). Pure. Empty for a model that honours whatever its schema accepts; a camera's
+        // calibration is then the requested one.
+        std::function<effective_sensor(
+            const network::protocol::world_host::kind_parameters& kind_parameters, std::string_view parameters)>
+            resolve;
+
+        // The model, for a run (sensor_model.h). Empty for a catalogue entry without one (tests).
+        std::function<result<sensor_model>(const sensor_creation& creation)> create;
 
         // The radius of world around the sensor that its samples read (05 §8, its tile radius), from its effective
         // parameters (YAML text, the schema's fields filled in): a lidar's range. It sizes the active set (05 §5.2).

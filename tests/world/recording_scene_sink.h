@@ -56,7 +56,7 @@ namespace avis::tests
         // Set before step 0: how each new channel is set up (its scripts, its drive), and the stages to wire
         std::function<void(std::size_t host_index, fake_host_channel& channel)> on_channel;
         std::function<std::unique_ptr<world::contact_stage>(const world::wired_run& run)> contacts;
-        std::function<std::unique_ptr<world::sensor_stage>()> sensors;
+        std::function<std::unique_ptr<world::sensor_stage>(const world::wired_run& run)> sensors;
 
         // The last wired run's channel of a host; owned by the executor's run
         fake_host_channel& channel(std::size_t host_index) const;

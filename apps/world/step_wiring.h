@@ -10,8 +10,8 @@
 // - scene_sink and sample_sink (scene_sink.h);
 // - contact_stage: step 3's contacts and drivable area (contacts.h's contact_checker). None: no contacts, every
 //   vehicle on drivable ground;
-// - sensor_stage: step 4's samples (tasks 19.11–19.13's models and sample publishing). None: no sensor produces, so
-//   every subscribed sensor's range is empty.
+// - sensor_stage: step 4's samples (sensors/sensor_producer.h). None: no sensor produces, so every subscribed
+//   sensor's range is empty.
 //
 // Threads: the stages are called on the step executor's thread, one at a time.
 
@@ -25,6 +25,7 @@
 
 #include "avis/error.h"
 #include "avis/network/message_buffer.h"
+#include "avis/network/protocol/scene_stream.h"
 #include "avis/network/protocol/world_host/lockstep.h"
 
 #include <cstddef>
@@ -68,6 +69,7 @@ namespace avis::world
         // Per host in host-index order, every subscribed sensor's range of this step (first == end: no sample)
         std::vector<std::vector<network::protocol::world_host::sensor_range>> ranges;
         std::vector<produced_sample> samples; // in publication order
+        std::vector<network::protocol::timeline_event_entry> events; // the sensors' markers
     };
 
     class sensor_stage
