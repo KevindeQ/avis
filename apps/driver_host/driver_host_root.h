@@ -19,6 +19,9 @@
 
 namespace avis::driver_host
 {
+    class placeholder_output;
+    class placeholder_world;
+
     struct driver_host_root_options
     {
         // Tests: the Zenoh session's configuration instead of effective_session_configuration (loopback endpoints, no
@@ -52,9 +55,11 @@ namespace avis::driver_host
         }
 
     private:
-        driver_host_root() = default;
+        driver_host_root();
 
         std::optional<network::session> session_;
+        std::unique_ptr<placeholder_world> world_; // until task 20.5
+        std::unique_ptr<placeholder_output> output_; // until task 20.7
         std::unique_ptr<run_executor> executor_;
         std::unique_ptr<host_service> service_;
     };

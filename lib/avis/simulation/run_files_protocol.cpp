@@ -6,7 +6,12 @@
 #include "avis/simulation/literals.h"
 #include "avis/simulation/random.h"
 
+#include <Eigen/Geometry>
+#include <yaml-cpp/yaml.h>
+
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <format>
 #include <limits>
 #include <string>
@@ -305,6 +310,262 @@ namespace avis::simulation
             read_schema(info.parameters_schema, model.schema, model.schema_error);
         }
         return catalogue;
+    }
+
+    namespace
+    {
+        namespace wh = protocol::world_host;
+
+        // The protocol's enumerations as a host setup names them (02a §4.1)
+        template<typename T>
+        struct named
+        {
+            std::string_view name;
+            T value;
+        };
+
+        constexpr std::array pixel_formats{ named{ std::string_view{ "rgb8" }, wh::pixel_format::rgb8 },
+                                            named{ std::string_view{ "rgba8" }, wh::pixel_format::rgba8 },
+                                            named{ std::string_view{ "gray8" }, wh::pixel_format::gray8 },
+                                            named{ std::string_view{ "depth_f32" }, wh::pixel_format::depth_f32 },
+                                            named{ std::string_view{ "label_u16" }, wh::pixel_format::label_u16 } };
+        constexpr std::array image_encodings{ named{ std::string_view{ "raw" }, wh::image_encoding::raw },
+                                              named{ std::string_view{ "qoi" }, wh::image_encoding::qoi },
+                                              named{ std::string_view{ "png" }, wh::image_encoding::png },
+                                              named{ std::string_view{ "jpeg" }, wh::image_encoding::jpeg } };
+        constexpr std::array lidar_encodings{ named{ std::string_view{ "float32" }, wh::lidar_encoding::float32 },
+                                              named{ std::string_view{ "quantized16" },
+                                                     wh::lidar_encoding::quantized16 } };
+        constexpr std::array lidar_channel_names{
+            named{ std::string_view{ "intensity" }, wh::lidar_channels::intensity },
+            named{ std::string_view{ "ring" }, wh::lidar_channels::ring },
+            named{ std::string_view{ "color" }, wh::lidar_channels::color },
+            named{ std::string_view{ "time_offset" }, wh::lidar_channels::time_offset },
+            named{ std::string_view{ "label" }, wh::lidar_channels::label }
+        };
+        constexpr std::array camera_models{ named{ std::string_view{ "pinhole" }, wh::camera_model::pinhole },
+                                            named{ std::string_view{ "mei" }, wh::camera_model::mei } };
+
+        // Reports the problems of one kind_parameters block
+        struct kind_parameter_reader
+        {
+            std::string path;
+            std::vector<diagnostic>& out;
+
+            void add(const diagnostic_severity severity, const std::string_view key, std::string message) const
+            {
+                out.push_back({ severity, std::format("{}.{}", path, key), std::move(message), std::nullopt });
+            }
+
+            void error(const std::string_view key, std::string message) const
+            {
+                add(diagnostic_severity::error, key, std::move(message));
+            }
+
+            template<typename T, std::size_t N>
+            std::optional<T> value(
+                const std::string_view key, const std::string_view name, const std::array<named<T>, N>& table) const
+            {
+                const auto found = std::ranges::find(table, name, &named<T>::name);
+                if (found != table.end())
+                {
+                    return found->value;
+                }
+                std::string names;
+                for (const named<T>& entry : table)
+                {
+                    names += names.empty() ? "" : ", ";
+                    names += entry.name;
+                }
+                error(key, std::format("'{}' must be one of {}", name, names));
+                return std::nullopt;
+            }
+
+            std::optional<wh::camera_calibration> calibration(const std::string& text) const
+            {
+                YAML::Node map;
+                try
+                {
+                    map = YAML::Load(text);
+                }
+                catch (const YAML::Exception& exception)
+                {
+                    error("calibration", exception.what());
+                    return std::nullopt;
+                }
+                if (!map.IsMap())
+                {
+                    error("calibration", "must be a map");
+                    return std::nullopt;
+                }
+                wh::camera_calibration read;
+                const std::array numbers{
+                    std::pair{ std::string_view{ "fx" }, &read.fx }, std::pair{ std::string_view{ "fy" }, &read.fy },
+                    std::pair{ std::string_view{ "cx" }, &read.cx }, std::pair{ std::string_view{ "cy" }, &read.cy },
+                    std::pair{ std::string_view{ "xi" }, &read.xi }, std::pair{ std::string_view{ "k1" }, &read.k1 },
+                    std::pair{ std::string_view{ "k2" }, &read.k2 }, std::pair{ std::string_view{ "k3" }, &read.k3 },
+                    std::pair{ std::string_view{ "p1" }, &read.p1 }, std::pair{ std::string_view{ "p2" }, &read.p2 }
+                };
+                const std::size_t before = out.size();
+                for (const auto& entry : map)
+                {
+                    const std::string key = entry.first.Scalar();
+                    const std::string full = "calibration." + key;
+                    const auto number = std::ranges::find(numbers, key, [](const auto& n) { return n.first; });
+                    if (key == "model")
+                    {
+                        const std::string name = entry.second.IsScalar() ? entry.second.Scalar() : std::string{};
+                        read.model = value(full, name, camera_models).value_or(read.model);
+                    }
+                    else if (key == "width" || key == "height")
+                    {
+                        std::uint32_t size = 0;
+                        if (entry.second.IsScalar() && YAML::convert<std::uint32_t>::decode(entry.second, size) &&
+                            size > 0)
+                        {
+                            (key == "width" ? read.width : read.height) = size;
+                        }
+                        else
+                        {
+                            error(full, "must be a number of pixels");
+                        }
+                    }
+                    else if (number != numbers.end())
+                    {
+                        if (!entry.second.IsScalar() || !YAML::convert<double>::decode(entry.second, *number->second) ||
+                            !std::isfinite(*number->second))
+                        {
+                            error(full, "must be a finite number");
+                        }
+                    }
+                    else
+                    {
+                        add(diagnostic_severity::warning, full, "unknown key");
+                    }
+                }
+                const bool failed = std::ranges::any_of(
+                    out.begin() + static_cast<std::ptrdiff_t>(before),
+                    out.end(),
+                    [](const diagnostic& d) { return d.severity == diagnostic_severity::error; });
+                if (!failed && (read.width == 0 || read.height == 0 || read.fx == 0.0 || read.fy == 0.0))
+                {
+                    error("calibration", "needs at least width, height, fx and fy");
+                }
+                return read;
+            }
+        };
+
+        wh::kind_parameters to_kind_parameters(const sensor_entry& sensor, const kind_parameter_reader& reader)
+        {
+            switch (sensor.kind)
+            {
+            case sensor_kind::camera:
+                {
+                    wh::camera_kind_parameters camera;
+                    if (sensor.camera)
+                    {
+                        const camera_kind_settings& settings = *sensor.camera;
+                        camera.width = settings.width;
+                        camera.height = settings.height;
+                        if (settings.format)
+                        {
+                            camera.format = reader.value("format", *settings.format, pixel_formats);
+                        }
+                        if (settings.encoding)
+                        {
+                            camera.encoding = reader.value("encoding", *settings.encoding, image_encodings);
+                        }
+                        if (settings.calibration && !settings.calibration->empty())
+                        {
+                            camera.calibration = reader.calibration(*settings.calibration);
+                        }
+                        if (settings.max_distance)
+                        {
+                            camera.max_distance = static_cast<float>(*settings.max_distance);
+                        }
+                        camera.see_own_vehicle = settings.see_own_vehicle.value_or(camera.see_own_vehicle);
+                    }
+                    return camera;
+                }
+            case sensor_kind::lidar:
+                {
+                    wh::lidar_kind_parameters lidar;
+                    if (sensor.lidar)
+                    {
+                        const lidar_kind_settings& settings = *sensor.lidar;
+                        if (settings.encoding)
+                        {
+                            lidar.encoding = reader.value("encoding", *settings.encoding, lidar_encodings);
+                        }
+                        if (settings.channels)
+                        {
+                            wh::lidar_channels channels = wh::lidar_channels::none;
+                            for (const std::string& name : *settings.channels)
+                            {
+                                channels = channels | reader.value("channels", name, lidar_channel_names)
+                                                          .value_or(wh::lidar_channels::none);
+                            }
+                            lidar.channels = channels;
+                        }
+                        lidar.see_own_vehicle = settings.see_own_vehicle.value_or(lidar.see_own_vehicle);
+                    }
+                    return lidar;
+                }
+            case sensor_kind::gnss_imu:
+                break;
+            }
+            return protocol::no_fields{};
+        }
+
+        wh::sensor_kind to_wire(const sensor_kind kind) noexcept
+        {
+            switch (kind)
+            {
+            case sensor_kind::camera:
+                return wh::sensor_kind::camera;
+            case sensor_kind::lidar:
+                return wh::sensor_kind::lidar;
+            case sensor_kind::gnss_imu:
+                return wh::sensor_kind::gnss_imu;
+            }
+            return wh::sensor_kind::camera;
+        }
+
+        protocol::pose to_wire(const mount_pose& mount)
+        {
+            const Eigen::Quaterniond orientation =
+                Eigen::AngleAxisd{ mount.rotation[2].radians(), Eigen::Vector3d::UnitZ() } *
+                Eigen::AngleAxisd{ mount.rotation[1].radians(), Eigen::Vector3d::UnitY() } *
+                Eigen::AngleAxisd{ mount.rotation[0].radians(), Eigen::Vector3d::UnitX() };
+            return { .position = { mount.position[0], mount.position[1], mount.position[2] },
+                     .orientation = orientation.normalized().cast<float>() };
+        }
+    } // namespace
+
+    sensor_mapping to_sensor_subscriptions(const std::span<const sensor_entry> sensors, const std::string_view role)
+    {
+        sensor_mapping mapping;
+        mapping.sensors.reserve(sensors.size());
+        for (std::size_t i = 0; i < sensors.size(); ++i)
+        {
+            const sensor_entry& sensor = sensors[i];
+            const kind_parameter_reader reader{
+                .path = std::format("{}{}sensors[{}].kind_parameters", role, role.empty() ? "" : ".", i),
+                .out = mapping.diagnostics
+            };
+            mapping.sensors.push_back(
+                { .name = sensor.name,
+                  .kind = to_wire(sensor.kind),
+                  .model = sensor.model,
+                  .pose_binding =
+                      sensor.binding == pose_binding::world ? wh::pose_binding::world : wh::pose_binding::vehicle,
+                  .mount = to_wire(sensor.mount),
+                  .rate_hz = sensor.rate_hz ? std::optional{ static_cast<float>(*sensor.rate_hz) } : std::nullopt,
+                  .phase_ns = sensor.phase.count(),
+                  .kind_parameters = to_kind_parameters(sensor, reader),
+                  .parameters = sensor.parameters });
+        }
+        return mapping;
     }
 
     diagnostic from_protocol(const protocol::diagnostic& d)

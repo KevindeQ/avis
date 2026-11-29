@@ -13,6 +13,7 @@
 #include "avis/network/protocol/host/discovery.h"
 #include "avis/network/protocol/world/control.h"
 #include "avis/network/protocol/world/discovery.h"
+#include "avis/network/protocol/world_host/registration.h"
 #include "avis/simulation/catalogue.h"
 #include "avis/simulation/diagnostic.h"
 #include "avis/simulation/load_result.h"
@@ -49,6 +50,18 @@ namespace avis::simulation
         std::size_t host_index,
         const network::protocol::world::load_reply& reply,
         std::string_view world_id);
+
+    struct sensor_mapping
+    {
+        std::vector<network::protocol::world_host::sensor_subscription> sensors; // in the setup's order
+        std::vector<diagnostic> diagnostics;
+    };
+
+    // A host setup's sensors as the subscriptions its host makes (02a §4.5): the mount's roll, pitch and yaw as a
+    // quaternion (Rz(yaw) · Ry(pitch) · Rx(roll)), and the kind parameters' names and calibration as the protocol's.
+    // An unknown name and a calibration that can't be read are errors, an unknown key of a calibration is a warning;
+    // paths are <role>.sensors[i].kind_parameters.<key>. The rest is validate_host_setup's and the World's to check.
+    sensor_mapping to_sensor_subscriptions(std::span<const sensor_entry> sensors, std::string_view role = "host");
 
     // The catalogue views (15.8), parsing each schema with 15.7. A schema that doesn't parse becomes schema_error; an
     // empty one is an empty schema (a model without parameters). A manifest hash that isn't 16 hex digits is left

@@ -429,7 +429,7 @@ namespace avis::simulation
                    std::ranges::all_of(mount.rotation, [](const angle& a) { return std::isfinite(a.radians()); });
         }
 
-        void check_host(const checker& check, const host_setup& h, const loaded_host& files)
+        void check_host(const checker& check, const host_setup& h, const std::size_t mesh_bytes)
         {
             std::set<std::string_view> names;
             for (std::size_t i = 0; i < h.sensors.size(); ++i)
@@ -471,11 +471,6 @@ namespace avis::simulation
             }
 
             // The meshes travel in one bulk request (02 §4)
-            std::size_t mesh_bytes = files.contact_mesh.bytes.size();
-            if (files.display_model)
-            {
-                mesh_bytes += files.display_model->bytes.size();
-            }
             if (mesh_bytes > vehicle_mesh_limit)
             {
                 check.error(
@@ -558,8 +553,22 @@ namespace avis::simulation
                     host.display_model->path,
                     host.display_model->read);
             }
-            check_host(host_check, *setup, host);
+            check_host(
+                host_check,
+                *setup,
+                host.contact_mesh.bytes.size() + (host.display_model ? host.display_model->bytes.size() : 0));
         }
+        return out;
+    }
+
+    std::vector<diagnostic> validate_host_setup(
+        const host_setup& setup,
+        const std::size_t mesh_bytes,
+        const path_locations& locations,
+        const std::string_view role)
+    {
+        std::vector<diagnostic> out;
+        check_host(checker{ out, locations, role }, setup, mesh_bytes);
         return out;
     }
 } // namespace avis::simulation

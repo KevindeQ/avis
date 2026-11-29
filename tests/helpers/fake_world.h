@@ -85,6 +85,12 @@ namespace avis::tests
         // come from the scripts (simulated_host_messages)
         std::vector<std::string> simulated_hosts;
 
+        // Refusals of the registration (02a §3.1): register_vehicle's status, and subscribe's with its diagnostics
+        std::optional<network::protocol::world_host::register_status> register_refusal;
+        std::vector<network::protocol::diagnostic> register_diagnostics; // in every register_vehicle reply
+        std::optional<std::vector<network::protocol::diagnostic>> subscribe_refusal;
+        bool answer_subscribe = true; // false: subscribe is never answered
+
         // Files named by their hash (16 lowercase hex characters), served on the asset keys (02 §5.10)
         std::filesystem::path asset_directory;
 
@@ -118,6 +124,10 @@ namespace avis::tests
         int loads() const;
         int describes() const; // describe queries answered
         std::vector<world_request_record> requests() const; // world services and privileged requests
+        // "register_vehicle host-a", "subscribe host-a", in arrival order
+        std::vector<std::string> registration_requests() const;
+        std::optional<network::protocol::world_host::register_vehicle_request> last_registration() const;
+        std::optional<network::protocol::world_host::subscribe_request> last_subscription() const;
         // The sensor keys of a host's subscriptions, by sensor id
         std::vector<std::string> sensor_keys(const std::string& host_id) const;
 

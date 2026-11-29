@@ -1,6 +1,8 @@
 #include "driver_host/driver_host_root.h"
 
 #include "application/executable.h"
+#include "driver_host/placeholder_interfaces.h"
+#include "driver_host/step_executor.h"
 
 #include "avis/runtime.h"
 
@@ -14,53 +16,10 @@ namespace avis::driver_host
     namespace
     {
         namespace control = network::protocol::host;
-        namespace wh = network::protocol::world_host;
 
 #ifndef AVIS_DRIVER_HOST_VERSION
 #    define AVIS_DRIVER_HOST_VERSION "unknown"
 #endif
-
-        // Until the loading of a run exists (task 20.4): every load fails, so the service never asks for a phase
-        class no_runs final : public run_executor
-        {
-        public:
-            void load(run_binding, control::load_request, load_completion done) override
-            {
-                done(
-                    { .status = control::load_status::load_failed,
-                      .message = "this Driver Host can't load a run yet (task 20.4)" });
-            }
-
-            void advance(const wh::advance_request request, advance_completion done) override
-            {
-                done({ .step_index = request.step_index, .status = wh::phase_status::out_of_order });
-            }
-
-            void observe(const wh::observe_request request, observe_completion done) override
-            {
-                done({ .step_index = request.step_index, .status = wh::phase_status::out_of_order });
-            }
-
-            void replay(wh::host_phase, std::uint64_t, completion done) override
-            {
-                done();
-            }
-
-            void unload(completion done) override
-            {
-                done();
-            }
-
-            std::vector<std::string> set_layers(std::vector<std::string>) override
-            {
-                return {};
-            }
-
-            run_progress progress() const override
-            {
-                return {};
-            }
-        };
 
         std::vector<control::model_info> catalogue(const model::model_registry& registry)
         {
@@ -77,6 +36,8 @@ namespace avis::driver_host
         }
     } // namespace
 
+    driver_host_root::driver_host_root() = default;
+
     result<std::unique_ptr<driver_host_root>> driver_host_root::create(
         const driver_host_configuration& configuration, const driver_host_root_options& options)
     {
@@ -89,14 +50,33 @@ namespace avis::driver_host
             return std::unexpected{ std::move(session).error() };
         }
         root->session_.emplace(std::move(*session));
-        root->executor_ = std::make_unique<no_runs>();
+
+        const model::model_registry& models = options.models != nullptr ? *options.models : model::built_in_models();
+        root->world_ = std::make_unique<placeholder_world>();
+        root->output_ = std::make_unique<placeholder_output>();
+        auto executor = step_executor::start(
+            *root->session_,
+            runtime::thread_pool(),
+            { .models = &models,
+              .interfaces = { .world = root->world_.get(),
+                              .privileged = root->world_.get(),
+                              .belief = root->output_.get(),
+                              .debug = root->output_.get(),
+                              .signals = root->output_.get(),
+                              .events = root->output_.get() },
+              .suggested_thread_count = static_cast<unsigned>(runtime::configuration().parallel.workers) });
+        if (!executor)
+        {
+            return std::unexpected{ std::move(executor).error() };
+        }
+        root->executor_ = std::move(*executor);
 
         host_description description{
             .host_id = configuration.host_id,
             .host_version = AVIS_DRIVER_HOST_VERSION,
             .host_name = application::computer_name(),
             .build_id = application::build_id(),
-            .models = catalogue(options.models != nullptr ? *options.models : model::built_in_models()),
+            .models = catalogue(models),
             .debug_mode = { .enabled = configuration.debug.enabled,
                             .lease_ms = configuration.debug.enabled ?
                                             static_cast<std::uint32_t>(configuration.debug.zenoh_lease.count()) :

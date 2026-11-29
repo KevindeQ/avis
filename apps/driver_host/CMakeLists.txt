@@ -27,7 +27,16 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	model/types.cpp
 	model/types.h
 	model/world_services.h
-	run_executor.h)
+	model_conversions.cpp
+	model_conversions.h
+	placeholder_interfaces.h
+	run_executor.h
+	run_load.cpp
+	run_load.h
+	step_executor.cpp
+	step_executor.h
+	world_connection.cpp
+	world_connection.h)
 
 target_compile_features(AVIS_DRIVER_HOST_COMPONENTS PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
 set_target_properties(AVIS_DRIVER_HOST_COMPONENTS

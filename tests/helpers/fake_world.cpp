@@ -164,6 +164,9 @@ namespace avis::tests
         int load_count = 0;
         int describe_count = 0;
         std::vector<world_request_record> request_log;
+        std::vector<std::string> registrations;
+        std::optional<wh::register_vehicle_request> last_registration;
+        std::optional<wh::subscribe_request> last_subscription;
         std::map<std::string, std::vector<std::string>> sensor_key_table;
 
         mutable std::mutex status_mutex;
@@ -209,6 +212,7 @@ namespace avis::tests
         std::thread executor;
         std::optional<incoming_query> operation_query; // the load or step being executed
         std::vector<incoming_query> held; // retries of the step in progress
+        std::vector<incoming_query> unanswered; // subscribe, when the options say so
         std::deque<std::move_only_function<void()>> deferred;
 
         // ---- Setup
@@ -252,6 +256,7 @@ namespace avis::tests
                     beat.stop();
                     deferred.clear();
                     held.clear();
+                    unanswered.clear();
                     operation_query.reset();
                     unbind();
                 });
@@ -668,6 +673,12 @@ namespace avis::tests
                 return;
             }
             const auto request = decode_frame<wh::register_vehicle_request>(query.payload());
+            if (request)
+            {
+                const std::scoped_lock lock{ shared_mutex };
+                registrations.push_back("register_vehicle " + request->host_id);
+                last_registration = *request;
+            }
             wh::register_vehicle_reply reply{ .status = wh::register_status::not_expected };
             run_host* host = request ? find_host(request->host_id) : nullptr;
             if (request && host != nullptr && !host->simulated &&
@@ -676,6 +687,10 @@ namespace avis::tests
                 if (request->world_host_api_major != network::world_host_api.major)
                 {
                     reply.status = wh::register_status::version_mismatch;
+                }
+                else if (options.register_refusal)
+                {
+                    reply.status = *options.register_refusal;
                 }
                 else if (request->contact_mesh.empty())
                 {
@@ -689,6 +704,7 @@ namespace avis::tests
                     reply.vehicle_entity = host->vehicle;
                 }
             }
+            reply.diagnostics = options.register_diagnostics;
             reply_with(query, reply);
         }
 
@@ -699,6 +715,25 @@ namespace avis::tests
                 return;
             }
             const auto request = decode_frame<wh::subscribe_request>(query.payload());
+            if (request)
+            {
+                const std::scoped_lock lock{ shared_mutex };
+                registrations.push_back("subscribe " + request->host_id);
+                last_subscription = *request;
+            }
+            if (!options.answer_subscribe)
+            {
+                unanswered.push_back(std::move(query));
+                return;
+            }
+            if (options.subscribe_refusal)
+            {
+                reply_with(
+                    query,
+                    wh::subscribe_reply{ .status = wh::subscribe_status::refused,
+                                         .diagnostics = *options.subscribe_refusal });
+                return;
+            }
             run_host* host = request ? find_host(request->host_id) : nullptr;
             if (!request || host == nullptr || !host->registered ||
                 current_state() != protocol::world_state::waiting_for_hosts)
@@ -1601,6 +1636,24 @@ namespace avis::tests
     {
         const std::scoped_lock lock{ impl_->shared_mutex };
         return impl_->request_log;
+    }
+
+    std::vector<std::string> fake_world::registration_requests() const
+    {
+        const std::scoped_lock lock{ impl_->shared_mutex };
+        return impl_->registrations;
+    }
+
+    std::optional<wh::register_vehicle_request> fake_world::last_registration() const
+    {
+        const std::scoped_lock lock{ impl_->shared_mutex };
+        return impl_->last_registration;
+    }
+
+    std::optional<wh::subscribe_request> fake_world::last_subscription() const
+    {
+        const std::scoped_lock lock{ impl_->shared_mutex };
+        return impl_->last_subscription;
     }
 
     std::vector<std::string> fake_world::sensor_keys(const std::string& host_id) const

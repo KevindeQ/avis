@@ -34,6 +34,14 @@ namespace avis::simulation
     // need it. A referenced file that couldn't be read is reported at its reference, unless run.diagnostics already
     // reports it there (load_run does).
     std::vector<diagnostic> validate_local(const run_files& run);
+
+    // The local problems of one host setup, as validate_local finds them: for the Driver Host, which has the setup's
+    // text and the meshes but no run. mesh_bytes is the meshes' size together. Paths start with `role`.
+    std::vector<diagnostic> validate_host_setup(
+        const host_setup& setup,
+        std::size_t mesh_bytes,
+        const path_locations& locations,
+        std::string_view role = "host");
 } // namespace avis::simulation
 
 #endif

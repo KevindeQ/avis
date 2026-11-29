@@ -125,7 +125,7 @@ privileged: { ideal_objects: true, world_geometry: true }   # default true; fals
 actuation_delay: 0                       # whole steps (05a §5.3)
 ```
 
-- A `mount` is `[x, y, z, roll, pitch, yaw]` in metres and radians (or with unit literals) in the vehicle frame.
+- A `mount` is `[x, y, z, roll, pitch, yaw]` in metres and radians (or with unit literals) in the vehicle frame; its rotation is `Rz(yaw) · Ry(pitch) · Rx(roll)`.
 - The contact mesh and display model are glTF files in the vehicle frame, z up after import ([00 §4.1](00-overview.md#41-coordinate-systems-and-units)).
 
 ### 2.5 Validation
