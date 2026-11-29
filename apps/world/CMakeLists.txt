@@ -8,6 +8,10 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	command_line.cpp
 	command_line.h
 	composed_state.h
+	contact_report.cpp
+	contact_report.h
+	contacts.cpp
+	contacts.h
 	crash_handler.cpp
 	crash_handler.h
 	geometry/bvh.cpp

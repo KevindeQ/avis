@@ -6,9 +6,11 @@
 // the World's scene channels). The step executor publishes them through its scene_sink and keeps them for the retry
 // cache.
 //
-// Task 19.9 publishes what the lockstep needs: a vehicle_state for every hosted vehicle every step, in host-index
-// order. The world state and its diff (entities, tiles, transforms, properties, geometry, events) come with task
-// 19.15.
+// For now it publishes what the lockstep and the contacts need: a vehicle_state for every hosted vehicle every step,
+// in host-index order; then the vehicles' collision.* properties that changed (one entity_properties, when any did);
+// then their contact and drivable-area events (one timeline_event, when there are any), both from the state it
+// published last and this one (contact_report.h). The rest of the world state and its diff (entities, tiles,
+// transforms, geometry) come with task 19.15.
 //
 // Thread: the step executor's.
 
@@ -19,6 +21,7 @@
 #include "avis/network/message_buffer.h"
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace avis::world
@@ -32,8 +35,9 @@ namespace avis::world
     class scene_publisher
     {
     public:
-        // Step k's messages; the sequence moves past them. payload_too_large and the framing's errors otherwise.
-        result<std::vector<scene_frame>> step_messages(const composed_state& state);
+        // Step k's messages; the sequence moves past them, and `state` becomes the one the next step is compared
+        // with. payload_too_large and the framing's errors otherwise, which leave both as they were.
+        result<std::vector<scene_frame>> step_messages(std::shared_ptr<const composed_state> state);
 
         // The sequence of the next message: the end of the last step's range
         std::uint64_t next_sequence() const noexcept
@@ -43,6 +47,7 @@ namespace avis::world
 
     private:
         std::uint64_t next_sequence_ = 0;
+        std::shared_ptr<const composed_state> published_; // the last step's state; null before the first
     };
 } // namespace avis::world
 

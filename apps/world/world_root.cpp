@@ -1,6 +1,7 @@
 #include "world/world_root.h"
 
 #include "shader_loading/shader_directory_loading.h"
+#include "world/contacts.h"
 #include "world/step_executor.h"
 #include "world/world_catalogue.h"
 #include "world/zenoh_host_channel.h"
@@ -37,8 +38,10 @@ namespace avis::world
         class zenoh_step_wiring final : public step_wiring
         {
         public:
-            zenoh_step_wiring(network::session& session, const std::chrono::milliseconds host_timeout) noexcept :
+            zenoh_step_wiring(
+                network::session& session, tile_source& tiles, const std::chrono::milliseconds host_timeout) noexcept :
                 session_{ session },
+                tiles_{ tiles },
                 host_timeout_{ host_timeout }
             {}
 
@@ -75,8 +78,14 @@ namespace avis::world
                 return std::make_unique<zenoh_sample_sink>(session_);
             }
 
+            result<std::unique_ptr<contact_stage>> contact_stage_for(const wired_run& run) override
+            {
+                return std::unique_ptr<contact_stage>{ contact_checker::for_run(tiles_, run) };
+            }
+
         private:
             network::session& session_;
+            tile_source& tiles_;
             std::chrono::milliseconds host_timeout_;
         };
 
@@ -368,8 +377,8 @@ namespace avis::world
         {
             missing += missing.empty() ? reason : "; " + reason;
         }
-        root->wiring_ =
-            std::make_unique<zenoh_step_wiring>(*root->session_, configuration.lockstep.host_communication_timeout);
+        root->wiring_ = std::make_unique<zenoh_step_wiring>(
+            *root->session_, *root->store_, configuration.lockstep.host_communication_timeout);
         auto executor = step_executor::create(
             runtime::thread_pool(),
             *root->store_,

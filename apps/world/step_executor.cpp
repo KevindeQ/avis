@@ -774,7 +774,7 @@ namespace avis::world
                     {
                         fault(
                             *run,
-                            control::step_status::world_fault,
+                            control::step_status::data_error,
                             {},
                             std::format("the contacts failed: {}", contacts.error().message));
                         return;
@@ -783,6 +783,7 @@ namespace avis::world
                     {
                         state.vehicles[i].contacts = std::move((*contacts)[i].contacts);
                         state.vehicles[i].on_drivable = (*contacts)[i].on_drivable;
+                        state.vehicles[i].no_ground = (*contacts)[i].no_ground;
                     }
                 }
                 // State k: requests answer from it from now on (05 §3.1)
@@ -869,7 +870,7 @@ namespace avis::world
 
                 enter_phase(*run, protocol::world_phase::publishing);
                 const std::uint64_t world_first = run->publisher.next_sequence();
-                auto frames = run->publisher.step_messages(*step.state);
+                auto frames = run->publisher.step_messages(step.state);
                 if (!frames)
                 {
                     fault(

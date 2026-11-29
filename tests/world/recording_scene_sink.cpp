@@ -108,9 +108,9 @@ namespace avis::tests
         return std::make_unique<forwarding_sink>(sink_);
     }
 
-    result<std::unique_ptr<world::contact_stage>> fake_step_wiring::contact_stage_for(const world::wired_run& /*run*/)
+    result<std::unique_ptr<world::contact_stage>> fake_step_wiring::contact_stage_for(const world::wired_run& run)
     {
-        return contacts ? contacts() : nullptr;
+        return contacts ? contacts(run) : nullptr;
     }
 
     result<std::unique_ptr<world::sensor_stage>> fake_step_wiring::sensor_stage_for(const world::wired_run& /*run*/)

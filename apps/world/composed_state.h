@@ -33,6 +33,7 @@ namespace avis::world
         network::protocol::vehicle_state state; // as the host reported it at t_k, validated
         std::vector<network::protocol::world_host::contact> contacts; // its contacts in this state (05 §7)
         bool on_drivable = true; // all four footprint corners on drivable ground (05 §7.2)
+        bool no_ground = false; // a footprint corner has no ground under it
     };
 
     struct composed_state

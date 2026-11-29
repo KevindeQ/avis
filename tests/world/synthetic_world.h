@@ -39,6 +39,9 @@ namespace avis::tests
     std::vector<std::uint8_t> glb(const test_mesh& mesh);
     // A vehicle-sized closed contact mesh: a 4 m tetrahedron
     std::vector<std::uint8_t> contact_mesh();
+    // A car-sized closed box in the vehicle frame: x from −0.8 to 3.2 m, y from −1 to 1 m, z from 0.05 to 1.45 m
+    test_mesh car_box();
+    std::vector<std::uint8_t> car_contact_mesh();
 
     // A world setup on the synthetic world: the recorded drive and a drawn route, and the spawns start (20 m along
     // the drive), deck, road_under_deck and on_drawn, plus `extra_spawns`

@@ -258,6 +258,7 @@ target_sources(AVIS_TESTS
 		world/test_host_coordinator.cpp
 		world/test_step_executor.cpp
 		world/test_world_actors.cpp
+		world/test_world_contacts.cpp
 		world/test_world_load.cpp
 		world/test_world_service.cpp
 		world/test_world_store.cpp)

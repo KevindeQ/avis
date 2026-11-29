@@ -7,6 +7,7 @@
 
 #include "helpers/runtime_fixture.h"
 #include "helpers/temporary_directory.h"
+#include "world/contacts.h"
 #include "world/recording_scene_sink.h"
 #include "world/routes.h"
 #include "world/sensors/sensor_model_registry.h"
@@ -156,7 +157,7 @@ namespace
         }
 
         // Loads one host on the synthetic world, registers and subscribes it, and has it drive along the route
-        run_summary start()
+        run_summary start(std::vector<std::uint8_t> contact_mesh = avis::tests::contact_mesh())
         {
             std::promise<control::load_reply> replied;
             executor_->load(
@@ -170,7 +171,7 @@ namespace
                         { .host_id = "host-a",
                           .world_host_api_major = network::world_host_api.major,
                           .world_host_api_minor = network::world_host_api.minor,
-                          .contact_mesh = avis::tests::contact_mesh() })
+                          .contact_mesh = std::move(contact_mesh) })
                     .status == wh::register_status::ok);
             REQUIRE(executor_->subscribe({ .host_id = "host-a" }).status == wh::subscribe_status::ok);
             REQUIRE(executor_->wait_first_active_set().has_value());
@@ -315,20 +316,24 @@ TEST_CASE_METHOD(step_fixture, "100 steps give the same scene stream and step re
     }
     CHECK(streams[0] == streams[1]);
 
-    // One vehicle_state per step, numbered from 0 after the load; the World's range first, then the host's
-    REQUIRE(streams[0].size() == 100);
+    // One vehicle_state per step, numbered from 0 after the load, and in step 0 the vehicle's first collision.*
+    // properties (without contacts, nothing changes after it); the World's range first, then the host's
+    REQUIRE(streams[0].size() == 101);
+    CHECK(streams[0][1].destination == "scene/properties");
+    CHECK(streams[0][1].type == protocol::message_type::entity_properties);
     for (std::uint64_t k = 0; k < 100; ++k)
     {
-        const recorded_message& message = streams[0][k];
+        const std::uint64_t first = k == 0 ? 0 : k + 1;
+        const recorded_message& message = streams[0][first];
         CHECK(message.destination == "scene/vehicle");
         CHECK(message.type == protocol::message_type::vehicle_state);
-        CHECK(message.sequence == k);
+        CHECK(message.sequence == first);
         const control::step_result& result = results[0][k];
         CHECK(result.step_index == k);
         REQUIRE(result.sources.size() == 2);
         CHECK(result.sources[0].source.empty());
-        CHECK(result.sources[0].stream_first == k);
-        CHECK(result.sources[0].stream_end == k + 1);
+        CHECK(result.sources[0].stream_first == first);
+        CHECK(result.sources[0].stream_end == k + 2);
         CHECK(result.sources[1].source == "host-a");
         CHECK(result.sources[1].stream_first == 0); // fake_host_channel's default range
         CHECK(result.sources[1].stream_end == 1);
@@ -416,7 +421,7 @@ TEST_CASE_METHOD(step_fixture, "An invalid vehicle report is a host_fault with t
     CHECK_THAT(faulted.fault.message, ContainsSubstring(expected));
     // Nothing of step 2 was composed or published
     CHECK(executor_->current_state()->step_index == 1);
-    CHECK(sink_.size() == 2);
+    CHECK(sink_.size() == 3); // step 0's vehicle_state and properties, step 1's vehicle_state
 }
 
 TEST_CASE_METHOD(step_fixture, "Requests during advance k see state k−1, during observe k state k", "[world][unit]")
@@ -451,7 +456,7 @@ TEST_CASE_METHOD(
 {
     std::atomic<int> contact_calls{ 0 };
     std::atomic<int> sensor_calls{ 0 };
-    wiring_.contacts = [&] { return std::make_unique<counting_contacts>(contact_calls); };
+    wiring_.contacts = [&](const wired_run&) { return std::make_unique<counting_contacts>(contact_calls); };
     wiring_.sensors = [&] { return std::make_unique<counting_sensors>(sensor_calls); };
     start();
     std::vector<control::step_result> results;
@@ -460,13 +465,16 @@ TEST_CASE_METHOD(
         results.push_back(step(k));
         REQUIRE(results.back().status == control::step_status::ok);
     }
-    // Each step: its sample before observe, then its vehicle_state
+    // Each step: its sample before observe, then its vehicle_state; step 0 also the kerb contact's properties and
+    // its contact_start and left_drivable
     const std::vector<recorded_message> before = sink_.messages();
-    REQUIRE(before.size() == 6);
-    CHECK(before[4].destination == "test/sensor/0");
-    CHECK(before[4].sequence == 2);
-    CHECK(before[5].destination == "scene/vehicle");
-    CHECK(before[5].sequence == 2);
+    REQUIRE(before.size() == 8);
+    CHECK(before[2].destination == "scene/properties");
+    CHECK(before[3].destination == "scene/event");
+    CHECK(before[6].destination == "test/sensor/0");
+    CHECK(before[6].sequence == 2);
+    CHECK(before[7].destination == "scene/vehicle");
+    CHECK(before[7].sequence == 4);
 
     // What the host was told: the stages' sensor range and contact
     fake_host_channel& host = wiring_.channel(0);
@@ -487,9 +495,9 @@ TEST_CASE_METHOD(
 
     // The same two messages again, byte for byte, with their sequences
     const std::vector<recorded_message> after = sink_.messages();
-    REQUIRE(after.size() == 8);
-    CHECK(after[6] == before[4]);
-    CHECK(after[7] == before[5]);
+    REQUIRE(after.size() == 10);
+    CHECK(after[8] == before[6]);
+    CHECK(after[9] == before[7]);
     // No stage ran again; the host got observe 2 again (it re-publishes from its cache), and no advance
     CHECK(contact_calls == 3);
     CHECK(sensor_calls == 3);
@@ -525,14 +533,56 @@ TEST_CASE_METHOD(step_fixture, "A resume after a silent host completes the step"
     CHECK(silent.fault.host_id == "host-a");
     // State 1 was composed before observe
     CHECK(executor_->current_state()->step_index == 1);
-    CHECK(sink_.size() == 1);
+    CHECK(sink_.size() == 2); // step 0's
 
     const control::step_result resumed = run(&step_executor::resume, 1);
     CHECK(resumed.status == control::step_status::ok);
-    CHECK(resumed.sources[0].stream_first == 1);
-    CHECK(sink_.size() == 2);
+    CHECK(resumed.sources[0].stream_first == 2);
+    CHECK(sink_.size() == 3);
     const auto calls = wiring_.channel(0).calls();
     REQUIRE(calls.size() == 5); // advance 0, observe 0, advance 1, observe 1, then the retry
     CHECK(calls.back().retry);
     CHECK(step(2).status == control::step_status::ok);
+}
+
+TEST_CASE_METHOD(
+    step_fixture, "The run's contact checker tells each host its contacts and drivable area", "[world][unit]")
+{
+    wiring_.contacts = [this](const wired_run& run) -> std::unique_ptr<contact_stage>
+    { return contact_checker::for_run(*store_, run); };
+    start(avis::tests::car_contact_mesh());
+    for (std::uint64_t k = 0; k < 10; ++k)
+    {
+        REQUIRE(step(k).status == control::step_status::ok);
+        // What observe k told the host is state k's
+        const auto state = executor_->current_state();
+        REQUIRE(state->step_index == k);
+        const wh::observe_request observed = wiring_.channel(0).observe_requests().back();
+        CHECK(observed.on_drivable == state->vehicles[0].on_drivable);
+        CHECK(observed.contacts.size() == state->vehicles[0].contacts.size());
+    }
+    // On the drive's lane, on the road, touching nothing
+    const auto state = executor_->current_state();
+    CHECK(state->vehicles[0].on_drivable);
+    CHECK_FALSE(state->vehicles[0].no_ground);
+    CHECK(state->vehicles[0].contacts.empty());
+}
+
+TEST_CASE_METHOD(step_fixture, "A tile that fails during the contacts is a data_error", "[world][unit]")
+{
+    class failing_contacts final : public contact_stage
+    {
+    public:
+        result<std::vector<vehicle_contacts>> check(const composed_state& /*state*/) override
+        {
+            return std::unexpected{ make_error(generic_error_kind::invalid_configuration, "the tile is corrupt") };
+        }
+    };
+    wiring_.contacts = [](const wired_run&) { return std::make_unique<failing_contacts>(); };
+    start();
+    const control::step_result failed = step(0);
+    CHECK(failed.status == control::step_status::data_error);
+    CHECK_THAT(failed.fault.message, ContainsSubstring("the tile is corrupt"));
+    CHECK(executor_->current_state() == nullptr);
+    CHECK(sink_.size() == 0);
 }

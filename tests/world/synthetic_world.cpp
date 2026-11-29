@@ -136,6 +136,28 @@ namespace avis::tests
         return glb(tetrahedron(4.0f));
     }
 
+    test_mesh car_box()
+    {
+        // The box in the vehicle frame (x forward, y left, z up), carried into glTF's axes as (x, z, −y): a proper
+        // rotation, so the outward winding stays outward
+        test_mesh mesh;
+        for (int corner = 0; corner < 8; ++corner)
+        {
+            const float x = (corner & 1) != 0 ? 3.2f : -0.8f;
+            const float y = (corner & 2) != 0 ? 1.0f : -1.0f;
+            const float z = (corner & 4) != 0 ? 1.45f : 0.05f;
+            mesh.positions.push_back({ x, z, -y });
+        }
+        mesh.indices = { 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5, 0, 1, 5, 0, 5, 4,
+                         2, 6, 7, 2, 7, 3, 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6 };
+        return mesh;
+    }
+
+    std::vector<std::uint8_t> car_contact_mesh()
+    {
+        return glb(car_box());
+    }
+
     // ---- World setups on the synthetic world
 
     std::string synthetic_setup_text(const std::string_view extra_spawns, const std::string_view window)

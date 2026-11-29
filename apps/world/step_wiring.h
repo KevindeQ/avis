@@ -8,7 +8,7 @@
 //
 // - host_channel per host (host_channel.h), its timeouts on the executor's queue;
 // - scene_sink and sample_sink (scene_sink.h);
-// - contact_stage: step 3's contacts and drivable area (task 19.10's contact_checker). None: no contacts, every
+// - contact_stage: step 3's contacts and drivable area (contacts.h's contact_checker). None: no contacts, every
 //   vehicle on drivable ground;
 // - sensor_stage: step 4's samples (tasks 19.11–19.13's models and sample publishing). None: no sensor produces, so
 //   every subscribed sensor's range is empty.
@@ -42,6 +42,7 @@ namespace avis::world
     {
         std::vector<network::protocol::world_host::contact> contacts;
         bool on_drivable = true;
+        bool no_ground = false; // a footprint corner has no ground
     };
 
     class contact_stage
@@ -49,7 +50,8 @@ namespace avis::world
     public:
         virtual ~contact_stage() = default;
 
-        // Every vehicle's contacts in `state` (its contacts still empty), in host-index order
+        // Every vehicle's contacts in `state` (its contacts still empty), in host-index order. Fails with a tile's
+        // load error only: the step's data_error (05 §11).
         virtual result<std::vector<vehicle_contacts>> check(const composed_state& state) = 0;
     };
 
