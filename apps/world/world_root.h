@@ -13,6 +13,7 @@
 // Thread: created and destroyed on the main thread, with avis::runtime alive.
 
 #include "world/run_executor.h"
+#include "world/sensors/acceleration_scene.h"
 #include "world/sensors/sensor_model_registry.h"
 #include "world/step_wiring.h"
 #include "world/world_configuration.h"
@@ -151,6 +152,7 @@ namespace avis::world
         std::unique_ptr<scene::asset_cache> cache_;
         std::unique_ptr<world_store> store_;
         sensors::sensor_model_registry sensor_models_;
+        std::unique_ptr<sensors::tile_shapes> tile_shapes_; // null without DXR 1.1
         std::unique_ptr<step_wiring> wiring_; // the Zenoh channels and sinks of each run
         std::unique_ptr<run_executor> executor_;
         std::unique_ptr<world_service> service_;

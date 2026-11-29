@@ -33,11 +33,13 @@ namespace avis::world::sensors
     {
         network::protocol::world_host::sensor_model_info info; // as describe advertises it
 
-        // The subscription as the model will deliver it, from its kind parameters and its parameters with the schema's
-        // defaults filled in (YAML text). Pure. Empty for a model that honours whatever its schema accepts; a camera's
-        // calibration is then the requested one.
+        // The subscription as the model will deliver it on `world`, from its kind parameters and its parameters with
+        // the schema's defaults filled in (YAML text). Pure. Empty for a model that honours whatever its schema
+        // accepts; a camera's calibration is then the requested one.
         std::function<effective_sensor(
-            const network::protocol::world_host::kind_parameters& kind_parameters, std::string_view parameters)>
+            const network::protocol::world_host::kind_parameters& kind_parameters,
+            std::string_view parameters,
+            const world_asset::manifest& world)>
             resolve;
 
         // The model, for a run (sensor_model.h). Empty for a catalogue entry without one (tests).

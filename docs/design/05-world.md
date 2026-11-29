@@ -106,7 +106,7 @@ flowchart TB
 | `scene_sink` | Publish a scene stream message with its sequence; its sibling `sample_sink` publishes a lockstep sample on its sensor key | `zenoh_scene_sink`, `zenoh_sample_sink`; `recording_scene_sink` for tests and, later, saved runs | The publisher doesn't know the transport |
 | `step_wiring` | Makes what a run's steps call, once per run at step 0: a `host_channel` per host, the sinks, the `contact_stage` (§7) and the `sensor_stage` (§8) | `world_root`'s Zenoh wiring; `fake_step_wiring` for tests | The executor creates nothing concrete (abstract factory); a stage the wiring doesn't give is none (no contacts, no samples) |
 
-The same rule holds inside: the step executor contains no sensor, contact or protocol logic; it calls the components in the order of §3 and nothing else. GPU components take only the RHI views they use ([09 §4.3](09-rhi.md#43-subsystem-views)): the acceleration scene takes `resources`, `command_lists`, `queue<compute>` and `ray_tracing` ([19](19-rhi-ray-tracing.md)).
+The same rule holds inside: the step executor contains no sensor, contact or protocol logic; it calls the components in the order of §3 and nothing else. GPU components take only the RHI views they use ([09 §4.3](09-rhi.md#43-subsystem-views)): the acceleration scene takes `resources`, `command_lists`, `queue<compute>`, `ray_tracing` and, to wait for its submissions, `synchronization` ([19](19-rhi-ray-tracing.md)).
 
 ## 3. Step pipeline
 
@@ -139,8 +139,8 @@ On `load` ([02 §5.5](02-communication.md#55-load-world)) the World:
 3. builds the **run frame** from the anchor cell of the first spawn, or the cell the setup names ([04a §2.3](04a-mesh-world.md#23-run-frame)); a first spawn given in the run frame (a pose, or a drawn route) can't place the frame, so the world's first anchor cell does;
 4. loads the actors and routes the setup keeps, and the tiles under the spawns, enough for the `ground` rule;
 5. resolves spawns into initial states (§6.2) and assigns entity ids to the hosted vehicles;
-6. replies and enters `waiting_for_hosts`; hosts then register their vehicles and subscribe ([02a §3.1](02a-world-host-protocol.md#31-load-sequence)). On `register_vehicle` it builds the vehicle's contact-mesh BVH and acceleration structure, and checks the display model's bounds against the contact mesh (§7.1). Registration is open in `waiting_for_hosts` only, so it closes once every host has subscribed, before step 0;
-7. once every host has subscribed, computes `R` and `R_far` from the subscriptions (§5.2), enters `run`, and loads the first active sets and far rings with their CPU BVHs and acceleration structures. Step 0 waits for them like any step that waits for an active tile (§3).
+6. replies and enters `waiting_for_hosts`; hosts then register their vehicles and subscribe ([02a §3.1](02a-world-host-protocol.md#31-load-sequence)). On `register_vehicle` it builds the vehicle's contact-mesh BVH (its acceleration structure comes with the first traced step, §5.4) and checks the display model's bounds against the contact mesh (§7.1). Registration is open in `waiting_for_hosts` only, so it closes once every host has subscribed, before step 0;
+7. once every host has subscribed, computes `R` and `R_far` from the subscriptions (§5.2), enters `run`, and loads the first active sets and far rings with their CPU BVHs; their acceleration structures are built in the first step that traces them (§5.4). Step 0 waits for them like any step that waits for an active tile (§3).
 
 A load can take long; the heartbeat reports `phase = loading`. A restart (`load` while a run is loaded) keeps resident tiles of the same world.
 
@@ -163,6 +163,11 @@ Avis's own **two-level BVH** (D-220), no dependency: a BVH per tile (SAH build, 
 
 ### 5.4 GPU acceleration structures
 Bottom-level structures per resident tile (built once at load), per actor box shape and per contact mesh; a top-level structure rebuilt each step from the active tiles, the actors at `t_k` and the placed vehicles, with **instance masks** (A-92): bit 0 for the static tiles and the actors, bits 1–7 one per hosted vehicle by host index. A sensor's ray mask is bit 0, plus the bits of the vehicles in its visibility group, minus its own vehicle's unless `see_own_vehicle` is set (§8.1). With more than seven hosts, vehicles share bits and are marked non-opaque, and the lidar shader traces without `RAY_FLAG_CULL_NON_OPAQUE` and rejects candidates by instance id. Building and tracing use the RHI's ray-tracing support ([19](19-rhi-ray-tracing.md)).
+
+- **Shapes.** A bottom-level structure and its faces' attributes (class, reflectivity, normal) are one immutable *shape*. Shapes are built and compacted when a traced step first needs them, in submissions of their own before the step's: a tile's when it's first active in a step with a lidar capture, an actor box's (one per extent) when an actor of that size first appears, a contact mesh's at the first traced step. So a run without lidars builds none, and a step that reaches new tiles takes longer. Only compacted structures are traced.
+- **Lifetime.** Tile shapes outlive the run: a shape is kept while the world store (or a composed state) holds its tile, so a restart on the same world builds nothing again. They aren't counted in `world_store.memory_budget`. Boxes and contact meshes are the run's.
+- **Attributes.** Each shape has its own attribute buffer rather than a share of one for all active tiles, so nothing is repacked when the active set changes. An instance record, by instance id, names that buffer and, for an actor or a vehicle, the class and reflectivity of every face; a vehicle's also has its host index and group, which the shader needs beyond seven hosts. A hosted vehicle has the class `car`.
+- **Instance ids** number the step's instances in their build order: tiles by tile id, actors by entity id, vehicles by host index.
 
 ## 6. Actors, routes, spawns and run length
 
@@ -210,6 +215,12 @@ Sensor models are built into the World behind one internal interface (`avis::wor
 - Parameters (schema): beam table (elevations, azimuth resolution) or a named preset (`hdl64e`, `vlp16`, `os1_64`, `generic`), `min_range`, `max_range`, `rate_hz`, range noise σ, dropout probability, the intensity model (`p`, ring gains). Sweep duration and rolling shutter are ignored at first; `capture_end_time_ns` and per-point `time_offset` have room for them.
 - **Intensity**: `gain(ring) × ρ × cos θ / r^p` with the hit face's reflectivity ρ ([04b §8.3](04b-world-conversion.md#83-reflectivity)), quantised to `u8`. Actors and vehicles use their class's default reflectivity.
 - Channels: intensity, ring, `label` (the hit face's class, or the actor's), `time_offset`.
+- **Beams**: `azimuth_count` (360° over `azimuth_resolution_deg`, rounded) times the rings, azimuth 0 along the sensor's x axis and then counterclockwise. A sweep's points are in beam order, without the beams that gave nothing; all of it is at `t_k`, so `time_offset` is 0. The presets have their datasheet's geometry at 10 Hz, rings from the top down. `generic` takes `elevations_deg` (at most 128 rings), by default 32 from 10° to −25°. `azimuth_resolution_deg`, `min_range` and `max_range` replace a preset's when they aren't 0; the finest azimuth resolution is 0.05°, so that the largest sweep fits a sample.
+- **Rays start at the sensor**, so a surface nearer than `min_range` blocks the beam and there's no return. A point is the beam's direction times the range, in the sensor frame.
+- **Own vehicle**: a `vehicle`-bound lidar doesn't see its host's vehicle unless `see_own_vehicle` is set. A `world`-bound one isn't on a vehicle and always sees it.
+- **Intensity** is `255 × gain × ring gain × ρ × cos θ / r^p`, clamped, with `p = 0` (a sensor that compensates range) and gains of 1 by default, as 04b §8.3 takes a rig's. On a world without reflectivity the channel isn't delivered, with a warning when it was asked for. `color` never is.
+- **Noise and dropout** draw from a hash of the sensor's seed, the step and the beam. Noise changes the range after the intensity is computed, within 0 to `max_range`.
+- **Encoding**: `quantized16` at 5 mm, or as fine as `max_range` allows beyond 163 m; `float32` on request. The subscription's effective parameters give the beam table, the encoding and the channels.
 
 ### 8.2 `ideal_gnss_imu`
 From the reported vehicle state (D-224): the pose converted to WGS84 with `avis::geo`, heights ellipsoidal; velocity, angular rates and acceleration as reported, checked against the pose sequence (a disagreement beyond a threshold raises a `warning` marker); the IMU part as a real IMU measures it, specific force (acceleration minus gravity, so +9.81 m/s² up at rest) and angular rates in the body frame. Optional seeded noise and a fix type.

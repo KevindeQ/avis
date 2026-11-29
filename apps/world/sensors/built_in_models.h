@@ -5,13 +5,18 @@
 // advertises them, and the conformance suite (tests/world/test_sensor_conformance.cpp) tests every one of them. A new
 // model is one more entry in the .cpp file (05 §2.2, open/closed).
 
+#include "world/sensors/raycast_mesh.h"
 #include "world/sensors/sensor_model_registry.h"
 
 #include "avis/error.h"
 
+#include <optional>
+
 namespace avis::world::sensors
 {
-    result<void> add_built_in_models(sensor_model_registry& registry);
+    // Without `raycast_mesh` (no DXR 1.1) the lidar is advertised but can't be created; such a World refuses every load
+    result<void>
+        add_built_in_models(sensor_model_registry& registry, std::optional<raycast_mesh_gpu> raycast_mesh = {});
 } // namespace avis::world::sensors
 
 #endif

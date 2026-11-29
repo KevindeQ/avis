@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace avis::world::sensors
@@ -31,9 +32,9 @@ namespace avis::world::sensors
     {
     public:
         // The run's models. Fails with logic_error for a model the registry doesn't have or can't create, and for a
-        // GPU model without `gpu`; with the model's error otherwise. `gpu` outlives the producer.
-        static result<std::unique_ptr<sensor_producer>>
-            create(const sensor_model_registry& registry, const wired_run& run, sensor_gpu* gpu = nullptr);
+        // GPU model without `gpu`; with the model's error otherwise.
+        static result<std::unique_ptr<sensor_producer>> create(
+            const sensor_model_registry& registry, const wired_run& run, std::unique_ptr<sensor_gpu> gpu = nullptr);
 
         // The steps in order, one call each
         result<sensor_step> produce(const composed_state& state) override;
@@ -47,11 +48,11 @@ namespace avis::world::sensors
             network::protocol::world_host::sample_status status = network::protocol::world_host::sample_status::ok;
         };
 
-        explicit sensor_producer(sensor_gpu* gpu) noexcept : gpu_{ gpu } {}
+        explicit sensor_producer(std::unique_ptr<sensor_gpu> gpu) noexcept : gpu_{ std::move(gpu) } {}
 
+        std::unique_ptr<sensor_gpu> gpu_;
         std::vector<std::vector<producing_sensor>> hosts_; // in host-index order
         std::optional<composed_state> previous_; // the last produced state
-        sensor_gpu* gpu_;
     };
 
     // The sensor frame in the run frame: a vehicle's mount at the vehicle's pose, or a world mount itself

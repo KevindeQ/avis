@@ -5,7 +5,8 @@
 #include "avis/geo/cell_id.h"
 #include "avis/simulation/random.h"
 
-#include <array>
+#include <format>
+#include <string>
 #include <utility>
 
 namespace avis::tests
@@ -23,9 +24,21 @@ namespace avis::tests
         run_.timestep_ns = bench_step_ns;
         road_ = geo::geodetic_to_anchor(geo::cell_centre_geodetic(cell), frame->anchor) +
                 Eigen::Vector3d{ 0.0, 0.0, 162.0 };
-        host_.request = synthetic_host("host-a", 0);
-        host_.vehicle = world::vehicle_entity(0);
-        host_.seed = simulation::host_seed(42, "host-a");
+        (void)add_host({ 0 });
+    }
+
+    std::size_t sensor_bench::add_host(const world::visibility_group group)
+    {
+        const std::size_t index = hosts_.size();
+        const std::string id = std::format("host-{}", static_cast<char>('a' + index));
+        world::run_host host;
+        host.request = synthetic_host(id, static_cast<std::uint8_t>(index));
+        host.vehicle = world::vehicle_entity(static_cast<std::uint8_t>(index));
+        host.group = group;
+        host.seed = simulation::host_seed(42, id);
+        hosts_.push_back(std::move(host));
+        vehicles_.emplace_back();
+        return index;
     }
 
     world::subscription_outcome sensor_bench::subscribe(std::vector<wh::sensor_subscription> sensors)
@@ -35,7 +48,7 @@ namespace avis::tests
             { .session_id = "0123456789abcdef",
               .world_id = "world-0",
               .host_id = "host-a",
-              .host_seed = host_.seed,
+              .host_seed = hosts_[0].seed,
               .step_ns = bench_step_ns,
               .registry = &registry_,
               .world = &run_.manifest });
@@ -50,22 +63,45 @@ namespace avis::tests
 
     result<std::unique_ptr<world::sensors::sensor_producer>> sensor_bench::producer() const
     {
-        const std::array hosts{ world::wired_host{ .host = &host_, .vehicle = &vehicle_, .sensors = sensors_ } };
-        return world::sensors::sensor_producer::create(
-            registry_, { .session_id = "0123456789abcdef", .world_id = "world-0", .run = &run_, .hosts = hosts });
+        const world::wired_run run = wired();
+        return world::sensors::sensor_producer::create(registry_, run, gpu ? gpu(run) : nullptr);
+    }
+
+    world::wired_run sensor_bench::wired() const
+    {
+        wired_hosts_.clear();
+        for (std::size_t i = 0; i < hosts_.size(); ++i)
+        {
+            wired_hosts_.push_back({ .host = &hosts_[i], .vehicle = &vehicles_[i] });
+        }
+        wired_hosts_[0].sensors = sensors_;
+        return { .session_id = "0123456789abcdef", .world_id = "world-0", .run = &run_, .hosts = wired_hosts_ };
     }
 
     world::composed_state sensor_bench::state(const std::uint64_t step, network::protocol::vehicle_state vehicle) const
     {
+        return fleet_state(step, std::vector{ std::move(vehicle) });
+    }
+
+    world::composed_state sensor_bench::fleet_state(
+        const std::uint64_t step, std::vector<network::protocol::vehicle_state> vehicles) const
+    {
+        REQUIRE(vehicles.size() == hosts_.size());
         world::composed_state state{ .step_index = step,
                                      .simulation_time_ns = static_cast<std::int64_t>(step) * bench_step_ns,
                                      .actors = {},
                                      .vehicles = {},
                                      .active_tiles = active_tiles };
-        vehicle.simulation_time_ns = state.simulation_time_ns;
-        world::composed_vehicle placed{ .host_id = "host-a", .entity = host_.vehicle, .group = { 0 } };
-        placed.state = std::move(vehicle);
-        state.vehicles.push_back(std::move(placed));
+        state.actors = run_.actors.at(state.simulation_time_ns);
+        for (std::size_t i = 0; i < hosts_.size(); ++i)
+        {
+            vehicles[i].simulation_time_ns = state.simulation_time_ns;
+            world::composed_vehicle placed{ .host_id = hosts_[i].request.host_id,
+                                            .entity = hosts_[i].vehicle,
+                                            .group = hosts_[i].group };
+            placed.state = std::move(vehicles[i]);
+            state.vehicles.push_back(std::move(placed));
+        }
         return state;
     }
 } // namespace avis::tests

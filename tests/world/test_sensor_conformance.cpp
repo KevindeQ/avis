@@ -1,9 +1,10 @@
 // The sensor models' conformance suite (docs/tasks/19-world.md §19.11, docs/design/05-world.md §8): every built-in
 // model, on the synthetic world, gives the same bytes twice, reports what it will deliver for a request it can't
 // honour, and has a schema that parses. Then the sensor_producer that runs them: headers, sequences and ranges, no_data
-// for a capture that gave nothing, markers, and failures.
+// for a capture that gave nothing, markers, and failures. The GPU models' part is [gpu].
 
 #include "helpers/runtime_fixture.h"
+#include "world/gpu_sensors.h"
 #include "world/sensor_bench.h"
 #include "world/sensors/built_in_models.h"
 #include "world/world_store.h"
@@ -23,6 +24,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,11 +40,16 @@ namespace
     using avis::tests::decoded;
     using avis::tests::sensor_bench;
 
-    sensors::sensor_model_registry built_in_models()
+    sensors::sensor_model_registry built_in_models(const std::optional<sensors::raycast_mesh_gpu>& raycast_mesh = {})
     {
         sensors::sensor_model_registry registry;
-        REQUIRE(sensors::add_built_in_models(registry).has_value());
+        REQUIRE(sensors::add_built_in_models(registry, raycast_mesh).has_value());
         return registry;
+    }
+
+    bool needs_gpu(const wh::sensor_model_info& info)
+    {
+        return info.name == "raycast_mesh";
     }
 
     wh::sensor_subscription subscription(const wh::sensor_model_info& info, std::string name = "sensor")
@@ -75,8 +82,15 @@ namespace
     class conformance_fixture
     {
     protected:
-        conformance_fixture() : runtime_{ conformance_runtime_configuration() }, models_{ built_in_models() }
+        explicit conformance_fixture(const bool gpu = false) :
+            runtime_{ conformance_runtime_configuration() },
+            gpu_{ gpu ? std::make_unique<avis::tests::gpu_sensors>() : nullptr },
+            models_{ gpu ? built_in_models(gpu_->raycast_mesh()) : built_in_models() }
         {
+            if (gpu_)
+            {
+                bench_.gpu = [this](const wired_run& run) { return gpu_->scene(run); };
+            }
             auto created = world_store::create(avis::runtime::io_context(), avis::runtime::thread_pool());
             REQUIRE(created.has_value());
             store_ = std::move(*created);
@@ -110,10 +124,19 @@ namespace
             return bytes;
         }
 
+        void check(const wh::sensor_model_info& info);
+
         avis::runtime runtime_;
+        std::unique_ptr<avis::tests::gpu_sensors> gpu_;
         sensors::sensor_model_registry models_;
         sensor_bench bench_{ models_ };
         std::unique_ptr<world_store> store_;
+    };
+
+    class gpu_conformance_fixture : public conformance_fixture
+    {
+    protected:
+        gpu_conformance_fixture() : conformance_fixture{ true } {}
     };
 
     // ---- A model that does what a test says
@@ -137,7 +160,7 @@ namespace
     class never_recording_model final : public sensors::gpu_sensor_model
     {
     public:
-        result<void> record_gpu_work(const sensors::sensor_capture&, sensors::sensor_recorder&) override
+        result<void> record_gpu_work(const sensors::sensor_capture&, const sensors::sensor_pass&) override
         {
             return {};
         }
@@ -171,13 +194,8 @@ namespace
         output.payload = wh::gnss_imu_record{};
         return output;
     }
-} // namespace
 
-TEST_CASE_METHOD(conformance_fixture, "Every sensor model conforms", "[world][unit]")
-{
-    const std::vector<wh::sensor_model_info> catalogue = models_.catalogue();
-    REQUIRE_FALSE(catalogue.empty());
-    for (const wh::sensor_model_info& info : catalogue)
+    void conformance_fixture::check(const wh::sensor_model_info& info)
     {
         DYNAMIC_SECTION(info.name << ": its catalogue entry is complete and its schema parses")
         {
@@ -238,6 +256,35 @@ TEST_CASE_METHOD(conformance_fixture, "Every sensor model conforms", "[world][un
                                            .sensor_id = 0, .first = sequence, .end = sequence + (is_due ? 1 : 0) } });
                 sequence += is_due ? 1 : 0;
             }
+        }
+    }
+} // namespace
+
+TEST_CASE_METHOD(conformance_fixture, "Every CPU sensor model conforms", "[world][unit]")
+{
+    const std::vector<wh::sensor_model_info> catalogue = models_.catalogue();
+    REQUIRE_FALSE(catalogue.empty());
+    for (const wh::sensor_model_info& info : catalogue)
+    {
+        if (!needs_gpu(info))
+        {
+            check(info);
+        }
+    }
+    // Advertised without a GPU, but a run can't have it
+    (void)bench_.subscribe({ subscription(models_.find("raycast_mesh")->descriptor.info) });
+    const auto producer = bench_.producer();
+    REQUIRE_FALSE(producer.has_value());
+    CHECK_THAT(producer.error().message, ContainsSubstring("needs a GPU with DXR 1.1"));
+}
+
+TEST_CASE_METHOD(gpu_conformance_fixture, "Every GPU sensor model conforms", "[world][gpu]")
+{
+    for (const wh::sensor_model_info& info : models_.catalogue())
+    {
+        if (needs_gpu(info))
+        {
+            check(info);
         }
     }
 }
@@ -414,7 +461,7 @@ TEST_CASE("A model's resolve says what a subscription will deliver", "[world][un
     std::string created_from;
     sensors::sensor_model_descriptor camera = scripted(
         "camera", wh::sensor_kind::camera, [](const sensors::sensor_capture&) { return sensors::sensor_output{}; });
-    camera.resolve = [](const wh::kind_parameters&, const std::string_view)
+    camera.resolve = [](const wh::kind_parameters&, const std::string_view, const world_asset::manifest&)
     {
         return sensors::effective_sensor{ .parameters = "quality: low\n",
                                           .calibration = wh::camera_calibration{ .width = 640, .height = 480 },

@@ -36,7 +36,7 @@ namespace avis::world
         world_asset::run_tile mesh; // run frame, welded against its neighbours (world_store.h)
         geometry::mesh_bvh bvh; // over mesh, with the face flags (05 §5.3)
         std::uint64_t bytes = 0; // the CPU memory it holds, against world_store.memory_budget
-        // Task 19.12 adds its BLAS when a sensor needs one
+        // Its bottom-level structure is sensors::tile_shapes' (05 §5.4)
     };
 
     using tile_handle = std::shared_ptr<const resident_tile>;

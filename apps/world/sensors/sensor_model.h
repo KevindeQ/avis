@@ -23,6 +23,7 @@
 #include "avis/network/protocol/world_host/sensor_payloads.h"
 #include "avis/network/protocol/world_host/sensors.h"
 #include "avis/rhi/types.h"
+#include "avis/world_asset/manifest.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -51,6 +52,7 @@ namespace avis::world::sensors
     {
         const run_sensor& sensor; // its subscription: effective parameters, kind parameters, mount, seed
         const geo::run_frame& frame;
+        const world_asset::manifest& world;
         std::int64_t timestep_ns = 0;
     };
 
@@ -87,12 +89,21 @@ namespace avis::world::sensors
 
     using sensor_recorder = rhi::command_recorder<rhi::queue_type::compute>;
 
+    // What a GPU model records with: an open command list, and the step's top level, built earlier in the list and
+    // readable by compute shaders (acceleration_scene.h)
+    struct sensor_pass
+    {
+        sensor_recorder& commands;
+        rhi::bindless_index top_level; // SRV
+        rhi::bindless_index instances; // SRV of the instance records, by instance id
+    };
+
     class gpu_sensor_model
     {
     public:
         virtual ~gpu_sensor_model() = default;
 
-        virtual result<void> record_gpu_work(const sensor_capture& capture, sensor_recorder& commands) = 0;
+        virtual result<void> record_gpu_work(const sensor_capture& capture, const sensor_pass& pass) = 0;
 
         // After the submission with the recorded work has completed
         virtual result<sensor_output> finish(const sensor_capture& capture) = 0;
@@ -100,15 +111,16 @@ namespace avis::world::sensors
 
     using sensor_model = std::variant<std::unique_ptr<cpu_sensor_model>, std::unique_ptr<gpu_sensor_model>>;
 
-    // The step's one GPU submission, shared by the GPU models of every host (05 §3)
+    // The step's one GPU submission, shared by the GPU models of every host (05 §3): acceleration_scene
     class sensor_gpu
     {
     public:
-        using record_function = std::function<result<void>(sensor_recorder& commands)>;
+        using record_function = std::function<result<void>(const sensor_pass& pass)>;
 
         virtual ~sensor_gpu() = default;
 
-        // Opens a command list, records into it, submits it and waits for it; nothing is submitted when `record` fails
+        // Opens a command list, builds the state's top level and records into it, submits it and waits for it. The
+        // step's list isn't submitted when `record` fails.
         virtual result<void> submit(const composed_state& state, const record_function& record) = 0;
     };
 } // namespace avis::world::sensors

@@ -2,7 +2,9 @@
 
 #include "shader_loading/shader_directory_loading.h"
 #include "world/contacts.h"
+#include "world/sensors/acceleration_scene.h"
 #include "world/sensors/built_in_models.h"
+#include "world/sensors/raycast_mesh.h"
 #include "world/sensors/sensor_producer.h"
 #include "world/step_executor.h"
 #include "world/world_catalogue.h"
@@ -44,10 +46,14 @@ namespace avis::world
                 network::session& session,
                 tile_source& tiles,
                 const sensors::sensor_model_registry& sensor_models,
+                sensors::tile_shapes* const tile_shapes,
+                rhi::render_hardware_interface* const device,
                 const std::chrono::milliseconds host_timeout) noexcept :
                 session_{ session },
                 tiles_{ tiles },
                 sensor_models_{ sensor_models },
+                tile_shapes_{ tile_shapes },
+                device_{ device },
                 host_timeout_{ host_timeout }
             {}
 
@@ -91,7 +97,13 @@ namespace avis::world
 
             result<std::unique_ptr<sensor_stage>> sensor_stage_for(const wired_run& run) override
             {
-                auto producer = sensors::sensor_producer::create(sensor_models_, run);
+                std::unique_ptr<sensors::sensor_gpu> gpu;
+                if (tile_shapes_ != nullptr)
+                {
+                    gpu = std::make_unique<sensors::acceleration_scene>(
+                        sensors::acceleration_views{ *device_ }, *tile_shapes_, run);
+                }
+                auto producer = sensors::sensor_producer::create(sensor_models_, run, std::move(gpu));
                 if (!producer)
                 {
                     return std::unexpected{ std::move(producer).error() };
@@ -103,6 +115,8 @@ namespace avis::world
             network::session& session_;
             tile_source& tiles_;
             const sensors::sensor_model_registry& sensor_models_;
+            sensors::tile_shapes* tile_shapes_; // null without DXR 1.1
+            rhi::render_hardware_interface* device_;
             std::chrono::milliseconds host_timeout_;
         };
 
@@ -354,7 +368,19 @@ namespace avis::world
             root->shaders_->size(),
             reinterpret_cast<const char*>(options.shader_directory.generic_u8string().c_str()));
 
-        if (auto added = sensors::add_built_in_models(root->sensor_models_); !added)
+        // The sensor models, and what they trace with
+        std::optional<sensors::raycast_mesh_gpu> raycast_mesh;
+        if (root->device_ && root->gpu_.features_ok())
+        {
+            auto created = sensors::raycast_mesh_gpu::create(*root->device_, *root->shaders_);
+            if (!created)
+            {
+                return std::unexpected{ std::move(created).error() };
+            }
+            raycast_mesh = *created;
+            root->tile_shapes_ = std::make_unique<sensors::tile_shapes>(sensors::acceleration_views{ *root->device_ });
+        }
+        if (auto added = sensors::add_built_in_models(root->sensor_models_, raycast_mesh); !added)
         {
             return std::unexpected{ std::move(added).error() };
         }
@@ -400,7 +426,12 @@ namespace avis::world
             missing += missing.empty() ? reason : "; " + reason;
         }
         root->wiring_ = std::make_unique<zenoh_step_wiring>(
-            *root->session_, *root->store_, root->sensor_models_, configuration.lockstep.host_communication_timeout);
+            *root->session_,
+            *root->store_,
+            root->sensor_models_,
+            root->tile_shapes_.get(),
+            root->device_.get(),
+            configuration.lockstep.host_communication_timeout);
         auto executor = step_executor::create(
             runtime::thread_pool(),
             *root->store_,
@@ -438,6 +469,7 @@ namespace avis::world
         // it drives. The session closes last.
         service_.reset();
         executor_.reset();
+        tile_shapes_.reset();
         store_.reset();
         cache_.reset();
         if (device_)

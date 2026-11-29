@@ -217,8 +217,8 @@ TEST_CASE_METHOD(root_fixture, "world_root starts and stops on the development G
             report.features_ok() ==
             ((*root)->device()->capabilities().raytracing == avis::rhi::raytracing_tier::tier_1_1));
         CHECK(report.features_ok() == report.missing.empty());
-        // No World shaders until the lidar's (19.12): the build deploys an empty manifest
-        CHECK((*root)->shaders().size() == 0);
+        // The lidar's
+        CHECK((*root)->shaders().size() == 1);
     }
     CHECK(problems(rhi_log).empty());
 }

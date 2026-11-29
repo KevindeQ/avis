@@ -72,10 +72,10 @@ namespace avis::world::sensors
         return sensor.pose_binding == wh::pose_binding::world ? mount : to_transform(vehicle) * mount;
     }
 
-    result<std::unique_ptr<sensor_producer>>
-        sensor_producer::create(const sensor_model_registry& registry, const wired_run& run, sensor_gpu* const gpu)
+    result<std::unique_ptr<sensor_producer>> sensor_producer::create(
+        const sensor_model_registry& registry, const wired_run& run, std::unique_ptr<sensor_gpu> gpu)
     {
-        std::unique_ptr<sensor_producer> producer{ new sensor_producer{ gpu } };
+        std::unique_ptr<sensor_producer> producer{ new sensor_producer{ std::move(gpu) } };
         for (const wired_host& host : run.hosts)
         {
             auto& sensors = producer->hosts_.emplace_back();
@@ -94,14 +94,17 @@ namespace avis::world::sensors
                     return fail("can't be created");
                 }
                 auto model = entry->descriptor.create(
-                    { .sensor = sensor, .frame = run.run->frame, .timestep_ns = run.run->timestep_ns });
+                    { .sensor = sensor,
+                      .frame = run.run->frame,
+                      .world = run.run->manifest,
+                      .timestep_ns = run.run->timestep_ns });
                 if (!model)
                 {
                     error failure = std::move(model).error();
                     failure.message = std::format("{}: {}", who, failure.message);
                     return std::unexpected{ std::move(failure) };
                 }
-                if (gpu == nullptr && std::holds_alternative<gpu_model>(*model))
+                if (producer->gpu_ == nullptr && std::holds_alternative<gpu_model>(*model))
                 {
                     return fail("needs the GPU, and the run's sensors have none");
                 }
@@ -140,13 +143,13 @@ namespace avis::world::sensors
         {
             auto submitted = gpu_->submit(
                 state,
-                [&](sensor_recorder& commands) -> result<void>
+                [&](const sensor_pass& pass) -> result<void>
                 {
                     for (const due_capture& d : due)
                     {
                         if (const auto* model = std::get_if<gpu_model>(&hosts_[d.host][d.sensor].model))
                         {
-                            if (auto recorded = (*model)->record_gpu_work(d.capture, commands); !recorded)
+                            if (auto recorded = (*model)->record_gpu_work(d.capture, pass); !recorded)
                             {
                                 return recorded;
                             }

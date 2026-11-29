@@ -33,12 +33,17 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	scene_publisher.cpp
 	scene_publisher.h
 	scene_sink.h
+	sensors/acceleration_scene.cpp
+	sensors/acceleration_scene.h
 	sensors/built_in_models.cpp
 	sensors/built_in_models.h
 	sensors/capture_schedule.cpp
 	sensors/capture_schedule.h
+	sensors/gpu_memory.h
 	sensors/ideal_gnss_imu.cpp
 	sensors/ideal_gnss_imu.h
+	sensors/raycast_mesh.cpp
+	sensors/raycast_mesh.h
 	sensors/sensor_model.h
 	sensors/sensor_model_registry.cpp
 	sensors/sensor_model_registry.h
@@ -122,27 +127,17 @@ add_dependencies(AVIS_WORLD AVIS_WORLD_CONFIGURATION)
 
 # The World's shaders (the lidar's, task 19.12): data/shaders/world/ compiled into <bin>/world/data/shaders/world/ with
 # their manifest.yaml, which world_root loads at startup (05 §12). They're built with the components, so the tests
-# that create a world_root have them too. Until 19.12 writes the first shader there are none, and avis_add_shaders
-# needs at least one: the directory then gets an empty manifest, so the startup load runs the same way.
+# that create a world_root have them too.
 set(AVIS_WORLD_SHADER_SOURCE_DIRECTORY "${AVIS_SRC_DIR}/data/shaders/world")
 set(AVIS_WORLD_SHADER_OUTPUT_DIRECTORY "${AVIS_WORLD_OUTPUT_DIRECTORY}/data/shaders/world")
 file(GLOB_RECURSE AVIS_WORLD_SHADERS CONFIGURE_DEPENDS "${AVIS_WORLD_SHADER_SOURCE_DIRECTORY}/*.hlsl")
 list(FILTER AVIS_WORLD_SHADERS EXCLUDE REGEX "/include/")
 list(SORT AVIS_WORLD_SHADERS)
-if(AVIS_WORLD_SHADERS)
-	avis_add_shaders(
-		TARGET AVIS_WORLD_COMPONENTS
-		SOURCES ${AVIS_WORLD_SHADERS}
-		OUTPUT_DIRECTORY "${AVIS_WORLD_SHADER_OUTPUT_DIRECTORY}"
-		INCLUDE_DIRECTORIES "${AVIS_WORLD_SHADER_SOURCE_DIRECTORY}/include")
-else()
-	file(GENERATE
-		OUTPUT "${AVIS_WORLD_SHADER_OUTPUT_DIRECTORY}/manifest.yaml"
-		CONTENT "# No World shaders yet (task 19.12 adds the lidar's): an empty library
-avis_shader_manifest: 2
-shaders: []
-")
-endif()
+avis_add_shaders(
+	TARGET AVIS_WORLD_COMPONENTS
+	SOURCES ${AVIS_WORLD_SHADERS}
+	OUTPUT_DIRECTORY "${AVIS_WORLD_SHADER_OUTPUT_DIRECTORY}"
+	INCLUDE_DIRECTORIES "${AVIS_WORLD_SHADER_SOURCE_DIRECTORY}/include")
 
 # For the tests, which create a world_root on the built shaders
 set_property(TARGET AVIS_WORLD_COMPONENTS
