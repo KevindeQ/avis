@@ -254,6 +254,7 @@ target_sources(AVIS_TESTS
 		world/recording_scene_sink.cpp
 		world/recording_scene_sink.h
 		world/gpu_sensors.h
+		world/recorded_pack.h
 		world/sensor_bench.cpp
 		world/sensor_bench.h
 		world/synthetic_world.cpp
@@ -261,6 +262,8 @@ target_sources(AVIS_TESTS
 		world/test_host_coordinator.cpp
 		world/test_ideal_gnss_imu.cpp
 		world/test_raycast_mesh.cpp
+		world/test_recorded_frames.cpp
+		world/test_sample_publisher.cpp
 		world/test_sensor_conformance.cpp
 		world/test_step_executor.cpp
 		world/test_world_actors.cpp

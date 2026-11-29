@@ -5,6 +5,7 @@
 
 #include "helpers/runtime_fixture.h"
 #include "world/gpu_sensors.h"
+#include "world/recorded_pack.h"
 #include "world/sensor_bench.h"
 #include "world/sensors/built_in_models.h"
 #include "world/world_store.h"
@@ -43,7 +44,7 @@ namespace
     sensors::sensor_model_registry built_in_models(const std::optional<sensors::raycast_mesh_gpu>& raycast_mesh = {})
     {
         sensors::sensor_model_registry registry;
-        REQUIRE(sensors::add_built_in_models(registry, raycast_mesh).has_value());
+        REQUIRE(sensors::add_built_in_models(registry, raycast_mesh, { AVIS_TEST_DATASET_DIRECTORY }).has_value());
         return registry;
     }
 
@@ -87,6 +88,7 @@ namespace
             gpu_{ gpu ? std::make_unique<avis::tests::gpu_sensors>() : nullptr },
             models_{ gpu ? built_in_models(gpu_->raycast_mesh()) : built_in_models() }
         {
+            avis::tests::play_straight_drive(bench_);
             if (gpu_)
             {
                 bench_.gpu = [this](const wired_run& run) { return gpu_->scene(run); };

@@ -97,6 +97,7 @@ namespace avis::world::sensors
                     { .sensor = sensor,
                       .frame = run.run->frame,
                       .world = run.run->manifest,
+                      .run = *run.run,
                       .timestep_ns = run.run->timestep_ns });
                 if (!model)
                 {
@@ -185,7 +186,7 @@ namespace avis::world::sensors
                                                            .step_index = state.step_index,
                                                            .capture_time_ns = state.simulation_time_ns,
                                                            .capture_end_time_ns = std::nullopt,
-                                                           .sensor_pose = to_pose(d.capture.pose),
+                                                           .sensor_pose = to_pose(output.pose.value_or(d.capture.pose)),
                                                            .status = output.status,
                                                            .status_message = output.status_message };
                     return framed(

@@ -218,7 +218,7 @@ Reply: `status (ok | refused)`, `diagnostics[]`, and per sensor `{name, sensor_i
 ## 5. Sensor samples
 
 ### 5.1 Header
-Every `sensor_sample` starts with: `sensor_id u32`, `kind`, `model` (string), `step_index u64`, `capture_time_ns i64` (always `t_k`: `phase_ns` only selects the steps, §4.5), optional `capture_end_time_ns` (sweeps, rolling shutters), `sensor_pose` (the sensor frame's pose in the run frame, `f64` position), `status` (`ok`, `no_data`, `degraded`, `unavailable`), `status_message`. Then the kind's payload (§4.1).
+Every `sensor_sample` starts with: `sensor_id u32`, `kind`, `model` (string), `step_index u64`, `capture_time_ns i64` (always `t_k`: `phase_ns` only selects the steps, §4.5), optional `capture_end_time_ns` (sweeps, rolling shutters), `sensor_pose` (the sensor frame's pose in the run frame, `f64` position; where a recorded sample was measured, [05 §8.4](05-world.md#84-recorded_frames)), `status` (`ok`, `no_data`, `degraded`, `unavailable`), `status_message`. Then the kind's payload (§4.1).
 
 ### 5.2 Sequences and ranges
 - Each sensor key has its own **sample sequence**, starting at 0 after each load. A step's samples on a key form a range `[first, end)`; equal values mean no sample this step.
@@ -238,7 +238,7 @@ Whatever the World chooses on its own gives the **same pixels everywhere**, so a
 | Recorded frames (`recorded_frames`) | Forwarded as stored (PNG), without decoding |
 | A host setup that asks for `encoding: jpeg` | Lossy JPEG; the header says so. The client's choice, reproducible like any parameter |
 
-The World chooses `raw` or `qoi` per host from whether the host's session peer is local. Hashes (`--record-hashes`) are taken over the **decoded pixels**, so raw and QOI deliveries hash the same.
+The World chooses `raw` or `qoi` per host from whether the host's session peer is local (how it learns which peer a host is comes with the cameras, task 22.13: no message carries it yet). Hashes (`--record-hashes`) are taken over the **decoded pixels**, so raw and QOI deliveries hash the same.
 
 ### 5.5 Payload sizes
 

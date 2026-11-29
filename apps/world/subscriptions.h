@@ -3,7 +3,7 @@
 
 // A host's subscribe (docs/design/02a-world-host-protocol.md §4.5, 05 §4 step 6): every sensor of the host setup
 // checked against the sensor-model registry and the world, with its effective parameters, capture schedule, id, key
-// and seed. Pure: no thread, no network (the key is only a string).
+// and seed. No thread, no network (the key is only a string).
 
 #include "world/sensors/capture_schedule.h"
 #include "world/sensors/sensor_model_registry.h"
@@ -59,8 +59,8 @@ namespace avis::world
     // Checks every sensor (02a §4.5): a unique, non-empty name; a known model of the sensor's kind serving its pose
     // binding; the world content the model needs (02a §4.2); a unit mount orientation; a positive rate (the model's
     // default_rate_hz when none is given); camera kind parameters with a positive max_distance; the parameters
-    // against the model's schema (15.7). Then the effective parameters, the capture schedule (a rate above the step
-    // rate is clamped, with a warning, A-91), sensor_id (the request index), the key and the seed. Any error refuses
+    // against the model's schema (15.7); whether the model can deliver it at all. Then the effective parameters, the
+    // capture schedule (a rate above the step rate is clamped, with a warning, A-91), sensor_id (the request index), the key and the seed. Any error refuses
     // the whole subscription, with every error's diagnostic; warnings stay on their sensor.
     subscription_outcome subscribe_sensors(
         const network::protocol::world_host::subscribe_request& request, const subscription_context& context);

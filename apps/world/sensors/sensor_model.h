@@ -9,7 +9,8 @@
 // - cpu_sensor_model produces its sample at once;
 // - gpu_sensor_model records its work into the step's one submission (sensor_gpu) and reads its sample back once the
 //   submission has completed.
-// It fills only its payload and status: the sensor_producer sets the sample's header, its sequence and the markers.
+// It fills only its payload, its status and, when it isn't the capture's, its pose: the sensor_producer sets the
+// sample's header, its sequence and the markers.
 //
 // A sample depends on the subscription, the composed states and the sensor's seed, never on how often the model was
 // called before (02a §4.5). A model may remember what it warned about, so a lasting disagreement is one marker.
@@ -42,6 +43,7 @@ namespace avis::rhi
 
 namespace avis::world
 {
+    struct loaded_run; // run_loader.h
     struct run_sensor; // subscriptions.h
 } // namespace avis::world
 
@@ -53,6 +55,7 @@ namespace avis::world::sensors
         const run_sensor& sensor; // its subscription: effective parameters, kind parameters, mount, seed
         const geo::run_frame& frame;
         const world_asset::manifest& world;
+        const loaded_run& run; // its window and routes, for what was recorded
         std::int64_t timestep_ns = 0;
     };
 
@@ -77,6 +80,8 @@ namespace avis::world::sensors
         network::protocol::world_host::sample_status status = network::protocol::world_host::sample_status::ok;
         std::string status_message;
         std::vector<std::string> warnings; // each a `warning` marker
+        // The header's sensor_pose, for a sample that wasn't measured at the capture's
+        std::optional<geo::rigid_transform> pose;
     };
 
     class cpu_sensor_model

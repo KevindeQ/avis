@@ -103,8 +103,12 @@ namespace avis::tests
         return std::make_unique<forwarding_sink>(sink_);
     }
 
-    result<std::unique_ptr<world::sample_sink>> fake_step_wiring::sample_sink_for(const world::wired_run& /*run*/)
+    result<std::unique_ptr<world::sample_sink>> fake_step_wiring::sample_sink_for(const world::wired_run& run)
     {
+        if (samples)
+        {
+            return samples(run);
+        }
         return std::make_unique<forwarding_sink>(sink_);
     }
 

@@ -298,12 +298,12 @@ The World (22.11–22.13) joins the strands. The network codecs (22.14) are inde
 02a §5.4, §9, 05 §8.4, §8.5, D-234.
 
 - [ ] `sensors/image_encoding.*`: the encoding per host and sensor.
-  - `raw` when the host's session peer is local (`session::is_local_peer`, task 13.2, overridable by `world.yaml → zenoh.local_peers`).
+  - `raw` when the host's session peer is local (`session::is_local_peer`, task 13.2, overridable by `world.yaml → zenoh.local_peers`). *19.13 has the rule (`image_encoding_for` in `sensors/sample_publisher.h`). The World doesn't know a host's Zenoh id yet: append it to `register_vehicle`, or take it from the query.*
   - `qoi` across a LAN for `rgb8` and `rgba8`.
   - `raw` for `gray8`, `depth_f32` and `label_u16`.
   - `jpeg` when the host setup's kind-level parameter asks for it (22.14's WIC encoder, quality from the parameter; the header says lossy).
   - QOI and JPEG encoding run on parallel workers, joined before the step continues.
-- [ ] `recorded_frames` serves camera images of the main drive's sequence pack as stored (PNG, `encoding: png`) without decoding, with the recorded calibration. A pose more than 5 cm off is `degraded`.
+- [ ] `recorded_frames` serves camera images of the main drive's sequence pack as stored (PNG, `encoding: png`) without decoding, with the recorded calibration. A pose more than 5 cm off is `degraded`. *The model is a `lidar` one in the catalogue (19.13), and an entry has one kind.*
 - [ ] `capture` for cameras (02a §9): a one-shot camera sample at a `world` pose against the committed state, rendered in its own submission outside the step. With `recorded_frame`, it also returns the recorded image of that camera at that time. Both payloads go on the capture keys. It logs a simple number to point at bad tiles: the mean absolute difference of the two images over non-`void` pixels.
 - [ ] `--record-hashes` hashes **decoded pixels** (and the effective calibration), so raw, QOI and PNG deliveries of the same pixels hash the same. JPEG samples hash their decoded pixels too, reproducible on the same OS and WIC version.
 

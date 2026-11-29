@@ -137,7 +137,8 @@ namespace avis::world
         // active tile that doesn't load data_error; a stage's failure or an exception world_fault.
         void step(network::protocol::world::step_request request, step_completion done) override;
 
-        // The faulted step's pending phase again, to the silent hosts only, then the rest of the step
+        // The faulted step's pending phase again, to the silent hosts only, then the rest of the step. A pending
+        // observe's samples go out again before it.
         void resume(network::protocol::world::step_request request, step_completion done) override;
 
         // The retry of the last committed step: its samples, observe k to every host (they re-publish theirs from

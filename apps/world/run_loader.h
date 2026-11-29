@@ -92,7 +92,7 @@ namespace avis::world
     // The load. The statuses (02 §5.5):
     // - invalid_setup: a non-positive timestep; a setup that doesn't parse or whose names don't resolve within it (a
     //   name used twice, a spawn on a route the setup doesn't list); a window in frames (the World doesn't read the
-    //   main drive's reference timeline until task 19.13), or outside the recorded time; a spawn, a drawn route point
+    //   main drive's reference timeline yet), or outside the recorded time; a spawn, a drawn route point
     //   or an added actor without a height with no ground under it; an added actor of a class the class table doesn't
     //   have, or with an extent that isn't positive; host ids that aren't unique or host indices that aren't their
     //   positions;

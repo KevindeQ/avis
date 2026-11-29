@@ -262,6 +262,14 @@ namespace avis::world
                 // What the model can't honour it reports (02a §4.3)
                 sensors::effective_sensor effective =
                     model->descriptor.resolve(sensor.kind_parameters, sensor.parameters, *context.world);
+                if (!effective.errors.empty())
+                {
+                    for (std::string& why : effective.errors)
+                    {
+                        error("", std::move(why));
+                    }
+                    continue;
+                }
                 sensor.parameters = std::move(effective.parameters);
                 calibration = std::move(effective.calibration);
                 for (std::string& warning : effective.warnings)

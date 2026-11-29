@@ -5,6 +5,7 @@
 #include "world/sensors/acceleration_scene.h"
 #include "world/sensors/built_in_models.h"
 #include "world/sensors/raycast_mesh.h"
+#include "world/sensors/sample_publisher.h"
 #include "world/sensors/sensor_producer.h"
 #include "world/step_executor.h"
 #include "world/world_catalogue.h"
@@ -85,9 +86,14 @@ namespace avis::world
                 return std::unique_ptr<scene_sink>{ std::move(*sink) };
             }
 
-            result<std::unique_ptr<sample_sink>> sample_sink_for(const wired_run& /*run*/) override
+            result<std::unique_ptr<sample_sink>> sample_sink_for(const wired_run& run) override
             {
-                return std::make_unique<zenoh_sample_sink>(session_);
+                auto samples = sensors::sample_publisher::create(session_, run);
+                if (!samples)
+                {
+                    return std::unexpected{ std::move(samples).error() };
+                }
+                return std::unique_ptr<sample_sink>{ std::move(*samples) };
             }
 
             result<std::unique_ptr<contact_stage>> contact_stage_for(const wired_run& run) override
@@ -380,7 +386,8 @@ namespace avis::world
             raycast_mesh = *created;
             root->tile_shapes_ = std::make_unique<sensors::tile_shapes>(sensors::acceleration_views{ *root->device_ });
         }
-        if (auto added = sensors::add_built_in_models(root->sensor_models_, raycast_mesh); !added)
+        if (auto added = sensors::add_built_in_models(root->sensor_models_, raycast_mesh, configuration.dataset_roots);
+            !added)
         {
             return std::unexpected{ std::move(added).error() };
         }

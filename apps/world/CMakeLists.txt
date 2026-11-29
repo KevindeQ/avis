@@ -44,6 +44,10 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	sensors/ideal_gnss_imu.h
 	sensors/raycast_mesh.cpp
 	sensors/raycast_mesh.h
+	sensors/recorded_frames.cpp
+	sensors/recorded_frames.h
+	sensors/sample_publisher.cpp
+	sensors/sample_publisher.h
 	sensors/sensor_model.h
 	sensors/sensor_model_registry.cpp
 	sensors/sensor_model_registry.h

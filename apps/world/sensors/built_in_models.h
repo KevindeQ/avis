@@ -10,13 +10,18 @@
 
 #include "avis/error.h"
 
+#include <filesystem>
 #include <optional>
+#include <vector>
 
 namespace avis::world::sensors
 {
     // Without `raycast_mesh` (no DXR 1.1) the lidar is advertised but can't be created; such a World refuses every load
-    result<void>
-        add_built_in_models(sensor_model_registry& registry, std::optional<raycast_mesh_gpu> raycast_mesh = {});
+    // recorded_frames finds its recordings under `dataset_roots`.
+    result<void> add_built_in_models(
+        sensor_model_registry& registry,
+        std::optional<raycast_mesh_gpu> raycast_mesh = {},
+        std::vector<std::filesystem::path> dataset_roots = {});
 } // namespace avis::world::sensors
 
 #endif

@@ -974,6 +974,14 @@ namespace avis::world
         step.done = std::move(done);
         const bool advancing = pending->first == wh::host_phase::advance;
         enter_phase(*run, advancing ? protocol::world_phase::advance : protocol::world_phase::observe);
+        if (!advancing)
+        {
+            // A host may be silent because a sample didn't reach it (02a §3.5)
+            for (const produced_sample& sample : step.sensors.samples)
+            {
+                run->outputs->samples->publish(sample.key, sample.frame.span());
+            }
+        }
         const std::uint64_t run_id = run->id;
         run->outputs->coordinator->resume(
             [this, run_id, advancing](phase_result result)

@@ -27,6 +27,7 @@ namespace avis::world::sensors
         std::string parameters; // its effective parameters (YAML text)
         std::optional<network::protocol::world_host::camera_calibration> calibration; // cameras
         std::vector<std::string> warnings; // what it can't honour, and what it delivers instead
+        std::vector<std::string> errors; // why it can't deliver at all: the subscription is refused
     };
 
     struct sensor_model_descriptor
@@ -34,7 +35,7 @@ namespace avis::world::sensors
         network::protocol::world_host::sensor_model_info info; // as describe advertises it
 
         // The subscription as the model will deliver it on `world`, from its kind parameters and its parameters with
-        // the schema's defaults filled in (YAML text). Pure. Empty for a model that honours whatever its schema
+        // the schema's defaults filled in (YAML text). It may read files, nothing else. Empty for a model that honours whatever its schema
         // accepts; a camera's calibration is then the requested one.
         std::function<effective_sensor(
             const network::protocol::world_host::kind_parameters& kind_parameters,

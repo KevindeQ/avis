@@ -3,7 +3,7 @@
 
 // Where the World's step output goes (docs/design/05-world.md §2.2, §9, 02 §6, 02a §5): its scene stream messages on
 // the World's scene channels, and the lockstep sensor samples on their sensor keys. The publisher and the step
-// executor don't know the transport: zenoh_scene_sink publishes, recording_scene_sink (tests) keeps what it's given.
+// executor don't know the transport: zenoh_scene_sink and sample_publisher publish, recording_scene_sink (tests) keeps what it's given.
 // A frame is a whole framed message, its sequence already in its header (02 §4), so a re-publication on a retry is
 // the same bytes.
 //

@@ -57,6 +57,8 @@ namespace avis::tests
         std::function<void(std::size_t host_index, fake_host_channel& channel)> on_channel;
         std::function<std::unique_ptr<world::contact_stage>(const world::wired_run& run)> contacts;
         std::function<std::unique_ptr<world::sensor_stage>(const world::wired_run& run)> sensors;
+        // The samples' sink instead of the recording one
+        std::function<std::unique_ptr<world::sample_sink>(const world::wired_run& run)> samples;
 
         // The last wired run's channel of a host; owned by the executor's run
         fake_host_channel& channel(std::size_t host_index) const;
