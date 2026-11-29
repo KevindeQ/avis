@@ -130,12 +130,20 @@ flowchart LR
 ## 20.6 Step executor and samples
 05a §5.1, 02a §3.2, §3.3, §3.5, §5.2.
 
-- [ ] `sample_receiver.*`: a subscriber per subscribed sensor key that stages samples by sequence; `wait_for(ranges)` completes when every lockstep range of the step has arrived (duplicates from a retry are dropped by sequence); decoding on parallel workers, joined before the model is called.
-- [ ] `step_executor.*`: the `advance` and `observe` queryables. `advance k`: call `model.advance`, **validate** the returned state (finite numbers, unit quaternion, `time == t_k`, the discontinuity rule of 02a §3.2), reply. `observe k`: wait for the sample ranges, build the `observation` (samples by sensor name, contacts, `on_drivable`), call `model.observe`, validate belief geometry indices, **publish the step's belief and debug stream before replying**, reply with the stream range. Step 0's `advance` returns the initial state.
-- [ ] **Caches** (02a §3.5): the last result of each phase with the stream messages it published; a repeated phase returns the cached reply and re-publishes with the original sequences; the model is never called twice for one phase; a request for the phase in progress is held; any other step is `out_of_order`.
-- [ ] Timings per phase in the replies (excluded from hashes).
+- [x] `sample_receiver.*`: a subscriber per subscribed sensor key that stages samples by sequence; `wait_for(ranges)` completes when every lockstep range of the step has arrived (duplicates from a retry are dropped by sequence); decoding on parallel workers, joined before the model is called.
+  - *As implemented:* `sample_decoding.*` decodes and checks. 05a §5.1 has what is a fault. The wait also ends when the World's liveliness is gone, since the service defers unloading until the phase is done, and after 10 min at the latest. A camera's sample is decoded, but the model gets its header only, until task 22.
+  - After declaring the subscribers the load asks the World for `world_info` once (02 §1), if there are sensors; it doesn't count as a request of the model's.
+- [x] `step_executor.*`: the `advance` and `observe` queryables. `advance k`: call `model.advance`, **validate** the returned state (finite numbers, unit quaternion, `time == t_k`, the discontinuity rule of 02a §3.2), reply. `observe k`: wait for the sample ranges, build the `observation` (samples by sensor name, contacts, `on_drivable`), call `model.observe`, validate belief geometry indices, **publish the step's belief and debug stream before replying**, reply with the stream range. Step 0's `advance` returns the initial state.
+  - *As implemented:* the queryables are the service's (20.3). The World's `check_vehicle_report` moved to `avis/network/protocol/world_host/vehicle_report.*`, so both sides apply the same rule. The model is called at step 0 too, and the check compares its report with the initial state.
+  - `step_output.h` is what the executor asks of the belief publisher: start a run, set the layers, give the step's framed messages. `scene_stream.*` publishes them on the host's five scene channels. Until 20.7 `placeholder_output` gives none, so a run's stream is empty; 20.7 implements `step_output` and checks the geometry's indices in `finish_step`.
+  - A model's errors and C++ exceptions are caught here and name the model and the call; SEH, and destroying the instance, are 20.8's.
+- [x] **Caches** (02a §3.5): the last result of each phase with the stream messages it published; a repeated phase returns the cached reply and re-publishes with the original sequences; the model is never called twice for one phase; a request for the phase in progress is held; any other step is `out_of_order`.
+  - *As implemented:* the replies, the held requests and `out_of_order` are the service's (20.3); the executor keeps the last observe's messages until the next `advance`, and `replay` publishes the same bytes.
+- [x] Timings per phase in the replies (excluded from hashes).
 
 **Tests** (`test_host_step_executor.cpp`, `[driver_host]`, fake World and a scripted test model): 100 steps in order; a repeated `observe` re-publishes identical messages without calling the model; an `observe` waits for a late lidar sample; a model that reports a NaN pose or the wrong time gives `host_fault` with the violation.
+
+*As implemented: 8 cases. The fake World drives the 100 steps; elsewhere the test sends the phases as the World. The output is scripted too.*
 
 ## 20.7 Belief publisher
 05a §6, 02 §6, §7.3.

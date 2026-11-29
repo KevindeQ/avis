@@ -289,7 +289,11 @@ fields:
                 host(),
                 avis::runtime::thread_pool(),
                 { .models = &registry,
-                  .output = { .belief = &no_output, .debug = &no_output, .signals = &no_output, .events = &no_output },
+                  .output = { .belief = &no_output,
+                              .debug = &no_output,
+                              .signals = &no_output,
+                              .events = &no_output,
+                              .steps = &no_output },
                   .tiles = &tiles,
                   .suggested_thread_count = 3 });
             REQUIRE(started_executor);

@@ -100,7 +100,7 @@ sequenceDiagram
 | `steering_angle` | f32 | rad, road-wheel angle; 0 for models without one |
 | `discontinuity` | u8 | `1` when `pose` is a jump, not motion since the previous step |
 
-**Validation.** The World checks every report: finite numbers, a unit quaternion (within 1e-6), `simulation_time_ns == t_k`, and a jump only with `discontinuity = 1` (a pose change larger than `|v| Δt` plus a tolerance of `max(0.5 m, 3 |v| Δt)` without it is a jump). A violation is a `host_fault`, never a silent correction. Step 0 returns the initial state given at load.
+**Validation.** The World checks every report: finite numbers, a unit quaternion (within 1e-6), `simulation_time_ns == t_k`, and a jump only with `discontinuity = 1` (a pose change larger than `|v| Δt` plus a tolerance of `max(0.5 m, 3 |v| Δt)` without it is a jump). A violation is a `host_fault`, never a silent correction. The host checks its model's report the same way before it replies ([05a §5.1](05a-driver-host.md#51-calls)). Step 0 returns the initial state given at load.
 
 ### 3.3 `observe`
 

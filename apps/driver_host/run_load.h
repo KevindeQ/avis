@@ -9,6 +9,9 @@
 #include "driver_host/model/model.h"
 #include "driver_host/model/registry.h"
 #include "driver_host/run_executor.h"
+#include "driver_host/sample_receiver.h"
+#include "driver_host/scene_stream.h"
+#include "driver_host/step_output.h"
 #include "driver_host/tile_payload_cache.h"
 #include "driver_host/world_connection.h"
 #include "driver_host/zenoh_world_client.h"
@@ -22,6 +25,8 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 namespace avis::driver_host
@@ -33,6 +38,7 @@ namespace avis::driver_host
         model::debug_draw* debug = nullptr;
         model::signal_sink* signals = nullptr;
         model::event_sink* events = nullptr;
+        step_output* steps = nullptr; // what the others wrote, by step
     };
 
     struct load_environment
@@ -41,11 +47,12 @@ namespace avis::driver_host
         const model::model_registry* models = nullptr;
         output_interfaces output;
         tile_payload_cache* tiles = nullptr;
+        std::vector<std::string> enabled_layers;
         unsigned suggested_thread_count = 1; // for a model's own threads (05a §5.1)
         stdexec::inplace_stop_token stop; // ends a World request in progress
     };
 
-    // A run at step 0, the step executor's
+    // A run, the step executor's: at step 0 when loaded
     struct loaded_run
     {
         run_binding binding;
@@ -60,6 +67,15 @@ namespace avis::driver_host
         // In the setup's order
         std::vector<network::protocol::world_host::sensor_subscription> subscriptions;
         std::vector<network::protocol::world_host::subscribed_sensor> sensors;
+
+        std::unique_ptr<sample_receiver> samples;
+        std::optional<scene_stream> stream;
+
+        network::protocol::vehicle_state last_state; // the step's last advanced; the initial one before step 0
+        // What the last observe published, for a repeat (02a §3.5)
+        std::vector<stream_frame> published;
+        std::uint64_t published_step = 0;
+        std::uint64_t next_sequence = 0; // of the stream
 
         // The model goes before its context, and that before the client it asks the World through
         std::unique_ptr<zenoh_world_client> client;

@@ -2,10 +2,10 @@
 
 #include "world/scene_publisher.h"
 #include "world/step_faults.h"
-#include "world/vehicle_report.h"
 
 #include "avis/log.h"
 #include "avis/network/framing.h"
+#include "avis/network/protocol/world_host/vehicle_report.h"
 #include "avis/scene/assets/asset_cache.h"
 
 #include <algorithm>
@@ -879,14 +879,14 @@ namespace avis::world
                 {
                     const run_host& host = run->loaded.hosts[i];
                     const protocol::vehicle_state& report = step.advance_replies[i].vehicle_state;
-                    const report_expectation expected{
+                    const wh::report_expectation expected{
                         .step_index = request.step_index,
                         .simulation_time_ns = request.simulation_time_ns,
                         .delta_time_ns = request.delta_time_ns,
                         .previous =
                             request.step_index == 0 || !previous ? host.initial_state : previous->vehicles[i].state,
                     };
-                    if (auto violation = check_vehicle_report(report, expected))
+                    if (auto violation = wh::check_vehicle_report(report, expected))
                     {
                         fault(*run, control::step_status::host_fault, host.request.host_id, std::move(*violation));
                         return;

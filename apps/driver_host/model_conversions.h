@@ -12,8 +12,10 @@
 #include "avis/network/key_expressions.h"
 #include "avis/network/protocol/common_types.h"
 #include "avis/network/protocol/scene_stream.h"
+#include "avis/network/protocol/world_host/lockstep.h"
 #include "avis/network/protocol/world_host/privileged.h"
 #include "avis/network/protocol/world_host/registration.h"
+#include "avis/network/protocol/world_host/sensors.h"
 #include "avis/network/protocol/world_host/world_services.h"
 
 #include <optional>
@@ -29,6 +31,12 @@ namespace avis::driver_host
     // The orientation is normalised in double precision
     model::pose from_protocol(const network::protocol::pose& pose);
     model::vehicle_state from_protocol(const network::protocol::vehicle_state& state);
+
+    // What the host reports (02a §3.2), not checked: check_vehicle_report does
+    network::protocol::vehicle_state to_protocol(const model::vehicle_state& state);
+
+    model::contact from_protocol(const network::protocol::world_host::contact& contact) noexcept;
+    model::sensor_kind from_protocol(network::protocol::world_host::sensor_kind kind) noexcept;
 
     // A sensor as subscribed and as the World answered
     model::sensor_info to_sensor_info(

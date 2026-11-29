@@ -63,7 +63,8 @@ namespace avis::driver_host
               .output = { .belief = root->output_.get(),
                           .debug = root->output_.get(),
                           .signals = root->output_.get(),
-                          .events = root->output_.get() },
+                          .events = root->output_.get(),
+                          .steps = root->output_.get() },
               .tiles = root->tiles_.get(),
               .suggested_thread_count = static_cast<unsigned>(runtime::configuration().parallel.workers) });
         if (!executor)

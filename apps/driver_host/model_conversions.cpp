@@ -20,20 +20,6 @@ namespace avis::driver_host
         namespace protocol = network::protocol;
         namespace wh = network::protocol::world_host;
 
-        model::sensor_kind kind_of(const wh::sensor_kind kind) noexcept
-        {
-            switch (kind)
-            {
-            case wh::sensor_kind::camera:
-                return model::sensor_kind::camera;
-            case wh::sensor_kind::lidar:
-                return model::sensor_kind::lidar;
-            case wh::sensor_kind::gnss_imu:
-                return model::sensor_kind::gnss_imu;
-            }
-            return model::sensor_kind::camera;
-        }
-
         model::camera_calibration calibration_of(const wh::camera_calibration& calibration) noexcept
         {
             return { .model = calibration.model == wh::camera_model::mei ? model::camera_model::mei :
@@ -127,11 +113,57 @@ namespace avis::driver_host
                  .discontinuity = state.discontinuity };
     }
 
+    model::sensor_kind from_protocol(const wh::sensor_kind kind) noexcept
+    {
+        switch (kind)
+        {
+        case wh::sensor_kind::camera:
+            return model::sensor_kind::camera;
+        case wh::sensor_kind::lidar:
+            return model::sensor_kind::lidar;
+        case wh::sensor_kind::gnss_imu:
+            return model::sensor_kind::gnss_imu;
+        }
+        return model::sensor_kind::camera;
+    }
+
+    model::contact from_protocol(const wh::contact& contact) noexcept
+    {
+        model::contact_type type = model::contact_type::obstacle;
+        switch (contact.type)
+        {
+        case wh::contact_type::obstacle:
+            break;
+        case wh::contact_type::kerb:
+            type = model::contact_type::kerb;
+            break;
+        case wh::contact_type::actor:
+            type = model::contact_type::actor;
+            break;
+        case wh::contact_type::vehicle:
+            type = model::contact_type::vehicle;
+            break;
+        }
+        return { .other = contact.other, .type = type, .depth = contact.depth, .point = contact.point };
+    }
+
+    protocol::vehicle_state to_protocol(const model::vehicle_state& state)
+    {
+        return { .simulation_time_ns = state.time_ns,
+                 .pose = to_protocol(state.pose),
+                 .linear_velocity = state.linear_velocity,
+                 .angular_velocity = state.angular_velocity,
+                 .acceleration = state.acceleration,
+                 .speed = state.speed,
+                 .steering_angle = static_cast<float>(state.steering_angle),
+                 .discontinuity = state.discontinuity };
+    }
+
     model::sensor_info
         to_sensor_info(const wh::sensor_subscription& subscription, const wh::subscribed_sensor& effective)
     {
         return { .name = subscription.name,
-                 .kind = kind_of(subscription.kind),
+                 .kind = from_protocol(subscription.kind),
                  .model = subscription.model,
                  .binding = subscription.pose_binding == wh::pose_binding::world ? model::pose_binding::world :
                                                                                    model::pose_binding::vehicle,

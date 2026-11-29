@@ -90,8 +90,6 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	subscriptions.h
 	vehicle_registration.cpp
 	vehicle_registration.h
-	vehicle_report.cpp
-	vehicle_report.h
 	visibility.h
 	world_catalogue.cpp
 	world_catalogue.h

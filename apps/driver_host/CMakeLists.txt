@@ -33,8 +33,15 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	run_executor.h
 	run_load.cpp
 	run_load.h
+	sample_decoding.cpp
+	sample_decoding.h
+	sample_receiver.cpp
+	sample_receiver.h
+	scene_stream.cpp
+	scene_stream.h
 	step_executor.cpp
 	step_executor.h
+	step_output.h
 	tile_payload_cache.cpp
 	tile_payload_cache.h
 	world_connection.cpp

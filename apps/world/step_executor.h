@@ -8,7 +8,7 @@
 //   0. the active set around each vehicle's current pose (phase loading while a tile loads);
 //   1. the actors at t_k;
 //   2. advance k to every host (host_coordinator);
-//   3. each report checked (vehicle_report.h; a violation is host_fault), the vehicles placed, their contacts
+//   3. each report checked (network's vehicle_report.h; a violation is host_fault), the vehicles placed, their contacts
 //      (contact_stage), and state k composed: from here requests answer from k (composed_state.h);
 //   4. the lockstep samples at t_k (sensor_stage), published before observe;
 //   5. observe k to every host, with its sensor ranges and contacts;

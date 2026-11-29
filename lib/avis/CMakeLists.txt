@@ -124,6 +124,7 @@ target_sources(AVIS_LIB
 		network/message_buffer.cpp
 		network/protocol/scene_stream.cpp
 		network/protocol/world_host/sensor_payloads.cpp
+		network/protocol/world_host/vehicle_report.cpp
 		network/qoi.cpp
 		network/query.cpp
 		network/scout.cpp

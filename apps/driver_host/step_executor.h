@@ -2,8 +2,14 @@
 #define AVIS_DRIVER_HOST_STEP_EXECUTOR_H
 
 // The step executor (docs/design/05a-driver-host.md §5, §10.1): a long-running thread of the pool that owns the run. It
-// loads and unloads it, and every model call, creation and destruction included, happens on it. The phases come with
-// task 20.6; until then they're faults.
+// loads and unloads it, runs the phases of its steps, and every model call, creation and destruction included, happens
+// on it.
+//
+// advance k: the model moves the vehicle, and its report is checked (02a §3.2). observe k: the step's samples are
+// waited for and decoded, the model perceives and decides, and what it wrote is published before the completion. What
+// can't go on is a host_fault with the reason, and the service makes sure that only a load or an unload follows it. The
+// service also checks the order of the phases and keeps their replies; the executor keeps the stream messages of the
+// last observe for a repeat (02a §3.5).
 
 #include "application/work_queue.h"
 #include "driver_host/model/registry.h"
@@ -62,6 +68,17 @@ namespace avis::driver_host
 
         step_executor(network::session& session, step_executor_options options);
 
+        network::protocol::world_host::advance_reply
+            run_advance(const network::protocol::world_host::advance_request& request);
+        network::protocol::world_host::observe_reply
+            run_observe(const network::protocol::world_host::observe_request& request);
+        result<network::protocol::vehicle_state>
+            advance_model(const network::protocol::world_host::advance_request& request);
+        result<void> observe_model(
+            const network::protocol::world_host::observe_request& request, network::protocol::phase_timings& timings);
+        result<void> publish(std::uint64_t step, network::protocol::phase_timings& timings);
+
+        std::vector<std::string> enabled_layers() const;
         void begin(network::protocol::world_host::host_phase phase);
         void end();
 

@@ -8,6 +8,7 @@
 #include "driver_host/model/debug_draw.h"
 #include "driver_host/model/event_sink.h"
 #include "driver_host/model/signal_sink.h"
+#include "driver_host/step_output.h"
 
 namespace avis::driver_host
 {
@@ -15,7 +16,8 @@ namespace avis::driver_host
         public model::belief_writer,
         public model::debug_draw,
         public model::signal_sink,
-        public model::event_sink
+        public model::event_sink,
+        public step_output
     {
     public:
         model::entity_id vehicle() const override
@@ -52,6 +54,19 @@ namespace avis::driver_host
         void text(std::string_view, const Eigen::Vector3d&, std::string_view, const model::draw_style&) override {}
         void signal(std::string_view, double, std::string_view) override {}
         void event(std::string_view, std::string_view) override {}
+
+        void start_run(std::uint8_t, network::protocol::entity_id) override {}
+        void enable_layers(std::span<const std::string>) override {}
+
+        result<std::vector<stream_frame>> finish_step(std::uint64_t, std::uint64_t) override
+        {
+            return {};
+        }
+
+        std::vector<std::string> known_layers() const override
+        {
+            return {};
+        }
 
     private:
         model::entity_id last_ = 1;

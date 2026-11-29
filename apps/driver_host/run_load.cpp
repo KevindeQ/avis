@@ -5,6 +5,7 @@
 #include "avis/log.h"
 #include "avis/network/framing.h"
 #include "avis/network/key_expressions.h"
+#include "avis/network/protocol/world_host/world_services.h"
 #include "avis/simulation/parameter_schema.h"
 #include "avis/simulation/run_files_protocol.h"
 #include "avis/simulation/run_files_validation.h"
@@ -42,13 +43,14 @@ namespace avis::driver_host
                     .timestep_ns = request_.timestep_ns,
                     .step_count = request_.step_count,
                     .vehicle_entity = request_.vehicle_entity,
-                    .initial_state = request_.initial_state }) }
+                    .initial_state = request_.initial_state,
+                    .last_state = request_.initial_state }) }
             {}
 
             load_outcome run() &&
             {
                 if (!read_setup() || !find_model() || !check_parameters() || !create_model() || !reset_model() ||
-                    !register_vehicle() || !subscribe())
+                    !register_vehicle() || !subscribe() || !declare())
                 {
                     return { .reply = std::move(reply_) };
                 }
@@ -191,6 +193,8 @@ namespace avis::driver_host
             bool create_model()
             {
                 const output_interfaces& output = environment_.output;
+                output.steps->start_run(run_->host_index, run_->vehicle_entity);
+                output.steps->enable_layers(environment_.enabled_layers);
                 run_->client =
                     std::make_unique<zenoh_world_client>(run_->world, *environment_.tiles, run_->binding.host_id);
                 run_->context = std::make_unique<model::context>(
@@ -311,6 +315,38 @@ namespace avis::driver_host
                 }
                 run_->context->set_sensors(std::move(infos));
                 return true;
+            }
+
+            // The samples' subscribers and the stream's publishers, before the first step
+            bool declare()
+            {
+                network::session& session = *environment_.session;
+                auto samples = sample_receiver::start(session, run_->world.world_id(), run_->sensors);
+                if (!samples)
+                {
+                    return fail(
+                        load_status::load_failed,
+                        std::format("the sensors can't be received: {}", samples.error().message));
+                }
+                run_->samples = std::move(*samples);
+                auto stream = scene_stream::create(session, run_->binding);
+                if (!stream)
+                {
+                    return fail(
+                        load_status::load_failed,
+                        std::format("the scene stream can't be published: {}", stream.error().message));
+                }
+                run_->stream.emplace(std::move(*stream));
+                if (run_->sensors.empty())
+                {
+                    return true;
+                }
+                // A sample published before its subscriber's declaration reaches the World is lost. A request travels
+                // behind the declarations, so once it's answered they have arrived (02 §1). It isn't the model's, so
+                // it isn't counted.
+                const auto reply = run_->world.ask<wh::world_info_reply>(
+                    world_method::world_info, wh::world_info_request{ .prefix = { .host_id = run_->binding.host_id } });
+                return reply.has_value() || unanswered("world_info", reply.error());
             }
 
             void describe_run()

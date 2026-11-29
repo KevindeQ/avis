@@ -16,12 +16,12 @@
 #include "world/sensors/sensor_producer.h"
 #include "world/step_executor.h"
 #include "world/synthetic_world.h"
-#include "world/vehicle_report.h"
 #include "world/world_store.h"
 
 #include "avis/network/error.h"
 #include "avis/network/framing.h"
 #include "avis/network/protocol/world_host/sensor_payloads.h"
+#include "avis/network/protocol/world_host/vehicle_report.h"
 #include "avis/network/qoi.h"
 #include "avis/rhi/error.h"
 #include "avis/runtime.h"
@@ -294,6 +294,8 @@ namespace
 
 TEST_CASE("Vehicle reports are checked, never corrected", "[world][unit]")
 {
+    using network::protocol::world_host::check_vehicle_report;
+    using network::protocol::world_host::report_expectation;
     protocol::vehicle_state previous;
     previous.simulation_time_ns = dt_ns;
     previous.linear_velocity = { 10.0, 0.0, 0.0 };

@@ -1,4 +1,4 @@
-#include "world/vehicle_report.h"
+#include "avis/network/protocol/world_host/vehicle_report.h"
 
 #include <Eigen/Geometry>
 
@@ -6,7 +6,7 @@
 #include <cmath>
 #include <format>
 
-namespace avis::world
+namespace avis::network::protocol::world_host
 {
     namespace
     {
@@ -16,7 +16,7 @@ namespace avis::world
         }
 
         // The first field that isn't finite, or nullptr
-        const char* not_finite(const network::protocol::vehicle_state& s) noexcept
+        const char* not_finite(const protocol::vehicle_state& s) noexcept
         {
             if (!finite(s.pose.position))
             {
@@ -49,14 +49,14 @@ namespace avis::world
             return nullptr;
         }
 
-        double speed_of(const network::protocol::vehicle_state& s) noexcept
+        double speed_of(const protocol::vehicle_state& s) noexcept
         {
             return std::max(s.linear_velocity.norm(), std::abs(s.speed));
         }
     } // namespace
 
     std::optional<std::string>
-        check_vehicle_report(const network::protocol::vehicle_state& report, const report_expectation& expected)
+        check_vehicle_report(const protocol::vehicle_state& report, const report_expectation& expected)
     {
         if (const char* field = not_finite(report))
         {
@@ -107,4 +107,4 @@ namespace avis::world
         }
         return std::nullopt;
     }
-} // namespace avis::world
+} // namespace avis::network::protocol::world_host
