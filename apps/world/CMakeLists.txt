@@ -93,8 +93,6 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	vehicle_report.cpp
 	vehicle_report.h
 	visibility.h
-	work_queue.cpp
-	work_queue.h
 	world_catalogue.cpp
 	world_catalogue.h
 	world_configuration.cpp

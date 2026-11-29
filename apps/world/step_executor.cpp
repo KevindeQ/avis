@@ -184,7 +184,7 @@ namespace avis::world
     {
         std::unique_ptr<step_executor> executor{ new step_executor{
             tiles, residency, sensor_models, cache, wiring, std::move(options) } };
-        auto queue = work_queue::start(pool, "step executor");
+        auto queue = application::work_queue::start(pool, "step executor", "world");
         if (!queue)
         {
             return std::unexpected{ std::move(queue).error() };

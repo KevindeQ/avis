@@ -53,6 +53,15 @@ TEST_CASE("another process stops an application through its named event", "[appl
     CloseHandle(event);
 }
 
+TEST_CASE("the machine has a name and the binary an id", "[application][unit]")
+{
+    CHECK_FALSE(avis::application::computer_name().empty());
+    const std::string id = avis::application::build_id();
+    CHECK(id.size() > 8);
+    CHECK(id.find_first_not_of("0123456789abcdef") == std::string::npos);
+    CHECK(avis::application::build_id() == id);
+}
+
 TEST_CASE("the executable's directory is the tests'", "[application][unit]")
 {
     CHECK(std::filesystem::exists(executable_directory() / "avis_tests.exe"));

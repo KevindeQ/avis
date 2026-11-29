@@ -69,8 +69,8 @@ namespace avis::tests
             return wirings_;
         }
 
-        result<std::unique_ptr<world::host_channel>>
-            host_channel_for(const world::wired_run& run, std::size_t host_index, world::work_queue& timers) override;
+        result<std::unique_ptr<world::host_channel>> host_channel_for(
+            const world::wired_run& run, std::size_t host_index, application::work_queue& timers) override;
         result<std::unique_ptr<world::scene_sink>> scene_sink_for(const world::wired_run& run) override;
         result<std::unique_ptr<world::sample_sink>> sample_sink_for(const world::wired_run& run) override;
         result<std::unique_ptr<world::contact_stage>> contact_stage_for(const world::wired_run& run) override;

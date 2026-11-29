@@ -17,13 +17,13 @@
 //
 // Threads: the stages are called on the step executor's thread, one at a time.
 
+#include "application/work_queue.h"
 #include "world/composed_state.h"
 #include "world/host_channel.h"
 #include "world/run_loader.h"
 #include "world/scene_sink.h"
 #include "world/subscriptions.h"
 #include "world/vehicle_registration.h"
-#include "world/work_queue.h"
 
 #include "avis/error.h"
 #include "avis/network/message_buffer.h"
@@ -137,7 +137,7 @@ namespace avis::world
         virtual ~step_wiring() = default;
 
         virtual result<std::unique_ptr<host_channel>>
-            host_channel_for(const wired_run& run, std::size_t host_index, work_queue& timers) = 0;
+            host_channel_for(const wired_run& run, std::size_t host_index, application::work_queue& timers) = 0;
         virtual result<std::unique_ptr<scene_sink>> scene_sink_for(const wired_run& run) = 0;
         virtual result<std::unique_ptr<sample_sink>> sample_sink_for(const wired_run& run) = 0;
 

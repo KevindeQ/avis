@@ -7,6 +7,10 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	command_line.h
 	driver_host_configuration.cpp
 	driver_host_configuration.h
+	driver_host_root.cpp
+	driver_host_root.h
+	host_service.cpp
+	host_service.h
 	model/belief_writer.h
 	model/context.h
 	model/debug_draw.h
@@ -22,7 +26,8 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	model/signal_sink.h
 	model/types.cpp
 	model/types.h
-	model/world_services.h)
+	model/world_services.h
+	run_executor.h)
 
 target_compile_features(AVIS_DRIVER_HOST_COMPONENTS PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
 set_target_properties(AVIS_DRIVER_HOST_COMPONENTS
@@ -31,6 +36,8 @@ set_target_properties(AVIS_DRIVER_HOST_COMPONENTS
 		CXX_EXTENSIONS OFF
 		AUTOMOC OFF)
 target_include_directories(AVIS_DRIVER_HOST_COMPONENTS PUBLIC "${AVIS_SRC_DIR}/apps")
+# describe's host_version (02 §5.3)
+target_compile_definitions(AVIS_DRIVER_HOST_COMPONENTS PRIVATE AVIS_DRIVER_HOST_VERSION="${PACKAGE_VERSION}")
 target_link_libraries(AVIS_DRIVER_HOST_COMPONENTS
 	PUBLIC
 		AVIS_APPLICATION

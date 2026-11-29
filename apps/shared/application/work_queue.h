@@ -1,12 +1,12 @@
-#ifndef AVIS_WORLD_WORK_QUEUE_H
-#define AVIS_WORLD_WORK_QUEUE_H
+#ifndef AVIS_SHARED_APPLICATION_WORK_QUEUE_H
+#define AVIS_SHARED_APPLICATION_WORK_QUEUE_H
 
-// A serial queue on one long-running thread of the runtime's pool (docs/design/05-world.md §2.1): the service thread,
-// and later the step executor's and the request threads. Work runs in the order it's posted; timed work (post_after)
-// runs once its time has come, before later untimed work. Timed work is for wall-clock duties only (heartbeats,
-// timeouts), never for simulation logic (03 §6).
+// A serial queue on one long-running thread of the runtime's pool (docs/design/05-world.md §2.1, 05a §10.1): the
+// service threads and the step executors of the World and the Driver Host. Work runs in the order it's posted; timed
+// work (post_after) runs once its time has come, before later untimed work. Timed work is for wall-clock duties only
+// (heartbeats, timeouts), never for simulation logic (03 §6).
 //
-// An exception thrown by work is logged on the "world" logger and dropped; the queue goes on.
+// An exception thrown by work is logged on the queue's logger and dropped; the queue goes on.
 
 #include "avis/error.h"
 #include "avis/threading/thread_handle.h"
@@ -25,7 +25,7 @@
 #include <string_view>
 #include <thread>
 
-namespace avis::world
+namespace avis::application
 {
     class work_queue
     {
@@ -33,9 +33,10 @@ namespace avis::world
         using clock = std::chrono::steady_clock;
         using work = std::move_only_function<void()>;
 
-        // Starts the queue's thread on `pool` under `name`. Fails with the pool's errors (pool_exhausted,
-        // pool_stopping).
-        static result<std::unique_ptr<work_queue>> start(threading::thread_pool& pool, std::string_view name);
+        // Starts the queue's thread on `pool` under `name`; `logger` names the logger for work that throws. Fails with
+        // the pool's errors (pool_exhausted, pool_stopping).
+        static result<std::unique_ptr<work_queue>>
+            start(threading::thread_pool& pool, std::string_view name, std::string_view logger);
 
         // Stops: the work running finishes, queued and timed work is dropped, and the thread is joined
         ~work_queue();
@@ -60,11 +61,12 @@ namespace avis::world
         void stop();
 
     private:
-        explicit work_queue(std::string name);
+        work_queue(std::string name, std::string logger);
 
         void loop(const std::stop_token& stop);
 
         std::string name_;
+        std::string logger_;
         mutable std::mutex mutex_;
         std::condition_variable_any wake_;
         std::deque<work> ready_;
@@ -76,6 +78,6 @@ namespace avis::world
         std::thread::id thread_id_;
         threading::thread_handle thread_;
     };
-} // namespace avis::world
+} // namespace avis::application
 
 #endif

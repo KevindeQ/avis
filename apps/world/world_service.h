@@ -16,8 +16,8 @@
 // the executor's completions only post to it. state(), bound_session() and hosts_changed() may be called from any
 // thread.
 
+#include "application/work_queue.h"
 #include "world/run_executor.h"
-#include "world/work_queue.h"
 
 #include "avis/error.h"
 #include "avis/network/protocol/diagnostics.h"

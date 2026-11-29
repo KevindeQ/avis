@@ -76,7 +76,7 @@ namespace avis::world
             std::uint64_t timer = 0;
         };
 
-        core(network::session& s, work_queue& t, zenoh_host_channel_options o) :
+        core(network::session& s, application::work_queue& t, zenoh_host_channel_options o) :
             session{ &s },
             timers{ &t },
             options{ std::move(o) },
@@ -84,7 +84,7 @@ namespace avis::world
         {}
 
         network::session* session;
-        work_queue* timers;
+        application::work_queue* timers;
         zenoh_host_channel_options options;
         std::string advance_key;
         std::string observe_key;
@@ -448,8 +448,8 @@ namespace avis::world
         }
     };
 
-    result<std::unique_ptr<zenoh_host_channel>>
-        zenoh_host_channel::create(network::session& session, work_queue& timers, zenoh_host_channel_options options)
+    result<std::unique_ptr<zenoh_host_channel>> zenoh_host_channel::create(
+        network::session& session, application::work_queue& timers, zenoh_host_channel_options options)
     {
         const std::string session_id = options.session_id;
         const std::string host_id = options.host_id;

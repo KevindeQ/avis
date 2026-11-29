@@ -91,7 +91,7 @@ namespace avis::tests
     }
 
     result<std::unique_ptr<world::host_channel>> fake_step_wiring::host_channel_for(
-        const world::wired_run& run, const std::size_t host_index, world::work_queue& /*timers*/)
+        const world::wired_run& run, const std::size_t host_index, application::work_queue& /*timers*/)
     {
         if (host_index == 0)
         {

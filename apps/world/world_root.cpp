@@ -1,5 +1,6 @@
 #include "world/world_root.h"
 
+#include "application/executable.h"
 #include "shader_loading/shader_directory_loading.h"
 #include "world/contacts.h"
 #include "world/sensors/acceleration_scene.h"
@@ -62,8 +63,8 @@ namespace avis::world
                 host_timeout_{ host_timeout }
             {}
 
-            result<std::unique_ptr<host_channel>>
-                host_channel_for(const wired_run& run, const std::size_t host_index, work_queue& timers) override
+            result<std::unique_ptr<host_channel>> host_channel_for(
+                const wired_run& run, const std::size_t host_index, application::work_queue& timers) override
             {
                 const network::protocol::world::load_host& host = run.hosts[host_index].host->request;
                 auto channel = zenoh_host_channel::create(
@@ -147,19 +148,6 @@ namespace avis::world
 #ifndef AVIS_WORLD_VERSION
 #    define AVIS_WORLD_VERSION "unknown"
 #endif
-
-        // The machine's name, for describe (02 §5.2)
-        std::string computer_name()
-        {
-            wchar_t name[256]{};
-            DWORD length = static_cast<DWORD>(std::size(name));
-            if (!GetComputerNameExW(ComputerNameDnsHostname, name, &length))
-            {
-                return {};
-            }
-            const std::u8string text = std::filesystem::path{ std::wstring_view{ name, length } }.u8string();
-            return std::string{ reinterpret_cast<const char*>(text.data()), text.size() };
-        }
 
         std::string lowercase(std::string_view text)
         {
@@ -460,7 +448,7 @@ namespace avis::world
         world_description description{
             .world_id = configuration.world_id,
             .world_version = AVIS_WORLD_VERSION,
-            .host_name = computer_name(),
+            .host_name = application::computer_name(),
             .worlds = std::move(worlds.catalogue),
             .sensor_models = root->sensor_models_.catalogue(),
             .world_services = world_service_names(),

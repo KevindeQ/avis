@@ -1,7 +1,9 @@
 #include "application/executable.h"
 
+#include <cstddef>
 #include <cstdio>
 #include <format>
+#include <iterator>
 
 #ifndef NOMINMAX
 #    define NOMINMAX
@@ -30,6 +32,25 @@ namespace avis::application
             }
             path.resize(path.size() * 2);
         }
+    }
+
+    std::string computer_name()
+    {
+        wchar_t name[256]{};
+        DWORD length = static_cast<DWORD>(std::size(name));
+        if (!GetComputerNameExW(ComputerNameDnsHostname, name, &length))
+        {
+            return {};
+        }
+        return utf8(std::filesystem::path{ std::wstring_view{ name, length } });
+    }
+
+    std::string build_id()
+    {
+        const auto* const base = reinterpret_cast<const std::byte*>(GetModuleHandleW(nullptr));
+        const auto* const dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto* const nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+        return std::format("{:08x}{:x}", nt->FileHeader.TimeDateStamp, nt->OptionalHeader.SizeOfImage);
     }
 
     std::string utf8(const std::filesystem::path& path)

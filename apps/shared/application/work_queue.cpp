@@ -1,4 +1,4 @@
-#include "world/work_queue.h"
+#include "application/work_queue.h"
 
 #include "avis/log.h"
 
@@ -6,11 +6,12 @@
 #include <future>
 #include <utility>
 
-namespace avis::world
+namespace avis::application
 {
-    result<std::unique_ptr<work_queue>> work_queue::start(threading::thread_pool& pool, const std::string_view name)
+    result<std::unique_ptr<work_queue>>
+        work_queue::start(threading::thread_pool& pool, const std::string_view name, const std::string_view logger)
     {
-        std::unique_ptr<work_queue> queue{ new work_queue{ std::string{ name } } };
+        std::unique_ptr<work_queue> queue{ new work_queue{ std::string{ name }, std::string{ logger } } };
         work_queue* const self = queue.get();
         auto thread = pool.start(name, [self](const std::stop_token stop) { self->loop(stop); });
         if (!thread)
@@ -21,7 +22,10 @@ namespace avis::world
         return queue;
     }
 
-    work_queue::work_queue(std::string name) : name_{ std::move(name) } {}
+    work_queue::work_queue(std::string name, std::string logger) :
+        name_{ std::move(name) },
+        logger_{ std::move(logger) }
+    {}
 
     work_queue::~work_queue()
     {
@@ -169,14 +173,14 @@ namespace avis::world
             }
             catch (const std::exception& exception)
             {
-                log::get("world")->error("{}: work failed: {}", name_, exception.what());
+                log::get(logger_)->error("{}: work failed: {}", name_, exception.what());
             }
             catch (...)
             {
-                log::get("world")->error("{}: work failed with an unknown exception", name_);
+                log::get(logger_)->error("{}: work failed with an unknown exception", name_);
             }
             item = nullptr;
             lock.lock();
         }
     }
-} // namespace avis::world
+} // namespace avis::application

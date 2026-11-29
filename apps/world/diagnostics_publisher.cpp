@@ -112,7 +112,7 @@ namespace avis::world
         network::session& session, threading::thread_pool& pool, diagnostics_options options)
     {
         std::unique_ptr<diagnostics_publisher> publisher{ new diagnostics_publisher{ session, std::move(options) } };
-        auto queue = work_queue::start(pool, "world-diagnostics");
+        auto queue = application::work_queue::start(pool, "world-diagnostics", "world");
         if (!queue)
         {
             return std::unexpected{ std::move(queue).error() };

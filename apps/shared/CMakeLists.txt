@@ -16,7 +16,7 @@ add_library(AVIS_SHADER_LOADING STATIC
 	shader_loading/shader_manifest_parser.h)
 
 # What the headless applications' processes share (the World, the Driver Host): the command line, the configuration's
-# common sections, the crash handler and the stop signal
+# common sections, the crash handler, the stop signal, and their services' queues
 add_library(AVIS_APPLICATION STATIC
 	application/command_line.cpp
 	application/command_line.h
@@ -26,8 +26,11 @@ add_library(AVIS_APPLICATION STATIC
 	application/crash_handler.h
 	application/executable.cpp
 	application/executable.h
+	application/service_support.h
 	application/stop_signal.cpp
-	application/stop_signal.h)
+	application/stop_signal.h
+	application/work_queue.cpp
+	application/work_queue.h)
 
 foreach(shared_library IN ITEMS AVIS_YAML_READING AVIS_SHADER_LOADING AVIS_APPLICATION)
 	target_compile_features(${shared_library} PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})

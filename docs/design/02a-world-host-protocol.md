@@ -149,6 +149,13 @@ stateDiagram-v2
 
 The rules of [02 §7.1](02-communication.md#71-world-state-machine) carry over: requests that arrive while a phase runs are deferred until it finishes, `describe` is answered in every state, and a host whose World's liveliness disappears unloads its run. In `faulted` the host answers a repeat of the failed phase with its cached fault reply and any other step with `out_of_order`; only `load` (restart at step 0), `unload` or a disconnect leave it.
 
+In detail:
+- `load`, `unload`, `disconnect` and the Workbench's or the World's loss are deferred while a load, a phase or an unload runs, and applied in order. `advance` and `observe` never are: a repeat of the phase in progress is held, anything else is answered at once (§3.5). `layers` is answered at once in every bound state.
+- The cached replies are those of the current step: `advance k + 1` drops step `k`'s. A repeat that arrives while the other phase of its step runs, or in `faulted`, gets its cached reply without re-publishing.
+- `unload` runs on the step executor, since it destroys the model, so it may take a while; the state stays the run's meanwhile, and phases are `out_of_order`. It sends no `host_status`.
+- The World's liveliness is watched from the start of `load`, so a World lost during the load unloads the run right after it.
+- A request that doesn't decode is answered with `host_fault` and changes no state.
+
 ## 4. Sensors
 
 ### 4.1 Sensor kinds (the fixed set)

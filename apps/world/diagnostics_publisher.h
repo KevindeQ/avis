@@ -10,7 +10,7 @@
 // pool thread), which also reads the telemetry; records logged there aren't published, so publishing can't feed
 // itself. bind, unbind, step_started and step_ended are the service's.
 
-#include "world/work_queue.h"
+#include "application/work_queue.h"
 #include "world/world_service.h"
 
 #include "avis/error.h"
@@ -76,7 +76,7 @@ namespace avis::world
         std::uint64_t log_sequence_ = 0;
         std::uint64_t telemetry_sequence_ = 0;
         std::optional<std::uint64_t> telemetry_timer_;
-        std::unique_ptr<work_queue> queue_; // stopped first
+        std::unique_ptr<application::work_queue> queue_; // stopped first
     };
 } // namespace avis::world
 

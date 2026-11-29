@@ -16,8 +16,8 @@
 // on `timers`; the state is under one mutex and no completion runs under it. Destruction cancels the queries and
 // waits for them; `timers` must outlive the channel.
 
+#include "application/work_queue.h"
 #include "world/host_channel.h"
-#include "world/work_queue.h"
 
 #include "avis/error.h"
 #include "avis/network/session.h"
@@ -45,7 +45,7 @@ namespace avis::world
         // Declares the subscribers and the watch. Fails with invalid_key_expression for ids that make no key, and
         // the session's declaration errors.
         static result<std::unique_ptr<zenoh_host_channel>>
-            create(network::session& session, work_queue& timers, zenoh_host_channel_options options);
+            create(network::session& session, application::work_queue& timers, zenoh_host_channel_options options);
 
         ~zenoh_host_channel() override;
 

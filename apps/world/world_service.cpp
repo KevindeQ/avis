@@ -1,7 +1,8 @@
 #include "world/world_service.h"
 
+#include "application/service_support.h"
+
 #include "avis/log.h"
-#include "avis/network/framing.h"
 #include "avis/network/key_expressions.h"
 #include "avis/network/protocol/world_host/registration.h"
 
@@ -29,32 +30,13 @@ namespace avis::world
                                                                        .congestion =
                                                                            network::congestion_control::drop };
 
-        template<typename T>
-        std::optional<T> decode(const std::span<const std::byte> frame)
-        {
-            auto decoded = network::decode_message<T>(frame);
-            if (!decoded)
-            {
-                return std::nullopt;
-            }
-            return std::move(decoded->second);
-        }
+        using application::completion_gate;
+        using application::decode_request;
 
-        // Answers `query` with `message`; a failed reply (the querier gone) is logged, not an error of the World
         template<typename T>
         void answer(incoming_query& query, const T& message, const std::uint64_t sequence = 0)
         {
-            auto frame = network::encode_message(sequence, message);
-            if (!frame)
-            {
-                log::get("world")->error("couldn't encode the reply on {}: {}", query.key(), frame.error().message);
-                (void)query.reply_error(network::message_buffer{});
-                return;
-            }
-            if (auto replied = query.reply(std::move(*frame)); !replied)
-            {
-                log::get("world")->debug("the reply on {} wasn't sent: {}", query.key(), replied.error().message);
-            }
+            application::answer(*log::get("world"), query, message, sequence);
         }
 
         std::string_view state_name(const state_kind state) noexcept
@@ -111,22 +93,6 @@ namespace avis::world
         {
             return { .step_index = step, .status = status };
         }
-
-        // Where the executor's completions go: the service thread while the service lives, nowhere after
-        struct completion_gate
-        {
-            std::mutex mutex;
-            work_queue* queue = nullptr;
-
-            void post(work_queue::work item)
-            {
-                const std::scoped_lock lock{ mutex };
-                if (queue != nullptr)
-                {
-                    queue->post(std::move(item));
-                }
-            }
-        };
     } // namespace
 
     struct world_service::impl
@@ -146,7 +112,7 @@ namespace avis::world
         run_executor& executor;
         const world_description description;
         const world_service_options options;
-        std::unique_ptr<work_queue> queue;
+        std::unique_ptr<application::work_queue> queue;
         std::shared_ptr<completion_gate> gate = std::make_shared<completion_gate>();
         std::shared_ptr<spdlog::logger> log = log::get("world");
 
@@ -180,7 +146,7 @@ namespace avis::world
         std::uint64_t operation_step = 0; // the step executed, resumed or replayed; 0 for a load
         std::optional<incoming_query> operation_query;
         std::vector<incoming_query> held; // retries of the step in progress
-        std::deque<work_queue::work> deferred;
+        std::deque<application::work_queue::work> deferred;
         std::optional<std::uint64_t> beat_id;
         bool stopping = false;
 
@@ -376,7 +342,7 @@ namespace avis::world
 
         void on_connect(incoming_query query)
         {
-            const auto request = decode<control::connect_request>(query.payload());
+            const auto request = decode_request<control::connect_request>(query.payload());
             if (!request)
             {
                 (void)query.reply_error(network::message_buffer{});
@@ -566,7 +532,7 @@ namespace avis::world
             {
                 return;
             }
-            auto request = decode<control::load_request>(query.payload());
+            auto request = decode_request<control::load_request>(query.payload());
             if (!request)
             {
                 answer(
@@ -636,7 +602,7 @@ namespace avis::world
             {
                 return;
             }
-            auto request = decode<wh::register_vehicle_request>(query.payload());
+            auto request = decode_request<wh::register_vehicle_request>(query.payload());
             std::string closed = request ? registration_closed() : "the register_vehicle request doesn't decode";
             if (!closed.empty())
             {
@@ -660,7 +626,7 @@ namespace avis::world
             {
                 return;
             }
-            auto request = decode<wh::subscribe_request>(query.payload());
+            auto request = decode_request<wh::subscribe_request>(query.payload());
             std::string closed = request ? registration_closed() : "the subscribe request doesn't decode";
             if (!closed.empty())
             {
@@ -696,7 +662,7 @@ namespace avis::world
 
         void on_step(incoming_query query)
         {
-            const auto request = decode<control::step_request>(query.payload());
+            const auto request = decode_request<control::step_request>(query.payload());
             if (!request)
             {
                 answer(query, step_status_only(0, control::step_status::data_error));
@@ -866,7 +832,7 @@ namespace avis::world
         world_service_options options)
     {
         auto state = std::make_unique<impl>(session, executor, std::move(description), std::move(options));
-        auto queue = work_queue::start(pool, "world-service");
+        auto queue = application::work_queue::start(pool, "world-service", "world");
         if (!queue)
         {
             return std::unexpected{ std::move(queue).error() };

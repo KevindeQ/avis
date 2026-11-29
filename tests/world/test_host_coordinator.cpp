@@ -4,6 +4,7 @@
 // alive; a host in debug mode never times out. First on fake_host_channel and the inactivity rule on a clock the test
 // sets, then over loopback with task 13.13's fake host and zenoh_host_channel, with short timeouts.
 
+#include "application/work_queue.h"
 #include "helpers/fake_host.h"
 #include "helpers/fake_support.h"
 #include "helpers/network_fixture.h"
@@ -11,7 +12,6 @@
 #include "world/fake_host_channel.h"
 #include "world/host_channel.h"
 #include "world/host_coordinator.h"
-#include "world/work_queue.h"
 #include "world/zenoh_host_channel.h"
 
 #include "avis/network/key_expressions.h"
@@ -294,7 +294,7 @@ TEST_CASE_METHOD(
 {
     // The channels' inactivity checks are a work_queue's timed work: an idle queue must wake for it, and a later post
     // with an earlier time must run first
-    auto queue = work_queue::start(avis::runtime::thread_pool(), "timers");
+    auto queue = application::work_queue::start(avis::runtime::thread_pool(), "timers", "world");
     REQUIRE(queue.has_value());
     std::mutex mutex;
     std::vector<int> order;
@@ -335,7 +335,7 @@ namespace
         lockstep_fixture() : network_fixture{ loopback_runtime() }
         {
             open_sessions(1, 2);
-            auto timers = work_queue::start(avis::runtime::thread_pool(), "host timers");
+            auto timers = application::work_queue::start(avis::runtime::thread_pool(), "host timers", "world");
             REQUIRE(timers.has_value());
             timers_ = std::move(*timers);
             session_id_ = keys::generate_session_id();
@@ -433,7 +433,7 @@ namespace
             return std::move(*declared);
         }
 
-        std::unique_ptr<work_queue> timers_;
+        std::unique_ptr<application::work_queue> timers_;
         std::string session_id_;
         std::optional<network::liveliness_token> presence_;
         std::optional<network::liveliness_token> world_presence_;

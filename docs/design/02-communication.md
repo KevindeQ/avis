@@ -239,7 +239,7 @@ The Workbench reads no sensor recordings and no world asset packs. Scenario edit
 | Field | Type | Notes |
 |---|---|---|
 | `host_id` | string | |
-| `host_version`, `host_name`, `build_id` | string | `build_id` identifies the binary, shown in the host panel |
+| `host_version`, `host_name`, `build_id` | string | `build_id` identifies the binary (its PE time stamp and image size in hexadecimal, as symbol servers name binaries), shown in the host panel |
 | `protocol_major/minor` | u16, u16 | Workbench ↔ host |
 | `world_host_api_major/minor` | u16, u16 | The Workbench binds a host only to a World with the same major |
 | `binding` | enum + string | `unbound` or `bound` with the session id |
@@ -249,7 +249,7 @@ The Workbench reads no sensor recordings and no world asset packs. Scenario edit
 ### 5.4 `connect` / `disconnect`
 - **`connect` request**: `protocol_major/minor`, `workbench_version`, `session_id`; for a host also `as_host_id`, the scenario's id for it.
 - **`connect` reply**: `status (ok | busy | version_mismatch)`, the World's or host's id. On `ok` it declares the session-scoped queryables and publishers (a host also its session liveliness token, `avis/{session}/host/{host_id}` under its scenario id) and watches `avis/{session}/workbench`.
-- **A host's identity in a session** is the scenario's id (`as_host_id`, A-96). The host declares its session-scoped keys under it, and the World, the scene stream, seeds, plots, layers and markers all use it. The process's own `host_id` (`driver_host.yaml`, `--host-id`) names it only for discovery: its liveliness token and its `describe` and `connect` keys. So any Driver Host can take any scenario slot, and a run's results don't depend on which machine ran it. The slot is fixed while the host is bound: to change it, the Workbench disconnects and reconnects the host ([12 §6.2](12-workbench.md#62-connecting-a-world-and-hosts)).
+- **A host's identity in a session** is the scenario's id (`as_host_id`, A-96). The host declares its session-scoped keys under it, and the World, the scene stream, seeds, plots, layers and markers all use it. The process's own `host_id` (`driver_host.yaml`, `--host-id`) names it only for discovery: its liveliness token and its `describe` and `connect` keys. So any Driver Host can take any scenario slot, and a run's results don't depend on which machine ran it. The slot is fixed while the host is bound: a `connect` with another `as_host_id` is `busy`, also from the same session, with the id the host has. To change it, the Workbench disconnects and reconnects the host ([12 §6.2](12-workbench.md#62-connecting-a-world-and-hosts)).
 - **`disconnect` request**: empty. **Reply**: `status (ok | failed)` with a `message` (the `reply_status` that `disconnect`, `unload` and `layers` share). Any run is unloaded and the process returns to `unbound`. A request in the wrong state isn't an error for any of the three: `unload` while nothing is loaded is an `ok` no-op (§7.1).
 - The Workbench refuses a peer with a different `protocol_major`, and a host whose `world_host_api_major` differs from the World's.
 

@@ -233,7 +233,9 @@ avis_driver_host.exe [--configuration driver_host.yaml] [--host-id <id>]
 |---|---|
 | Main | Startup and shutdown |
 | Zenoh threads | Receive queries and samples |
-| Service thread (pool, long-running) | State machine, Workbench queries, `host_status` heartbeat |
-| Step executor (pool, long-running) | All model calls, World requests, belief publishing |
+| Service thread (pool, long-running) | State machine, every query of the Workbench and the World ([02a §3.6](02a-world-host-protocol.md#36-host-state-machine)), `host_status` heartbeat |
+| Step executor (pool, long-running) | All model calls (a model's creation and destruction too), World requests, belief publishing |
 | Parallel workers (runtime's pool) | Sample decoding (QOI), belief serialisation |
 | Model threads (optional, owned by the model) | §5.1 |
+
+`driver_host_root` creates the session, the step executor and the service, and is the only place that knows their types. `host_service` holds the state machine, the binding and the cached replies, and no run logic: it asks a `run_executor` (`run_executor.h`) to load, advance, observe, replay (re-publish) and unload, one at a time, each with a completion. It stops in the reverse order: the service first, so the host disappears, then the executor with its model, then the session.

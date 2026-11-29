@@ -25,6 +25,7 @@
 // caller's (the service's), never while an operation runs; unload runs on the executor's thread and waits. A mutex
 // guards the run for progress(), hosts_ready() and summary(); current_state() reads without a lock.
 
+#include "application/work_queue.h"
 #include "world/composed_state.h"
 #include "world/host_coordinator.h"
 #include "world/record_hashes.h"
@@ -37,7 +38,6 @@
 #include "world/subscriptions.h"
 #include "world/tile_source.h"
 #include "world/vehicle_registration.h"
-#include "world/work_queue.h"
 #include "world/world_catalogue.h"
 
 #include "avis/error.h"
@@ -264,7 +264,7 @@ namespace avis::world
         scene::asset_cache& cache_;
         step_wiring& wiring_;
         const step_executor_options options_;
-        std::unique_ptr<work_queue> queue_;
+        std::unique_ptr<application::work_queue> queue_;
         composed_states states_;
         std::atomic<std::shared_ptr<const run_view>> view_;
         request_journal journal_;

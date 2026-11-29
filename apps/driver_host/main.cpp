@@ -1,7 +1,6 @@
 // The Driver Host application (docs/design/05a-driver-host.md): a headless console process that runs one driving model
 // and owns its vehicle's pose. main() reads the command line and driver_host.yaml, installs the crash handler, starts
-// avis::runtime with console and file logging, and waits for Ctrl+C or a stop event. The service, and with it the
-// Zenoh session, is task 20.3's.
+// avis::runtime with console and file logging, creates driver_host_root, and waits for Ctrl+C or a stop event.
 //
 // Exit codes: 0 after a requested stop, 1 for a startup error, 2 for a command-line error.
 
@@ -10,6 +9,7 @@
 #include "application/stop_signal.h"
 #include "driver_host/command_line.h"
 #include "driver_host/driver_host_configuration.h"
+#include "driver_host/driver_host_root.h"
 
 #include "avis/io/error.h"
 #include "avis/log.h"
@@ -138,10 +138,23 @@ int wmain(const int argc, wchar_t* argv[])
         log->warn("--record-hashes isn't implemented yet: no hashes are written (task 20.12)");
     }
 
+    // The session, the executor and the service (05a §10)
+    auto root = driver_host::driver_host_root::create(configuration);
+    if (!root)
+    {
+        log->critical("startup failed: {}", root.error().message);
+        if (!configuration.runtime.logging.console)
+        {
+            application::print_error(program, root.error().message);
+        }
+        return 1;
+    }
+
     log->info("Driver Host '{}' running; Ctrl+C stops it", configuration.host_id);
     stop->wait();
 
     log->info("Driver Host '{}' stopping", configuration.host_id);
+    root->reset();
     runtime.reset();
     return 0;
 }
