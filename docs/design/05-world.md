@@ -53,6 +53,9 @@ apps/world/
   requests/                   # world_info, ground, route, world_geometry, tile, ideal_objects, capture, asset
   world_state.{h,cpp}         # entities per step (§9)
   scene_publisher.{h,cpp}     # diff → scene stream, stream sequence, retry cache
+  step_faults.{h,cpp}         # which status a failure ends its step with (§11)
+  record_hashes.{h,cpp}       # --record-hashes (§13)
+  diagnostics_publisher.{h,cpp} # logs and telemetry (§14)
 ```
 
 ### 2.1 Threads
@@ -63,12 +66,13 @@ apps/world/
 | Zenoh threads | Receive queries and samples, forward them to the service queue or the request handlers |
 | Service thread (pool, long-running) | State machine, control replies, `world_status` heartbeat every 500 ms while loading or stepping ([02 §5.11](02-communication.md#511-world_status-pubsub-best-effort)) |
 | Step executor (pool, long-running) | Runs exactly one step at a time (§3). Sensor dispatch and contact checks happen here. |
+| Diagnostics (pool, long-running) | Publishes the logs and the telemetry (§14) |
 | Request threads (pool, long-running, 2 by default) | Answer world services and privileged requests from the latest composed state (§3.1); static requests run in parallel, `ideal_objects` serialised per host in request-index order |
 | GPU completion thread (pool, long-running) | `graphics::gpu_completion_thread`: drives the RHI's completions for headless use ([09 §5.2](09-rhi.md#52-driving-completions)) |
 | IO threads (pool, long-running) | Async tile reads for prefetch ([07](07-io-layer.md)) |
 | Parallel workers (runtime's `exec::static_thread_pool`) | BVH builds, acceleration-structure inputs, QOI encoding, per-host fan-out ([15](15-parallel-scheduler.md)) |
 
-All threads except Main and Zenoh's are long-running threads on the default thread pool ([06](06-thread-pool.md)). Shutdown stops them in the order service → request threads → step executor → IO threads (the handlers read the executor's run, and a capture waits for its thread), then waits for the GPU to go idle and stops the GPU completion thread last, in line with the reverse-order rule of [01 §8](01-system-architecture.md#8-startup-and-shutdown).
+All threads except Main and Zenoh's are long-running threads on the default thread pool ([06](06-thread-pool.md)). Shutdown stops them in the order service → diagnostics → request threads → step executor → IO threads (the handlers read the executor's run, and a capture waits for its thread), then waits for the GPU to go idle and stops the GPU completion thread last, in line with the reverse-order rule of [01 §8](01-system-architecture.md#8-startup-and-shutdown).
 
 ### 2.2 Components and dependencies
 
@@ -102,7 +106,7 @@ flowchart TB
 | `privilege_gate` | Refuses switched-off privileged requests and emits `privileged_use` markers | A decorator around the privileged handlers | The privilege policy is in one place, not in every handler |
 | `ray_caster` | `cast(rays, filter) → hits` and `overlap(mesh, filter)` on the CPU BVH, with the fixed tie-break | `bvh_ray_caster` | `ground`, contacts and occlusion share one narrow interface (interface segregation) |
 | `tile_source` / `tile_residency` | Read access to tiles, loading a missing one for a read (`ground` outside the active set) / making the active set and far ring resident | Both implemented by `world_store`; consumers get only `tile_source` | Readers can't change the active set or far ring (interface segregation) |
-| `composed_state_view` | Immutable state `k−1` or `k` (§3.1) | A `composed_state` snapshot per step, shared as `shared_ptr<const composed_state>` and swapped atomically | Request threads read without locks and can't mutate the simulation |
+| `composed_state_view` (the type is `composed_state`, always behind a pointer to const) | Immutable state `k−1` or `k` (§3.1) | A `composed_state` snapshot per step, shared as `shared_ptr<const composed_state>` and swapped atomically | Request threads read without locks and can't mutate the simulation |
 | `run_access` | What a request sees of the run: an immutable `run_view` (the loaded run, the registrations, `R`), the latest composed state, and one-shot captures | `step_executor`; fakes for tests | A handler keeps what it answers from, past an unload, without locks |
 | `request_journal` | What the requests add to a step: `privileged_use` markers and `ideal_objects` records, taken when the step's stream is published | One class, the step executor's | Both lie in the step's range, in host and request order |
 | `capture_stage` | One capture against the committed state ([02a §9](02a-world-host-protocol.md#9-capture)) | `sensor_capturer` (`sensors/`) | Shares the sensor stage's GPU scene; runs on the step executor's thread, between two stages |
@@ -176,7 +180,7 @@ Bottom-level structures per resident tile (built once at load), per actor box sh
 
 ### 6.1 Actors
 - **Recorded actors** move along their tracks: position interpolated linearly, orientation with slerp, at `t_k`; never snapped to the mesh (D-225). They exist from their first to their last track sample and disappear after it. They don't react to hosted vehicles.
-- **Stationary actors** keep their one recorded pose. The world setup keeps them (default), leaves them out, or replaces them ([04 §2.3](04-scenario-and-dataset.md#23-world-setup)).
+- **Stationary actors**, as the pack marks them (its builder's rule: under 1 m of travel, [04b §5](04b-world-conversion.md)), keep their one recorded pose. The world setup keeps them (default), leaves them out, or replaces them ([04 §2.3](04-scenario-and-dataset.md#23-world-setup)).
 - **Added actors** (the world setup's) are stationary boxes standing upright at their yaw. Their pose is the box's bottom centre, as a spawn's is the vehicle's ground point; without a height they stand on the topmost ground, and with one the `ground` rule below gives their height offset.
 - Each actor is an entity of category `actor` under the World's `actors` group ([02 §6.2](02-communication.md#62-entity_update)) with a box display and its class; the measured height offset is an inspector property (`actor.height_offset`).
 
@@ -272,10 +276,11 @@ As for the Driver Host ([05a §9](05a-driver-host.md#9-debug-mode)): `--debug`, 
 | Fault | Handling |
 |---|---|
 | Invalid vehicle report | `host_fault` for that host with the violation ([02a §3.2](02a-world-host-protocol.md#32-advance)) |
-| Corrupt tile, oversized message | `data_error` |
-| GPU device removed, out of GPU memory | `world_fault` with the RHI's error; the run pauses and needs a reload |
+| Corrupt tile or pack file, oversized message | `data_error`: an error of the IO, parse, scene, world asset, dataset or protocol domain |
+| GPU device removed, out of GPU memory | `world_fault` with the RHI's error; the run pauses and needs a reload. A removed device doesn't come back in the process, so every load after it is refused with `gpu_unsupported` and says that the World must be restarted. |
 | An exception in a request handler | The request is answered with `internal_error` (status `failed`, the diagnostic `internal_error: …`; an error reply for a fetch by key); the run continues, and the World logs it |
-| An exception in the step executor | `world_fault` |
+| An exception in the step executor | `world_fault` with its text (an exception that carries an error: by the rows above). In a retry of the last committed step it's logged, and the service answers with the cached result. |
+| An exception in a load | The load is refused with `load_failed`, `internal_error: …` |
 | Crash | Process dies → liveliness lost → the Workbench pauses and the hosts unload. An unhandled-exception filter writes a minidump to `logs/` first. |
 
 ## 12. Configuration and CLI
@@ -290,4 +295,28 @@ avis_world.exe [--configuration world.yaml] [--world-id <id>]
 
 ## 13. Determinism
 
-The World follows [03 §6](03-simulation-core.md#6-determinism-rules): host replies in host-index order; actors, tiles and hosts iterated in id order; the BVH tie-break; seeds from the scenario seed, the host id and the sensor name; requests numbered per host and step. GPU lidar and camera samples are deterministic for the **same GPU and driver** (D-261, D-262): acceleration-structure builds are driver-specific, so which of two equidistant triangles a ray reports may differ between drivers. `--record-hashes` writes per-step hashes of the World's state, samples (decoded pixels for images) and stream messages.
+The World follows [03 §6](03-simulation-core.md#6-determinism-rules): host replies in host-index order; actors, tiles and hosts iterated in id order; the BVH tie-break; seeds from the scenario seed, the host id and the sensor name; requests numbered per host and step. GPU lidar and camera samples are deterministic for the **same GPU and driver** (D-261, D-262): acceleration-structure builds are driver-specific, so which of two equidistant triangles a ray reports may differ between drivers. `--record-hashes <file>` writes an xxh3 per item, one line each: `run`, `step`, `kind`, `name`, `sequence` and `hash` (16 hexadecimal digits), separated by tabs. `run` counts the process's loads from 1. A line starting with `#` is a comment, and a tab, line break or backslash in a name is escaped with a backslash. A step's lines are, in this order:
+
+| `kind` | `name` | `sequence` | What's hashed |
+|---|---|---|---|
+| `sample` | `{host_id}/{sensor}`, in publication order | The sample's | The frame. An image: its header, calibration and **decoded pixels**, so raw and QOI deliveries hash the same (PNG and JPEG as stored until [task 22](../tasks/22-milestone-2-cameras.md)) |
+| `stream` | The channel, or `objects/{host_id}`, in stream order | The stream's | The frame |
+| `request` | `{host_id}/{request}`, in host and index order | The request index | The World's reply to a host's request that names the step (world services, privileged requests) |
+| `reply` | `step_result` | The step | The `step_result` without its `timings` |
+
+A faulted step has its samples and its `step_result`. Left out, since they depend on timing or on the session: re-publications for a retry, a step that ends with `host_unresponsive` or `host_lost` (it's recorded when a retry completes it), captures, fetches by key (`tile`, `asset`), and the load and registration replies (what they fix is in step 0's messages). A request is recorded before its reply is sent, so it's there when its step ends. The file is flushed after each step.
+
+## 14. Logs and telemetry
+
+While the World is bound it forwards its logs and its telemetry to the Workbench ([02 §5.12](02-communication.md#512-log-record-and-telemetry-pubsub-best-effort)), best effort:
+
+- **Logs**: every logger's records of `info` and above, at the configured levels. A record logged while a step runs (its resume and replay included) carries that step, any other none. More than 1024 records waiting are dropped, and a record says how many. Records that arise while publishing aren't forwarded.
+- **Telemetry**, once per second:
+
+| Counters | |
+|---|---|
+| `tiles.resident`, `tiles.resident_bytes`, `tiles.active`, `tiles.loads`, `tiles.border_loads`, `tiles.load_failures`, `tiles.evictions` | The world store's; counts since it started |
+| `prefetch.hits`, `prefetch.misses`, `prefetch.waits`, `prefetch.wait_us` | Tiles that were, or weren't, resident when they became active; steps that waited for one |
+| `gpu.memory_usage`, `gpu.memory_budget` | Bytes of local video memory; not without a device |
+| `run.steps`, `run.stream_messages`, `run.stream_bytes` | The run's committed steps, and the World's scene stream |
+| `timings.world.{phase}_us`, `timings.hosts.{host_id}.{phase}_us` | The run's cumulative phase timings, from the step results |

@@ -12,6 +12,8 @@
 //
 // Thread: created and destroyed on the main thread, with avis::runtime alive.
 
+#include "world/diagnostics_publisher.h"
+#include "world/record_hashes.h"
 #include "world/requests/request_server.h"
 #include "world/sensors/acceleration_scene.h"
 #include "world/sensors/sensor_model_registry.h"
@@ -86,7 +88,13 @@ namespace avis::world
         // Where registered vehicle meshes are written for the asset cache (05 §7.1); empty: a directory of the
         // process under the system's temporary directory, removed at shutdown
         std::filesystem::path vehicle_mesh_directory;
+        std::optional<std::filesystem::path> record_hashes; // --record-hashes (05 §13)
     };
+
+    // A telemetry message's counters (02 §5.12): the tiles' residency and prefetch, the GPU's memory (none without a
+    // device), and the run's cumulative timings
+    std::vector<network::protocol::telemetry_counter> telemetry_counters(
+        const world_store_telemetry& store, const std::optional<rhi::memory_budget>& gpu, const run_timings& run);
 
     // <executable directory>/data/shaders/world, where the build deploys the World's shaders
     std::filesystem::path default_shader_directory(const std::filesystem::path& executable_directory);
@@ -99,14 +107,16 @@ namespace avis::world
     public:
         // Creates everything in startup order (05 §12): the RHI device on gpu.adapter (or the report of why there's
         // none), the GPU completion thread, the shader library, the catalogue of worlds.roots, the world store, the
-        // sensor models and the step executor, the Zenoh session, the requests, then the service, which makes the World
-        // discoverable. Fails, ending the process, when gpu.adapter names no
-        // adapter, when device creation fails for another reason than the capability gate, when the shaders can't be
-        // loaded (a missing or broken manifest, a missing blob, a hash mismatch), or when the session can't open.
+        // sensor models and the step executor, the Zenoh session, the requests, the diagnostics, then the service,
+        // which makes the World discoverable. Fails, ending the process, when the hashes' file can't be created, when
+        // gpu.adapter names no adapter, when device creation fails for another reason than the capability gate, when
+        // the shaders can't be loaded (a missing or broken manifest, a missing blob, a hash mismatch), or when the
+        // session can't open.
         static result<std::unique_ptr<world_root>>
             create(const world_configuration& configuration, world_root_options options);
 
-        // 05 §2.1's order: the service (the World disappears), the request threads, the step executor, then the GPU
+        // 05 §2.1's order: the service (the World disappears), the diagnostics, the request threads, the step executor,
+        // then the GPU
         // goes idle, the completion thread stops, the device goes, and the session closes last
         ~world_root();
 
@@ -155,9 +165,11 @@ namespace avis::world
         sensors::sensor_model_registry sensor_models_;
         std::unique_ptr<sensors::tile_shapes> tile_shapes_; // null without DXR 1.1
         std::unique_ptr<step_wiring> wiring_; // the Zenoh channels and sinks of each run
+        std::unique_ptr<record_hashes> hashes_; // null without --record-hashes
         std::unique_ptr<step_executor> executor_;
         std::unique_ptr<world_requests> requests_;
         std::unique_ptr<request_server> request_server_;
+        std::unique_ptr<diagnostics_publisher> diagnostics_;
         std::unique_ptr<world_service> service_;
         // Destroyed bottom-up: shaders, then the completion thread, then the device (the destructor idles the GPU
         // first)

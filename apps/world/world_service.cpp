@@ -10,6 +10,7 @@
 #include <format>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <utility>
 
 namespace avis::world
@@ -134,11 +135,11 @@ namespace avis::world
             network::session& session_in,
             run_executor& executor_in,
             world_description description_in,
-            const world_service_options options_in) :
+            world_service_options options_in) :
             session{ session_in },
             executor{ executor_in },
             description{ std::move(description_in) },
-            options{ options_in }
+            options{ std::move(options_in) }
         {}
 
         network::session& session;
@@ -301,6 +302,13 @@ namespace avis::world
         {
             busy = true;
             operation_step = step;
+            if (running == state_kind::stepping)
+            {
+                for (session_endpoints* const endpoints : options.endpoints)
+                {
+                    endpoints->step_started(step);
+                }
+            }
             set_state(running);
             publish_status();
             schedule_beat();
@@ -314,6 +322,10 @@ namespace avis::world
             {
                 queue->cancel(*beat_id);
                 beat_id.reset();
+            }
+            for (session_endpoints* const endpoints : options.endpoints)
+            {
+                endpoints->step_ended();
             }
             set_state(next);
             publish_status();
@@ -411,9 +423,9 @@ namespace avis::world
                 }
                 control_queryables.push_back(std::move(*declared));
             }
-            if (options.endpoints != nullptr)
+            for (session_endpoints* const endpoints : options.endpoints)
             {
-                if (auto bound = options.endpoints->bind(session_id); !bound)
+                if (auto bound = endpoints->bind(session_id); !bound)
                 {
                     return bound;
                 }
@@ -463,9 +475,9 @@ namespace avis::world
         {
             drop_run();
             control_queryables.clear();
-            if (options.endpoints != nullptr)
+            for (session_endpoints* const endpoints : options.endpoints | std::views::reverse)
             {
-                options.endpoints->unbind();
+                endpoints->unbind();
             }
             status_publisher.reset();
             workbench_watch.reset();
@@ -851,9 +863,9 @@ namespace avis::world
         run_executor& executor,
         threading::thread_pool& pool,
         world_description description,
-        const world_service_options options)
+        world_service_options options)
     {
-        auto state = std::make_unique<impl>(session, executor, std::move(description), options);
+        auto state = std::make_unique<impl>(session, executor, std::move(description), std::move(options));
         auto queue = work_queue::start(pool, "world-service");
         if (!queue)
         {

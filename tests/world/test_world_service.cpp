@@ -52,12 +52,12 @@ namespace
         return { .shader_directory = AVIS_TEST_WORLD_SHADER_DIRECTORY, .debug_layer = true, .zenoh = zenoh };
     }
 
-    // A runtime with room for world_root's long-running threads: the service, the step executor, the world store's
-    // two loaders and the GPU completion thread
+    // A runtime with room for world_root's long-running threads: the service, the step executor, two request threads,
+    // the diagnostics, the world store's two loaders and the GPU completion thread
     avis::runtime_configuration root_runtime_configuration()
     {
         avis::runtime_configuration configuration = avis::tests::small_runtime_configuration();
-        configuration.application_threads = 5;
+        configuration.application_threads = 8;
         return configuration;
     }
 
@@ -823,7 +823,7 @@ TEST_CASE_METHOD(service_fixture, "The requests' endpoints come and go with the 
     };
 
     recorded_endpoints endpoints;
-    start({ .endpoints = &endpoints });
+    start({ .endpoints = { &endpoints } });
     CHECK(endpoints.session().empty());
     bind();
     CHECK(endpoints.session() == "0123456789abcdef");

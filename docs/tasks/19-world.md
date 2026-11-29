@@ -66,7 +66,7 @@ flowchart LR
   - *Checks:* `world_id` must be a key-expression id (`network::keys::is_valid_id`), and durations and sizes must be positive. `gpu.adapter` stays a string until `world_root` resolves it (19.2). `effective_session_configuration` applies `debug.zenoh_lease` as the lease in debug mode, for 19.3.
   - *`data/world.yaml`:* 01 §7's example with this machine's roots (`D:/Data/avis/worlds`, `D:/Data/avis/packs`) and `console: true`.
 - [x] `main.cpp`: the CLI of 05 §12 (`--configuration`, `--world-id`, `--log-level`, `--record-hashes`, `--debug`); debug mode also when `IsDebuggerPresent()` (05 §10); `avis::runtime` with `io_threads: 2`; console and file log sinks (13 §7); waits for Ctrl+C or a stop event; shuts down in 05 §2.1's order.
-  - *As implemented:* the command line is parsed in `command_line.*`, a component, so the tests reach it. `--option value` and `--option=value` both work, and the last one wins. `--help` prints the usage. An unknown argument is an error (exit code 2). `apply_command_line` overrides `world_id`, sets the level of every logger (dropping `logging.levels`), and turns debug mode on. `--record-hashes` is parsed and logged as not recorded yet (19.16).
+  - *As implemented:* the command line is parsed in `command_line.*`, a component, so the tests reach it. `--option value` and `--option=value` both work, and the last one wins. `--help` prints the usage. An unknown argument is an error (exit code 2). `apply_command_line` overrides `world_id`, sets the level of every logger (dropping `logging.levels`), and turns debug mode on. `--record-hashes` is parsed (recorded since 19.16).
   - *Missing configuration:* without `--configuration`, a missing `world.yaml` next to the executable means the defaults, with a warning. A missing file named by `--configuration` is a startup error (exit code 1).
   - *The stop signal* is a manual-reset event. The console handler sets it on Ctrl+C, Ctrl+Break, closing the console, logoff and shutdown. A close waits up to 4.5 s for `main` to finish. The event is named `Local\avis_world_stop_<pid>`, so a launcher without a console (the Workbench's local processes, 12 §13) can stop the World cleanly.
   - *Threads:* `application_threads` is 5: the service, the step executor, two request threads and the GPU completion thread. `world_root` (19.2) and the service (19.3) are still to come, between the start and the wait.
@@ -429,12 +429,19 @@ flowchart LR
 ## 19.16 Faults, `--record-hashes`, logs and telemetry, docs
 05 §11, §13, 02 §5.12, 03 §6.
 
-- [ ] Faults (05 §11): invalid vehicle report → `host_fault`; corrupt tile or oversized message → `data_error`; device removed or out of GPU memory → `world_fault` with the RHI's error (the run pauses and needs a reload); an exception in the step executor → `world_fault`.
-- [ ] `record_hashes.*`: with `--record-hashes <file>`, per step an xxh3 of every reply (without `timings`), stream message and sensor sample (decoded pixels for images), one line per item, for task 21's `avis-hashdiff`.
-- [ ] `log_record`s of `info` and above on `…/log`, tagged with the step (13 §7), and `telemetry` (tile residency, prefetch, GPU memory, cumulative timings) on `…/telemetry`, best effort.
-- [ ] Update [05](../design/05-world.md) wherever the implementation differs (the composed-state type, the acceleration scene's compaction, the stationary/recorded rule taken from the pack), add rows to the [README](README.md), and an **As implemented** section here.
+- [x] Faults (05 §11): invalid vehicle report → `host_fault`; corrupt tile or oversized message → `data_error`; device removed or out of GPU memory → `world_fault` with the RHI's error (the run pauses and needs a reload); an exception in the step executor → `world_fault`.
+  - *As implemented:* `step_faults.*` maps an error's domain to its status. Sensor failures were always `world_fault` before; a tile's or a message's are now `data_error`. Step 0's wiring, resumes and replays are guarded too, and a load that throws is `load_failed` (it left the service loading for ever).
+  - *A removed device* can't be reloaded in the process: after it every load is `gpu_unsupported` (05 §11).
+- [x] `record_hashes.*`: with `--record-hashes <file>`, per step an xxh3 of every reply (without `timings`), stream message and sensor sample (decoded pixels for images), one line per item, for task 21's `avis-hashdiff`.
+  - *As implemented:* the format and what's left out are in 05 §13. Replies are the `step_result`s and the replies to hosts' requests, recorded by the `request_server` before they're sent. PNG and JPEG images are hashed as stored until task 22 decodes them.
+- [x] `log_record`s of `info` and above on `…/log`, tagged with the step (13 §7), and `telemetry` (tile residency, prefetch, GPU memory, cumulative timings) on `…/telemetry`, best effort.
+  - *As implemented:* `diagnostics_publisher.*`, one of the service's `session_endpoints` (now several, with `step_started` and `step_ended`), on a thread of its own. The counters are in 05 §14.
+- [x] Update [05](../design/05-world.md) wherever the implementation differs (the composed-state type, the acceleration scene's compaction, the stationary/recorded rule taken from the pack), add rows to the [README](README.md), and an **As implemented** section here.
+  - *As implemented:* the composed state and the stationary rule are named in 05 §2.2 and §6.1; the compaction was already in 05 §5.4 (19.12). The task's As implemented notes are per item.
 
 **Tests:** a scripted executor exception gives `world_fault`; `--record-hashes` on two identical in-process runs gives identical files; `timings` are excluded.
+
+*As implemented: 10 cases in `test_step_executor.cpp` (faults, hashes), 3 in `test_diagnostics_publisher.cpp`, and the recorded requests in `test_world_requests.cpp`'s loopback case. The device removal is a scripted error, not a real removal. Not covered: a Workbench showing the logs (task 12, Part B), and `avis-hashdiff` reading the file (task 21.2).*
 
 ## Acceptance criteria
 - The World starts headless, reports its GPU and catalogue in `describe`, binds to one session, and follows 02 §7.1's state machine and rules exactly.

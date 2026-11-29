@@ -36,9 +36,9 @@ namespace
     namespace world = avis::world;
 
     // The long-running threads the World starts itself on the runtime's pool (05 §2.1): the service, the step
-    // executor, two request threads, the GPU completion thread and the world store's two loader threads. The IO
-    // threads are the runtime's own.
-    constexpr std::size_t world_application_threads = 7;
+    // executor, two request threads, the diagnostics, the GPU completion thread and the world store's two loader
+    // threads. The IO threads are the runtime's own.
+    constexpr std::size_t world_application_threads = 8;
 
     // How long a console close, logoff or shutdown waits for main to finish before Windows ends the process anyway
     // (Windows allows about 5 s)
@@ -195,13 +195,14 @@ int wmain(const int argc, wchar_t* argv[])
     }
     if (options->record_hashes)
     {
-        log->warn("--record-hashes {}: not recorded yet (task 19.16)", utf8(*options->record_hashes));
+        log->info("recording each step's hashes in {}", utf8(*options->record_hashes));
     }
 
     // The GPU, the shaders and the components (05 §2.2). A missing or broken shader manifest ends the process
     // (05 §12); a GPU without the World's features doesn't (01 §6.3).
-    auto root =
-        world::world_root::create(configuration, { .shader_directory = world::default_shader_directory(directory) });
+    auto root = world::world_root::create(
+        configuration,
+        { .shader_directory = world::default_shader_directory(directory), .record_hashes = options->record_hashes });
     if (!root)
     {
         log->critical("startup failed: {}", root.error().message);

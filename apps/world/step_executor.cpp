@@ -1,6 +1,7 @@
 #include "world/step_executor.h"
 
 #include "world/scene_publisher.h"
+#include "world/step_faults.h"
 #include "world/vehicle_report.h"
 
 #include "avis/log.h"
@@ -90,6 +91,7 @@ namespace avis::world
     {
         control::step_request request;
         step_completion done; // empty once a fault has answered; a resume gives a new one
+        bool replaying = false; // a retry of the last committed step
 
         std::vector<actor_state> actors;
         std::vector<wh::advance_reply> advance_replies;
@@ -254,12 +256,28 @@ namespace avis::world
         previous.reset(); // its channels and sinks, outside the lock
         states_.clear();
 
+        if (options_.hashes != nullptr)
+        {
+            options_.hashes->begin_run();
+        }
         const load_environment environment{ .worlds = options_.worlds,
-                                            .gpu_supported = options_.gpu_supported,
-                                            .gpu_missing = options_.gpu_missing };
-        load_outcome outcome = load_run(request, environment, residency_, tiles_);
+                                            .gpu_supported = options_.gpu_supported && gpu_lost_.empty(),
+                                            .gpu_missing = gpu_lost_.empty() ? options_.gpu_missing : gpu_lost_ };
+        load_outcome outcome;
+        try
+        {
+            outcome = load_run(request, environment, residency_, tiles_);
+        }
+        catch (const std::exception& e)
+        {
+            log::get("world")->error("the load threw: {}", e.what());
+            outcome = {};
+            outcome.reply = { .status = control::load_status::load_failed,
+                              .message = std::format("internal_error: {}", e.what()) };
+        }
         {
             const std::scoped_lock lock{ mutex_ };
+            timings_ = {};
             if (outcome.run)
             {
                 run_ = std::make_unique<run_state>(std::move(*outcome.run), std::move(session_id), ++run_count_);
@@ -507,10 +525,27 @@ namespace avis::world
         {
             std::forward<Stage>(stage)();
         }
+        catch (const runtime_error& e)
+        {
+            fault(run, "the step failed", e.error());
+        }
         catch (const std::exception& e)
         {
             fault(run, control::step_status::world_fault, {}, std::format("the step failed: {}", e.what()));
         }
+        catch (...)
+        {
+            fault(run, control::step_status::world_fault, {}, "the step failed with an unknown exception");
+        }
+    }
+
+    void step_executor::fault(run_state& run, const std::string_view what, const error& failure)
+    {
+        if (device_removed(failure))
+        {
+            gpu_lost_ = std::format("the GPU's device was removed ({}); the World must be restarted", failure.message);
+        }
+        fault(run, fault_status(failure), {}, std::format("{}: {}", what, failure.message));
     }
 
     void step_executor::fault(
@@ -532,14 +567,65 @@ namespace avis::world
             message);
         step_completion done = std::move(step.done);
         step.done = nullptr;
+        control::step_result result{ .step_index = step.request.step_index,
+                                     .status = status,
+                                     .fault = { .host_id = std::move(host_id), .message = std::move(message) } };
+        // A silent host is a matter of timing, and its step may still complete
+        if (!step.replaying && status != control::step_status::host_unresponsive &&
+            status != control::step_status::host_lost)
+        {
+            record_step(run, step.sensors, {}, result);
+        }
+        if (step.replaying)
+        {
+            run.step.reset();
+        }
         finish_operation();
         if (done)
         {
-            done(
-                control::step_result{ .step_index = step.request.step_index,
-                                      .status = status,
-                                      .fault = { .host_id = std::move(host_id), .message = std::move(message) } });
+            done(std::move(result));
         }
+    }
+
+    // --record-hashes (record_hashes.h)
+    void step_executor::record_step(
+        const run_state& run,
+        const sensor_step& sensors,
+        const std::span<const scene_frame> scene,
+        const control::step_result& result)
+    {
+        if (options_.hashes == nullptr)
+        {
+            return;
+        }
+        const auto sensor_name = [&](const std::string_view key)
+        {
+            for (std::size_t i = 0; i < run.hosts.size(); ++i)
+            {
+                for (const run_sensor& sensor : run.hosts[i].sensors)
+                {
+                    if (sensor.key == key)
+                    {
+                        return std::format("{}/{}", run.loaded.hosts[i].request.host_id, sensor.name);
+                    }
+                }
+            }
+            return std::string{ key };
+        };
+        std::vector<record_hashes::item> samples;
+        for (const produced_sample& sample : sensors.samples)
+        {
+            samples.push_back({ .name = sensor_name(sample.key), .frame = sample.frame.span() });
+        }
+        std::vector<record_hashes::item> stream;
+        for (const scene_frame& frame : scene)
+        {
+            stream.push_back(
+                { .name = frame.objects_of ? std::format("objects/{}", *frame.objects_of) :
+                                             std::string{ network::keys::to_string(frame.channel) },
+                  .frame = frame.frame.span() });
+        }
+        options_.hashes->step(samples, stream, result);
     }
 
     void step_executor::finish_operation()
@@ -662,19 +748,35 @@ namespace avis::world
                 refuse(control::step_status::not_ready, "not every host has registered and subscribed");
                 return;
             }
-            if (auto wired = wire(*run); !wired)
-            {
-                refuse(
-                    control::step_status::world_fault,
-                    std::format("the run's hosts and outputs couldn't be wired: {}", wired.error().message));
-                return;
-            }
         }
         run->step = std::make_unique<step_context>();
         run->step->request = request;
         run->step->done = std::move(done);
         journal_.begin_step(request.step_index);
-        guarded(*run, [&] { ensure_active_set(*run); });
+        guarded(
+            *run,
+            [&]
+            {
+                if (!run->outputs)
+                {
+                    if (auto wired = wire(*run); !wired)
+                    {
+                        error failure = std::move(wired).error();
+                        if (!device_removed(failure))
+                        {
+                            fault(
+                                *run,
+                                control::step_status::world_fault,
+                                {},
+                                std::format("the run's hosts and outputs couldn't be wired: {}", failure.message));
+                            return;
+                        }
+                        fault(*run, "the run's hosts and outputs couldn't be wired", failure);
+                        return;
+                    }
+                }
+                ensure_active_set(*run);
+            });
     }
 
     // 0. The active set around each vehicle's current pose (05 §3 prefetch); the step waits for it
@@ -826,11 +928,7 @@ namespace avis::world
                     auto produced = run->outputs->sensors->produce(*step.state);
                     if (!produced)
                     {
-                        fault(
-                            *run,
-                            control::step_status::world_fault,
-                            {},
-                            std::format("the sensors failed: {}", produced.error().message));
+                        fault(*run, "the sensors failed", produced.error());
                         return;
                     }
                     step.sensors = std::move(*produced);
@@ -906,11 +1004,7 @@ namespace avis::world
                 auto frames = run->outputs->publisher.step_messages(step.state, markers, requests.objects);
                 if (!frames)
                 {
-                    fault(
-                        *run,
-                        control::step_status::data_error,
-                        {},
-                        std::format("the scene stream couldn't be framed: {}", frames.error().message));
+                    fault(*run, "the scene stream couldn't be framed", frames.error());
                     return;
                 }
                 for (const scene_frame& frame : *frames)
@@ -956,6 +1050,21 @@ namespace avis::world
                                                    .phases = step.advance_replies[i].timings };
                     host.phases.insert(host.phases.end(), observed[i].timings.begin(), observed[i].timings.end());
                     reply.timings.push_back(std::move(host));
+                }
+
+                record_step(*run, step.sensors, *frames, reply);
+                {
+                    const std::scoped_lock lock{ mutex_ };
+                    ++timings_.steps;
+                    timings_.stream_messages += stream_published_;
+                    timings_.stream_bytes += bytes_published_;
+                    for (const control::process_timings& process : reply.timings)
+                    {
+                        for (const protocol::phase_timing& phase : process.phases)
+                        {
+                            timings_.phases[{ process.process, phase.name }] += phase.microseconds;
+                        }
+                    }
                 }
 
                 // The retry cache: this step is the last committed one now
@@ -1008,18 +1117,23 @@ namespace avis::world
         }
         step_context& step = *run->step;
         step.done = std::move(done);
-        const bool advancing = pending->first == wh::host_phase::advance;
-        enter_phase(*run, advancing ? protocol::world_phase::advance : protocol::world_phase::observe);
+        guarded(*run, [&] { resume_phase(*run, pending->first == wh::host_phase::advance); });
+    }
+
+    void step_executor::resume_phase(run_state& run, const bool advancing)
+    {
+        step_context& step = *run.step;
+        enter_phase(run, advancing ? protocol::world_phase::advance : protocol::world_phase::observe);
         if (!advancing)
         {
             // A host may be silent because a sample didn't reach it (02a §3.5)
             for (const produced_sample& sample : step.sensors.samples)
             {
-                run->outputs->samples->publish(sample.key, sample.frame.span());
+                run.outputs->samples->publish(sample.key, sample.frame.span());
             }
         }
-        const std::uint64_t run_id = run->id;
-        run->outputs->coordinator->resume(
+        const std::uint64_t run_id = run.id;
+        run.outputs->coordinator->resume(
             [this, run_id, advancing](phase_result result)
             {
                 queue_->post(
@@ -1053,25 +1167,31 @@ namespace avis::world
             return;
         }
         log::get("world")->info("step {}: re-publishing for a retry", request.step_index);
-        for (const produced_sample& sample : run->last->samples)
-        {
-            run->outputs->samples->publish(sample.key, sample.frame.span());
-        }
         run->step = std::make_unique<step_context>();
         run->step->request = request;
         run->step->done = std::move(done);
-        {
-            const std::scoped_lock lock{ mutex_ };
-            phase_ = protocol::world_phase::observe;
-            phase_start_ = clock::now();
-        }
-        const std::uint64_t run_id = run->id;
-        run->outputs->coordinator->observe(
-            run->last->observes,
-            [this, run_id](phase_result result)
+        run->step->replaying = true;
+        guarded(
+            *run,
+            [&]
             {
-                queue_->post([this, run_id, result = std::move(result)]() mutable
-                             { after_replay_observe(run_id, std::move(result)); });
+                for (const produced_sample& sample : run->last->samples)
+                {
+                    run->outputs->samples->publish(sample.key, sample.frame.span());
+                }
+                {
+                    const std::scoped_lock lock{ mutex_ };
+                    phase_ = protocol::world_phase::observe;
+                    phase_start_ = clock::now();
+                }
+                const std::uint64_t run_id = run->id;
+                run->outputs->coordinator->observe(
+                    run->last->observes,
+                    [this, run_id](phase_result result)
+                    {
+                        queue_->post([this, run_id, result = std::move(result)]() mutable
+                                     { after_replay_observe(run_id, std::move(result)); });
+                    });
             });
     }
 
@@ -1095,20 +1215,25 @@ namespace avis::world
             phase_ = protocol::world_phase::publishing;
             phase_start_ = clock::now();
         }
-        for (const scene_frame& frame : run->last->scene)
-        {
-            publish_frame(*run->outputs->scene, frame);
-            const std::scoped_lock lock{ mutex_ };
-            ++stream_published_;
-            bytes_published_ += frame.frame.size();
-        }
-        step_completion done = std::move(run->step->done);
-        run->step.reset();
-        finish_operation();
-        if (done)
-        {
-            done(run->last->result);
-        }
+        guarded(
+            *run,
+            [&]
+            {
+                for (const scene_frame& frame : run->last->scene)
+                {
+                    publish_frame(*run->outputs->scene, frame);
+                    const std::scoped_lock lock{ mutex_ };
+                    ++stream_published_;
+                    bytes_published_ += frame.frame.size();
+                }
+                step_completion done = std::move(run->step->done);
+                run->step.reset();
+                finish_operation();
+                if (done)
+                {
+                    done(run->last->result);
+                }
+            });
     }
 
     // ---- The requests' view, and captures (02a §9)
@@ -1193,6 +1318,12 @@ namespace avis::world
         {
             queue_->run(drop);
         }
+    }
+
+    run_timings step_executor::timings() const
+    {
+        const std::scoped_lock lock{ mutex_ };
+        return run_ ? timings_ : run_timings{};
     }
 
     bool step_executor::hosts_ready() const

@@ -3,11 +3,12 @@
 // give the same scene stream and step results twice; a NaN, a non-unit quaternion, a wrong time and an undeclared jump
 // are each a host_fault with the violation; requests during advance k see state k−1 and during observe k state k; a
 // retry of the last step re-publishes the same messages with the same sequences without calling a component again;
-// and a resume after a silent host completes the step.
+// and a resume after a silent host completes the step. Then the faults of 05 §11 and --record-hashes (§19.16).
 
 #include "helpers/runtime_fixture.h"
 #include "helpers/temporary_directory.h"
 #include "world/contacts.h"
+#include "world/record_hashes.h"
 #include "world/recording_scene_sink.h"
 #include "world/routes.h"
 #include "world/sensors/built_in_models.h"
@@ -18,26 +19,38 @@
 #include "world/vehicle_report.h"
 #include "world/world_store.h"
 
+#include "avis/network/error.h"
 #include "avis/network/framing.h"
+#include "avis/network/protocol/world_host/sensor_payloads.h"
+#include "avis/network/qoi.h"
+#include "avis/rhi/error.h"
 #include "avis/runtime.h"
 #include "avis/scene/assets/asset_cache.h"
+#include "avis/world_asset/error.h"
 
 #include <Eigen/Geometry>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
+#include <sstream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -142,6 +155,12 @@ namespace
             store_ = std::move(*store);
             cache_ = std::make_unique<scene::asset_cache>(avis::runtime::io_context());
             worlds_ = { { .world_id = "synthetic", .directory = avis::tests::synthetic_directory() } };
+            make_executor();
+        }
+
+        void make_executor(record_hashes* const hashes = nullptr)
+        {
+            executor_.reset();
             auto executor = step_executor::create(
                 avis::runtime::thread_pool(),
                 *store_,
@@ -152,6 +171,7 @@ namespace
                 { .world_id = "world-0",
                   .worlds = worlds_,
                   .gpu_supported = true,
+                  .hashes = hashes,
                   .mesh_directory = meshes_.path() / "vehicles" });
             REQUIRE(executor.has_value());
             executor_ = std::move(*executor);
@@ -689,4 +709,371 @@ TEST_CASE_METHOD(step_fixture, "A sensor's markers are on the scene stream", "[w
     CHECK(markers[0].kind == protocol::timeline_event_kind::warning);
     CHECK(markers[0].name == "nav");
     CHECK_THAT(markers[0].message, ContainsSubstring("the reported acceleration"));
+}
+
+// ---- Faults (05 §11) and --record-hashes (05 §13)
+
+namespace
+{
+    // A stage that does as it's told
+    class scripted_sensors final : public sensor_stage
+    {
+    public:
+        using script = std::function<avis::result<sensor_step>(const composed_state&)>;
+
+        explicit scripted_sensors(script what) : script_{ std::move(what) } {}
+
+        avis::result<sensor_step> produce(const composed_state& state) override
+        {
+            return script_(state);
+        }
+
+    private:
+        script script_;
+    };
+
+    std::vector<std::string> lines_of(const std::string& text)
+    {
+        std::vector<std::string> lines;
+        std::istringstream stream{ text };
+        for (std::string line; std::getline(stream, line);)
+        {
+            lines.push_back(line);
+        }
+        return lines;
+    }
+} // namespace
+
+TEST_CASE_METHOD(step_fixture, "A stage's failure ends the step with its fault", "[world][unit]")
+{
+    scripted_sensors::script script;
+    control::step_status expected = control::step_status::world_fault;
+    std::string text;
+    SECTION("An exception")
+    {
+        script = [](const composed_state&) -> avis::result<sensor_step> { throw std::runtime_error{ "scripted" }; };
+        text = "the step failed: scripted";
+    }
+    SECTION("Something that isn't an exception")
+    {
+        script = [](const composed_state&) -> avis::result<sensor_step> { throw 7; };
+        text = "unknown exception";
+    }
+    SECTION("Out of GPU memory")
+    {
+        script = [](const composed_state&) -> avis::result<sensor_step>
+        { return std::unexpected{ rhi::make_error(rhi::error_kind::out_of_memory, "no room for a BLAS") }; };
+        text = "no room for a BLAS";
+    }
+    SECTION("A corrupt tile")
+    {
+        script = [](const composed_state&) -> avis::result<sensor_step>
+        {
+            return std::unexpected{ world_asset::make_error(
+                world_asset::world_asset_error_kind::hash_mismatch, "tile 12") };
+        };
+        expected = control::step_status::data_error;
+        text = "tile 12";
+    }
+    SECTION("An oversized message")
+    {
+        script = [](const composed_state&) -> avis::result<sensor_step>
+        {
+            return std::unexpected{ network::make_error(
+                network::protocol_error_kind::payload_too_large, "a sweep of 40 MiB") };
+        };
+        expected = control::step_status::data_error;
+        text = "40 MiB";
+    }
+    wiring_.sensors = [&](const wired_run&)
+    {
+        return std::make_unique<scripted_sensors>(
+            [&](const composed_state& state) -> avis::result<sensor_step>
+            { return state.step_index == 1 ? script(state) : avis::result<sensor_step>{ sensor_step{} }; });
+    };
+    start();
+    REQUIRE(step(0).status == control::step_status::ok);
+    const control::step_result failed = step(1);
+    CHECK(failed.status == expected);
+    CHECK(failed.step_index == 1);
+    CHECK_THAT(failed.fault.message, ContainsSubstring(text));
+    CHECK(failed.fault.host_id.empty());
+    // Only a reload goes on
+    CHECK(run(&step_executor::resume, 1).status == control::step_status::world_fault);
+    wiring_.sensors = nullptr;
+    start();
+    CHECK(step(0).status == control::step_status::ok);
+}
+
+TEST_CASE_METHOD(step_fixture, "An exception while step 0 is wired is a world_fault", "[world][unit]")
+{
+    wiring_.sensors = [](const wired_run&) -> std::unique_ptr<sensor_stage>
+    { throw std::runtime_error{ "no sensors today" }; };
+    start();
+    const control::step_result failed = step(0);
+    CHECK(failed.status == control::step_status::world_fault);
+    CHECK_THAT(failed.fault.message, ContainsSubstring("no sensors today"));
+}
+
+TEST_CASE_METHOD(step_fixture, "A removed device is a world_fault, and no load works after it", "[world][unit]")
+{
+    const bool thrown = GENERATE(false, true);
+    CAPTURE(thrown);
+    wiring_.sensors = [&](const wired_run&)
+    {
+        return std::make_unique<scripted_sensors>(
+            [&](const composed_state&) -> avis::result<sensor_step>
+            {
+                auto removed = rhi::make_error(rhi::error_kind::device_lost, "the D3D12 device was removed");
+                if (thrown)
+                {
+                    throw rhi::device_lost{ std::move(removed) };
+                }
+                return std::unexpected{ std::move(removed) };
+            });
+    };
+    start();
+    const control::step_result failed = step(0);
+    CHECK(failed.status == control::step_status::world_fault);
+    CHECK_THAT(failed.fault.message, ContainsSubstring("the D3D12 device was removed"));
+
+    std::promise<control::load_reply> replied;
+    executor_->load(
+        std::string{ session },
+        avis::tests::synthetic_load_request({ avis::tests::synthetic_host("host-a", 0) }),
+        [&replied](control::load_reply reply) { replied.set_value(std::move(reply)); });
+    const control::load_reply reply = replied.get_future().get();
+    CHECK(reply.status == control::load_status::gpu_unsupported);
+    CHECK_THAT(reply.message, ContainsSubstring("must be restarted"));
+}
+
+TEST_CASE_METHOD(step_fixture, "A replay that throws still answers", "[world][unit]")
+{
+    class failing_samples final : public sample_sink
+    {
+    public:
+        explicit failing_samples(bool& fails) noexcept : fails_{ fails } {}
+
+        void publish(std::string_view, std::span<const std::byte>) override
+        {
+            if (fails_)
+            {
+                throw std::runtime_error{ "no link" };
+            }
+        }
+
+    private:
+        bool& fails_;
+    };
+
+    bool fails = false;
+    std::atomic<int> calls = 0;
+    wiring_.samples = [&](const wired_run&) { return std::make_unique<failing_samples>(fails); };
+    wiring_.sensors = [&](const wired_run&) { return std::make_unique<counting_sensors>(calls); };
+    start();
+    REQUIRE(step(0).status == control::step_status::ok);
+    fails = true;
+    CHECK(run(&step_executor::replay, 0).status == control::step_status::world_fault);
+    fails = false;
+    // The service answers a replay with its cached result, and the run goes on
+    CHECK(step(1).status == control::step_status::ok);
+}
+
+TEST_CASE_METHOD(step_fixture, "Two identical runs record identical hashes", "[world][unit]")
+{
+    std::atomic<int> calls = 0;
+    wiring_.sensors = [&](const wired_run&) { return std::make_unique<counting_sensors>(calls); };
+    std::vector<std::string> recorded;
+    for (int round = 0; round < 2; ++round)
+    {
+        auto output = std::make_unique<std::ostringstream>();
+        std::ostringstream& text = *output;
+        record_hashes hashes{ std::move(output) };
+        make_executor(&hashes);
+        start();
+        for (std::uint64_t k = 0; k < 20; ++k)
+        {
+            REQUIRE(step(k).status == control::step_status::ok);
+            if (k == 5 && round == 1)
+            {
+                // A retry records nothing
+                REQUIRE(run(&step_executor::replay, k).status == control::step_status::ok);
+            }
+        }
+        recorded.push_back(text.str());
+        executor_.reset();
+    }
+    CHECK(recorded[0] == recorded[1]);
+
+    const std::vector<std::string> lines = lines_of(recorded[0]);
+    // The comment; step 0's sample, scene and result; then each step's sample, vehicle_state and result
+    REQUIRE(lines.size() == 1 + (1 + step_0_messages + 1) + 19 * 3);
+    CHECK(lines[0].starts_with("#"));
+    CHECK(lines[1].starts_with("1\t0\tsample\ttest/sensor/0\t0\t"));
+    CHECK(lines[2].starts_with("1\t0\tstream\tentity\t0\t"));
+    CHECK(lines[2 + step_0_messages].starts_with("1\t0\treply\tstep_result\t0\t"));
+    CHECK(lines.back().starts_with("1\t19\treply\tstep_result\t19\t"));
+    CHECK(lines.back().size() == std::string_view{ "1\t19\treply\tstep_result\t19\t" }.size() + 16);
+}
+
+TEST_CASE_METHOD(step_fixture, "A run that differs records other hashes", "[world][unit]")
+{
+    std::vector<std::string> recorded;
+    for (const double offset : { 0.0, 1e-9 })
+    {
+        auto output = std::make_unique<std::ostringstream>();
+        std::ostringstream& text = *output;
+        record_hashes hashes{ std::move(output) };
+        make_executor(&hashes);
+        const run_summary loaded = start();
+        wiring_.on_channel = [drive = route_driver(loaded, 0), offset](std::size_t, fake_host_channel& channel)
+        {
+            channel.set_drive(
+                [drive, offset](const std::uint64_t k, const std::int64_t t_ns)
+                {
+                    protocol::vehicle_state state = drive(k, t_ns);
+                    state.pose.position.x() += k == 3 ? offset : 0.0;
+                    return state;
+                });
+        };
+        for (std::uint64_t k = 0; k < 4; ++k)
+        {
+            REQUIRE(step(k).status == control::step_status::ok);
+        }
+        recorded.push_back(text.str());
+        executor_.reset();
+    }
+    const std::vector<std::string> a = lines_of(recorded[0]);
+    const std::vector<std::string> b = lines_of(recorded[1]);
+    REQUIRE(a.size() == b.size());
+    std::vector<std::string> different;
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        if (a[i] != b[i])
+        {
+            different.push_back(a[i]);
+        }
+    }
+    REQUIRE(different.size() == 1); // the step_result doesn't carry the state
+    CHECK(different[0].starts_with("1\t3\tstream\tvehicle\t"));
+}
+
+TEST_CASE_METHOD(step_fixture, "A fault is recorded, a silent host isn't", "[world][unit]")
+{
+    auto output = std::make_unique<std::ostringstream>();
+    std::ostringstream& text = *output;
+    record_hashes hashes{ std::move(output) };
+    make_executor(&hashes);
+    std::atomic<int> calls = 0;
+    wiring_.sensors = [&](const wired_run&) { return std::make_unique<counting_sensors>(calls); };
+    const run_summary loaded = start();
+    wiring_.on_channel = [drive = route_driver(loaded, 0)](std::size_t, fake_host_channel& channel)
+    {
+        channel.set_drive(
+            [drive](const std::uint64_t k, const std::int64_t t_ns)
+            {
+                protocol::vehicle_state state = drive(k, t_ns);
+                state.speed = k == 2 ? std::numeric_limits<double>::infinity() : state.speed;
+                return state;
+            });
+    };
+    REQUIRE(step(0).status == control::step_status::ok);
+    wiring_.channel(0).script(
+        wh::host_phase::observe,
+        1,
+        { .outcome = phase_outcome{ .kind = phase_outcome_kind::unresponsive, .message = "silent" } });
+    const std::string before = text.str();
+    REQUIRE(step(1).status == control::step_status::host_unresponsive);
+    CHECK(text.str() == before);
+    REQUIRE(run(&step_executor::resume, 1).status == control::step_status::ok);
+    CHECK(text.str().contains("1\t1\tsample\t"));
+    REQUIRE(step(2).status == control::step_status::host_fault);
+    const std::vector<std::string> lines = lines_of(text.str());
+    CHECK(lines.back().starts_with("1\t2\treply\tstep_result\t2\t"));
+    CHECK(executor_->timings().steps == 2);
+    CHECK(executor_->timings().phases.contains({ "", "advance" }));
+}
+
+TEST_CASE("Timings aren't hashed", "[world][unit]")
+{
+    control::step_result a{ .step_index = 3, .sources = { { .stream_first = 1, .stream_end = 2 } } };
+    control::step_result b = a;
+    b.timings.push_back({ .phases = { { .name = "advance", .microseconds = 12 } } });
+    CHECK(result_hash(a) == result_hash(b));
+    b.sources[0].stream_end = 3;
+    CHECK(result_hash(a) != result_hash(b));
+}
+
+TEST_CASE("An image is hashed as its decoded pixels", "[world][unit]")
+{
+    constexpr std::uint32_t width = 5;
+    constexpr std::uint32_t height = 3;
+    std::vector<std::uint8_t> pixels(width * height * 3);
+    for (std::size_t i = 0; i < pixels.size(); ++i)
+    {
+        pixels[i] = static_cast<std::uint8_t>(i * 7);
+    }
+    const auto hash_of = [](const wh::camera_image& image)
+    {
+        const auto frame = network::encode_message(9, image);
+        REQUIRE(frame.has_value());
+        return sample_hash(frame->span());
+    };
+    wh::camera_image raw{ .width = width, .height = height, .row_stride = width * 3, .data = pixels };
+
+    wh::camera_image padded = raw;
+    padded.row_stride = 16;
+    padded.data.assign(16 * height, 0xEE);
+    for (std::size_t y = 0; y < height; ++y)
+    {
+        std::copy_n(
+            pixels.begin() + static_cast<std::ptrdiff_t>(y * 15),
+            15,
+            padded.data.begin() + static_cast<std::ptrdiff_t>(y * 16));
+    }
+    CHECK(hash_of(padded) == hash_of(raw));
+
+    wh::camera_image qoi = raw;
+    qoi.encoding = wh::image_encoding::qoi;
+    qoi.row_stride = 0;
+    const auto encoded = network::qoi_encode(pixels, width, height, 3, width * 3);
+    REQUIRE(encoded.has_value());
+    qoi.data = *encoded;
+    CHECK(hash_of(qoi) == hash_of(raw));
+
+    wh::camera_image other = raw;
+    other.data[4] ^= 1;
+    CHECK(hash_of(other) != hash_of(raw));
+    other = raw;
+    other.calibration.fx = 1.0;
+    CHECK(hash_of(other) != hash_of(raw));
+}
+
+TEST_CASE("Requests are recorded with their step, in host and index order", "[world][unit]")
+{
+    auto output = std::make_unique<std::ostringstream>();
+    std::ostringstream& text = *output;
+    record_hashes hashes{ std::move(output) };
+    hashes.begin_run();
+    const std::vector<std::byte> reply(4, std::byte{ 1 });
+    hashes.request_answered({ .host_id = "b", .step_index = 0, .request_index = 0 }, "ground", reply);
+    hashes.request_answered({ .host_id = "a", .step_index = 0, .request_index = 1 }, "ground", reply);
+    hashes.request_answered({ .host_id = "a", .step_index = 0, .request_index = 0 }, "route", reply);
+    hashes.request_answered({ .host_id = "a", .step_index = 1, .request_index = 0 }, "ground", reply);
+    hashes.request_answered({ .host_id = "a", .step_index = 0, .request_index = 1 }, "ground", reply); // again
+    const std::vector<record_hashes::item> samples{ { .name = "a/roof\tlidar\\", .frame = reply } };
+    hashes.step(samples, {}, { .step_index = 0 });
+    const std::vector<std::string> lines = lines_of(text.str());
+    REQUIRE(lines.size() == 6);
+    CHECK(lines[1].starts_with("1\t0\tsample\ta/roof\\tlidar\\\\\t0\t"));
+    CHECK(lines[2].starts_with("1\t0\trequest\ta/route\t0\t"));
+    CHECK(lines[3].starts_with("1\t0\trequest\ta/ground\t1\t"));
+    CHECK(lines[4].starts_with("1\t0\trequest\tb/ground\t0\t"));
+    CHECK(lines[5].starts_with("1\t0\treply\t"));
+    hashes.step({}, {}, { .step_index = 1 });
+    CHECK(lines_of(text.str()).at(6).starts_with("1\t1\trequest\ta/ground\t0\t"));
+
+    const avis::tests::temporary_directory directory;
+    CHECK(record_hashes::create(directory.path() / "missing" / "hashes.tsv").error().message.contains("hashes.tsv"));
+    CHECK(record_hashes::create(directory.path() / "hashes.tsv").has_value());
 }

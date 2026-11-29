@@ -14,6 +14,8 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	contacts.h
 	crash_handler.cpp
 	crash_handler.h
+	diagnostics_publisher.cpp
+	diagnostics_publisher.h
 	geometry/bvh.cpp
 	geometry/bvh.h
 	geometry/ground_rule.cpp
@@ -26,6 +28,8 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	host_channel.h
 	host_coordinator.cpp
 	host_coordinator.h
+	record_hashes.cpp
+	record_hashes.h
 	requests/capture_requests.cpp
 	requests/capture_requests.h
 	requests/ideal_objects.cpp
@@ -81,6 +85,8 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	step_bvh.h
 	step_executor.cpp
 	step_executor.h
+	step_faults.cpp
+	step_faults.h
 	step_wiring.h
 	subscriptions.cpp
 	subscriptions.h

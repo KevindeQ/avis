@@ -59,6 +59,12 @@ namespace avis::world
             return std::nullopt;
         }
 
+        // Who asks and when; none for a fetch by key, a capture, or a request that doesn't decode
+        virtual std::optional<network::protocol::world_host::request_prefix> prefix(const request& /*raw*/) const
+        {
+            return std::nullopt;
+        }
+
         // The reply's frame; an error is an error reply
         virtual result<network::message_buffer> answer(const request& raw) = 0;
 
@@ -108,6 +114,18 @@ namespace avis::world
         {
             const auto decoded = network::decode_message<Request>(raw.payload);
             return decoded ? lane_of(decoded->second) : std::nullopt;
+        }
+
+        std::optional<network::protocol::world_host::request_prefix> prefix(const request& raw) const final
+        {
+            if constexpr (requires(const Request& r) { r.prefix; })
+            {
+                if (auto decoded = network::decode_message<Request>(raw.payload))
+                {
+                    return std::move(decoded->second.prefix);
+                }
+            }
+            return std::nullopt;
         }
 
         result<network::message_buffer> answer(const request& raw) final

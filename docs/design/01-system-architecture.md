@@ -245,7 +245,7 @@ namespace avis
 | Shader file missing | `expected` at load | Startup error dialog, exit |
 | Workbench GPU lacks SM 6.6 / bindless tier 3 / enhanced barriers | Startup check | Error dialog, **application does not start** |
 | World GPU lacks those features or **DXR 1.1** (raytracing tier 1.1) | World startup check, `gpu_unsupported` at load | The World starts and reports it in `describe`, and refuses every load with `gpu_unsupported`; the connection dialog shows why |
-| `DXGI_ERROR_DEVICE_REMOVED` | `set_error` in the frame chain (Workbench), `world_fault` (World) | Workbench: DRED report logged, fatal dialog, controlled exit. World: run paused, reload needed. |
+| `DXGI_ERROR_DEVICE_REMOVED` | `set_error` in the frame chain (Workbench), `world_fault` (World) | Workbench: DRED report logged, fatal dialog, controlled exit. World: run paused; loads are refused until it's restarted ([05 §11](05-world.md#11-faults)). |
 
 ## 7. Configuration
 

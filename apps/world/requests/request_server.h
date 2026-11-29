@@ -10,6 +10,7 @@
 // handler's; the Zenoh threads only submit.
 
 #include "world/geometry/ground_rule.h"
+#include "world/record_hashes.h"
 #include "world/requests/capture_requests.h"
 #include "world/requests/request_dispatcher.h"
 #include "world/requests/request_handler.h"
@@ -87,13 +88,14 @@ namespace avis::world
     class request_server final : public session_endpoints
     {
     public:
-        // Starts the request threads and declares the session-independent endpoints. Fails with the pool's and the
-        // session's errors.
+        // Starts the request threads and declares the session-independent endpoints. `hashes`, if any, gets the
+        // replies to the hosts' requests, before they're sent. Fails with the pool's and the session's errors.
         static result<std::unique_ptr<request_server>> create(
             network::session& session,
             threading::thread_pool& pool,
             const world_requests& requests,
-            std::size_t threads = 2);
+            std::size_t threads = 2,
+            record_hashes* hashes = nullptr);
 
         // Undeclares everything, then stops the request threads
         ~request_server() override;
@@ -105,9 +107,11 @@ namespace avis::world
         void unbind() override;
 
     private:
-        request_server(network::session& session, const world_requests& requests) noexcept :
+        request_server(network::session& session, const world_requests& requests, record_hashes* const hashes) noexcept
+            :
             session_{ session },
-            requests_{ requests }
+            requests_{ requests },
+            hashes_{ hashes }
         {}
 
         result<network::queryable> declare(const request_endpoint& endpoint, std::string_view session_id);
@@ -115,6 +119,7 @@ namespace avis::world
 
         network::session& session_;
         const world_requests& requests_;
+        record_hashes* hashes_;
         std::unique_ptr<request_dispatcher> dispatcher_;
         std::vector<network::queryable> independent_;
         std::vector<network::queryable> bound_;

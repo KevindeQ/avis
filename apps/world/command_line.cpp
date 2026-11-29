@@ -152,7 +152,7 @@ namespace avis::world
                "  --configuration  the configuration file (default: world.yaml next to the executable)\n"
                "  --world-id       the id the World is discovered under, instead of world_id\n"
                "  --log-level      the level of every logger, instead of logging.level and logging.levels\n"
-               "  --record-hashes  write per-step hashes of the state, samples and stream messages to <file>\n"
+               "  --record-hashes  write per-step hashes of the replies, samples and stream messages to <file>\n"
                "  --debug          debug mode: a long Zenoh lease, and the Workbench relaxes its timeouts\n";
     }
 

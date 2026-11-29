@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <format>
 #include <utility>
 
@@ -36,6 +37,8 @@ namespace avis::world
     namespace
     {
         namespace protocol = network::protocol::world;
+
+        constexpr std::size_t request_threads = 2; // 05 §2.1
 
         constexpr std::string_view deployment_hint = "was the World built and deployed with its shaders?";
 
@@ -298,11 +301,56 @@ namespace avis::world
         return executable_directory / "data" / "shaders" / "world";
     }
 
+    std::vector<network::protocol::telemetry_counter> telemetry_counters(
+        const world_store_telemetry& store, const std::optional<rhi::memory_budget>& gpu, const run_timings& run)
+    {
+        std::vector<network::protocol::telemetry_counter> counters;
+        const auto add = [&](std::string name, const auto value)
+        { counters.push_back({ .name = std::move(name), .value = static_cast<double>(value) }); };
+        add("tiles.resident", store.resident_tiles);
+        add("tiles.resident_bytes", store.resident_bytes);
+        add("tiles.active", store.active_tiles);
+        add("tiles.loads", store.loads);
+        add("tiles.border_loads", store.border_loads);
+        add("tiles.load_failures", store.load_failures);
+        add("tiles.evictions", store.evictions);
+        add("prefetch.hits", store.prefetch_hits);
+        add("prefetch.misses", store.prefetch_misses);
+        add("prefetch.waits", store.waits);
+        add("prefetch.wait_us", std::chrono::duration_cast<std::chrono::microseconds>(store.wait_time).count());
+        if (gpu)
+        {
+            add("gpu.memory_usage", gpu->usage);
+            add("gpu.memory_budget", gpu->budget);
+        }
+        add("run.steps", run.steps);
+        add("run.stream_messages", run.stream_messages);
+        add("run.stream_bytes", run.stream_bytes);
+        for (const auto& [phase, microseconds] : run.phases)
+        {
+            const auto& [host, name] = phase;
+            add(host.empty() ? std::format("timings.world.{}_us", name) :
+                               std::format("timings.hosts.{}.{}_us", host, name),
+                microseconds);
+        }
+        return counters;
+    }
+
     result<std::unique_ptr<world_root>>
         world_root::create(const world_configuration& configuration, world_root_options options)
     {
         const auto log = log::get("world");
         std::unique_ptr<world_root> root{ new world_root };
+
+        if (options.record_hashes)
+        {
+            auto hashes = record_hashes::create(*options.record_hashes);
+            if (!hashes)
+            {
+                return std::unexpected{ std::move(hashes).error() };
+            }
+            root->hashes_ = std::move(*hashes);
+        }
 
         // The RHI device on gpu.adapter, without require_raytracing (19 §1)
         rhi::render_hardware_interface_configuration device_configuration;
@@ -467,6 +515,7 @@ namespace avis::world
               .worlds = worlds.locations,
               .gpu_supported = root->gpu_.features_ok(),
               .gpu_missing = std::move(missing),
+              .hashes = root->hashes_.get(),
               .mesh_directory = options.vehicle_mesh_directory.empty() ?
                                     std::filesystem::temp_directory_path() / "avis_world" /
                                         std::format("{}_vehicles", GetCurrentProcessId()) :
@@ -483,18 +532,35 @@ namespace avis::world
                                                                    .tiles = root->store_.get(),
                                                                    .cache = root->cache_.get(),
                                                                    .worlds = std::move(worlds.locations) });
-        auto server = request_server::create(*root->session_, runtime::thread_pool(), *root->requests_);
+        auto server = request_server::create(
+            *root->session_, runtime::thread_pool(), *root->requests_, request_threads, root->hashes_.get());
         if (!server)
         {
             return std::unexpected{ std::move(server).error() };
         }
         root->request_server_ = std::move(*server);
+        auto diagnostics = diagnostics_publisher::create(
+            *root->session_,
+            runtime::thread_pool(),
+            { .world_id = configuration.world_id,
+              .telemetry = [store = root->store_.get(), device = root->device_.get(), run = root->executor_.get()]
+              {
+                  return telemetry_counters(
+                      store->telemetry(),
+                      device != nullptr ? std::optional{ device->local_memory_budget() } : std::nullopt,
+                      run->timings());
+              } });
+        if (!diagnostics)
+        {
+            return std::unexpected{ std::move(diagnostics).error() };
+        }
+        root->diagnostics_ = std::move(*diagnostics);
         auto service = world_service::start(
             *root->session_,
             *root->executor_,
             runtime::thread_pool(),
             std::move(description),
-            { .endpoints = root->request_server_.get() });
+            { .endpoints = { root->diagnostics_.get(), root->request_server_.get() } });
         if (!service)
         {
             return std::unexpected{ std::move(service).error() };
@@ -505,11 +571,13 @@ namespace avis::world
 
     world_root::~world_root()
     {
-        // 05 §2.1: the service first, so the World disappears and takes no more steps; then the request threads, whose
+        // 05 §2.1: the service first, so the World disappears and takes no more steps; then the diagnostics, which read
+        // the store and the executor; then the request threads, whose
         // handlers read the executor's run (a capture waits for its thread); then the step executor.
         // Then the GPU goes idle, so no completion is left for the completion thread, which stops before the device
         // it drives. The session closes last.
         service_.reset();
+        diagnostics_.reset();
         request_server_.reset();
         requests_.reset();
         executor_.reset();

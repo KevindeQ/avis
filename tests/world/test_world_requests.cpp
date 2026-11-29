@@ -3,6 +3,7 @@
 // the request threads, and all of it over loopback sessions.
 
 #include "world/gpu_sensors.h"
+#include "world/record_hashes.h"
 #include "world/recorded_pack.h"
 #include "world/requests/request_dispatcher.h"
 #include "world/requests/tile_handles.h"
@@ -27,8 +28,11 @@
 #include <condition_variable>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
+#include <utility>
 
 using namespace avis;
 using namespace avis::world;
@@ -817,7 +821,10 @@ TEST_CASE_METHOD(requests_fixture, "The requests are answered over loopback sess
             configuration.shared_memory.provider_size = std::size_t{ 16 } << 20;
         });
     start();
-    auto server = request_server::create(world(), avis::runtime::thread_pool(), *requests_);
+    auto output = std::make_unique<std::ostringstream>();
+    std::ostringstream& recorded = *output;
+    record_hashes hashes{ std::move(output) };
+    auto server = request_server::create(world(), avis::runtime::thread_pool(), *requests_, 2, &hashes);
     REQUIRE(server.has_value());
     REQUIRE((*server)->bind(requests_session).has_value());
     avis::tests::wait_until_declarations_arrive(world(), host());
@@ -842,6 +849,10 @@ TEST_CASE_METHOD(requests_fixture, "The requests are answered over loopback sess
     const auto handles = network::decode_message<wh::world_geometry_reply>(geometry->span());
     REQUIRE(handles.has_value());
     REQUIRE(handles->second.tiles.size() == 4);
+    // The replies to the hosts' requests are recorded
+    hashes.step({}, {}, { .step_index = 0 });
+    CHECK(recorded.str().contains("	request	host-a/world_info	0	"));
+    CHECK(recorded.str().contains("	request	host-a/world_geometry	0	"));
     for (const wh::tile_handle& handle : handles->second.tiles)
     {
         const auto fetched = query(handle.key);

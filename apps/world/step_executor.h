@@ -27,6 +27,7 @@
 
 #include "world/composed_state.h"
 #include "world/host_coordinator.h"
+#include "world/record_hashes.h"
 #include "world/requests/request_journal.h"
 #include "world/requests/run_access.h"
 #include "world/run_executor.h"
@@ -47,10 +48,14 @@
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace avis::io
@@ -65,6 +70,8 @@ namespace avis::scene
 
 namespace avis::world
 {
+    struct scene_frame;
+
     struct step_executor_options
     {
         std::string world_id; // the World's, in the sensor keys
@@ -72,8 +79,19 @@ namespace avis::world
         bool gpu_supported = false; // gpu_report::features_ok()
         std::string gpu_missing; // why not
         std::size_t contact_mesh_budget = default_contact_mesh_budget;
+        record_hashes* hashes = nullptr; // --record-hashes; outlives the executor
         // Where registered vehicle meshes are written for the asset cache; emptied when the executor goes
         std::filesystem::path mesh_directory;
+    };
+
+    // What the run's steps cost so far, for telemetry (02 §5.12)
+    struct run_timings
+    {
+        std::uint64_t steps = 0; // committed
+        std::uint64_t stream_messages = 0; // published, the World's own
+        std::uint64_t stream_bytes = 0;
+        // Microseconds per phase: the World's under an empty host, then each host's
+        std::map<std::pair<std::string, std::string>, std::uint64_t> phases;
     };
 
     // What the run holds, for tests and the log
@@ -136,8 +154,9 @@ namespace avis::world
 
         // Step k (05 §3). Step 0 closes the registration and wires the run (step_wiring); a wiring that fails is a
         // world_fault. A step other than the executor's next one is a world_fault too (the service keeps the order).
-        // Faults: a host's phase gives its status (host_coordinator.h); a report that fails its check host_fault; an
-        // active tile that doesn't load data_error; a stage's failure or an exception world_fault.
+        // Faults (05 §11): a host's phase gives its status (host_coordinator.h); a report that fails its check
+        // host_fault; an active tile that doesn't load, or bad data in a stage, data_error; any other failure and an
+        // exception world_fault (step_faults.h). Once the GPU's device was removed, every load is gpu_unsupported.
         void step(network::protocol::world::step_request request, step_completion done) override;
 
         // The faulted step's pending phase again, to the silent hosts only, then the rest of the step. A pending
@@ -155,6 +174,9 @@ namespace avis::world
         run_progress progress() const override;
 
         std::optional<run_summary> summary() const;
+
+        // The loaded run's; empty without one. Any thread.
+        run_timings timings() const;
 
         // The latest composed state (05 §3.1): k−1 until step k's state is composed, then k; null before step 0's.
         // Any thread, without a lock; what the request threads answer from.
@@ -208,6 +230,7 @@ namespace avis::world
         // The pipeline's stages, each on the executor's thread; `run_id` drops a completion of an earlier run
         void start_step(network::protocol::world::step_request request, step_completion done);
         void start_resume(network::protocol::world::step_request request, step_completion done);
+        void resume_phase(run_state& run, bool advancing);
         void start_replay(network::protocol::world::step_request request, step_completion done);
         result<void> wire(run_state& run);
         void ensure_active_set(run_state& run);
@@ -219,13 +242,20 @@ namespace avis::world
 
         // The run of run_id with a step in progress, or null for a completion of an earlier run
         run_state* current_run(std::uint64_t run_id) noexcept;
-        // Runs a stage; an exception is the step's world_fault
+        // Runs a stage; an exception ends the step with its fault
         template<typename Stage>
         void guarded(run_state& run, Stage&& stage);
         // Ends the step in progress with a fault; the context stays, for resume
         void fault(
             run_state& run, network::protocol::world::step_status status, std::string host_id, std::string message);
+        // With the failure's status (step_faults.h), and its text after `what`
+        void fault(run_state& run, std::string_view what, const error& failure);
         void finish_operation();
+        void record_step(
+            const run_state& run,
+            const sensor_step& sensors,
+            std::span<const scene_frame> scene,
+            const network::protocol::world::step_result& result);
         void enter_phase(run_state& run, network::protocol::world_phase phase);
 
         tile_source& tiles_;
@@ -242,6 +272,8 @@ namespace avis::world
         mutable std::mutex mutex_;
         std::unique_ptr<run_state> run_; // null without a run
         std::uint64_t run_count_ = 0;
+        std::string gpu_lost_; // why, once the device was removed; the executor's thread's
+        run_timings timings_; // the run's
         // The operation in progress, for progress()
         bool operating_ = false;
         network::protocol::world_phase phase_ = network::protocol::world_phase::loading;

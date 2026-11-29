@@ -260,6 +260,7 @@ target_sources(AVIS_TESTS
 		world/requests_fixture.h
 		world/synthetic_world.cpp
 		world/synthetic_world.h
+		world/test_diagnostics_publisher.cpp
 		world/test_host_coordinator.cpp
 		world/test_ideal_gnss_imu.cpp
 		world/test_ideal_objects.cpp

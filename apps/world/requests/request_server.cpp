@@ -110,9 +110,10 @@ namespace avis::world
         network::session& session,
         threading::thread_pool& pool,
         const world_requests& requests,
-        const std::size_t threads)
+        const std::size_t threads,
+        record_hashes* const hashes)
     {
-        std::unique_ptr<request_server> server{ new request_server{ session, requests } };
+        std::unique_ptr<request_server> server{ new request_server{ session, requests, hashes } };
         auto dispatcher = request_dispatcher::start(pool, threads);
         if (!dispatcher)
         {
@@ -198,6 +199,13 @@ namespace avis::world
                     log->warn("{} on {}: {}", handler.name(), shared->key(), reply.error().message);
                     (void)shared->reply_error(network::message_buffer{});
                     return;
+                }
+                if (hashes_ != nullptr)
+                {
+                    if (const auto prefix = handler.prefix({ .key = shared->key(), .payload = shared->payload() }))
+                    {
+                        hashes_->request_answered(*prefix, handler.name(), reply->span());
+                    }
                 }
                 if (reply->size() >= shared_reply_size)
                 {
