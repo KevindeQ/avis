@@ -67,6 +67,12 @@ namespace avis::driver_host::model_library
             return points_;
         }
 
+        // Per point of points()
+        std::span<const double> arc_lengths() const noexcept
+        {
+            return arc_lengths_;
+        }
+
     private:
         route_follower() = default;
 

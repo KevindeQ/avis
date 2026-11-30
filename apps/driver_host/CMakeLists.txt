@@ -1,7 +1,7 @@
 # The Driver Host application (docs/design/05a-driver-host.md, docs/tasks/20-driver-host.md): a headless console
 # executable. Everything but main() is in AVIS_DRIVER_HOST_COMPONENTS, an object library that the executable and
 # AVIS_TESTS both link (13 §2.1.1), so the components are tested without the process. Models are directories under
-# models/ whose sources are added here (task 20.11). Sources include each other as "driver_host/<file>.h" from apps/.
+# models/ whose sources are added here. Sources include each other as "driver_host/<file>.h" from apps/.
 add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	belief_publisher.cpp
 	belief_publisher.h
@@ -45,6 +45,9 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	model_library/pure_pursuit.h
 	model_library/route_follower.cpp
 	model_library/route_follower.h
+	models/example_constant_speed/example_constant_speed.cpp
+	models/example_lane_follower/example_lane_follower.cpp
+	models/recorded_trajectory/recorded_trajectory.cpp
 	model_conversions.cpp
 	model_conversions.h
 	model_instance.cpp

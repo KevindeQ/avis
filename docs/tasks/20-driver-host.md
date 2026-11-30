@@ -201,11 +201,15 @@ flowchart LR
 ## 20.11 Example models
 05a §7.
 
-- [ ] `example_constant_speed`: holds its heading at a constant speed on the ground (a `kinematic_bicycle` with a batched `ground`); the smallest complete model.
-- [ ] `example_lane_follower` (the reference model): follows the assigned route with `route_follower`, `pure_pursuit` and a speed PID; slows for objects in its path corridor from `ideal_objects` (or ignores objects with `objects: none`); drives a `kinematic_bicycle` with one batched `ground` per step; honours `actuation_delay` with `delayed<T>`; draws its corridor (`planner/corridor`), look-ahead point (`planner/lookahead`) and candidates (`planner/candidates`) as debug layers; publishes `control.steering`, `control.speed_error`, `planner.cost` as signals; emits a `model_event` when it brakes for an object. Its parameters are 05a §4's example schema.
-- [ ] `recorded_trajectory`: fetches the timed `recorded_drive` route at load and reports the recording's poses exactly at `t_k` (interpolated), with a discontinuity at step 0 only if the spawn differs; for the `recorded_frames` sensor model (05 §8.4) and the lidar check.
+- [x] `example_constant_speed`: holds its heading at a constant speed on the ground (a `kinematic_bicycle` with a batched `ground`); the smallest complete model.
+- [x] `example_lane_follower` (the reference model): follows the assigned route with `route_follower`, `pure_pursuit` and a speed PID; slows for objects in its path corridor from `ideal_objects` (or ignores objects with `objects: none`); drives a `kinematic_bicycle` with one batched `ground` per step; honours `actuation_delay` with `delayed<T>`; draws its corridor (`planner/corridor`), look-ahead point (`planner/lookahead`) and candidates (`planner/candidates`) as debug layers; publishes `control.steering`, `control.speed_error`, `planner.cost` as signals; emits a `model_event` when it brakes for an object. Its parameters are 05a §4's example schema.
+  - *As implemented:* 05a §7 has the rules. The candidates are speeds, since the path is the route; `planner.cost` is the chosen one's. `route_follower` gives out its arc lengths, which locating objects on the route needs.
+- [x] `recorded_trajectory`: fetches the timed `recorded_drive` route at load and reports the recording's poses exactly at `t_k` (interpolated), with a discontinuity at step 0 only if the spawn differs; for the `recorded_frames` sensor model (05 §8.4) and the lidar check.
+  - *Discontinuity at step 1, not 0:* step 0 has to return the spawn (02a §3.2), so a spawn that differs jumps to the recording at step 1.
 
 **Tests** (`test_example_models.cpp`, `[driver_host][unit]`, on `fake_world` with the synthetic world): the lane follower stays within 0.3 m of the route over the whole route at 8 m/s and stops behind a scripted object in its corridor; with `objects: none` it doesn't; the constant-speed model's heading doesn't drift; `recorded_trajectory` reports the recorded poses within 1 mm; all three pass the conformance suite.
+
+*As implemented: 17 cases. The synthetic world's route is straight and about 50 m long, so the 0.3 m are also checked on a flat world with two 90° bends of 30 m radius, at two timesteps and with actuation delays; stopping is tested on the flat world too. The conformance suite finds the models in the registry. A real run against a World is task 21's.*
 
 ## 20.12 `--record-hashes`, logs, docs
 03 §6, 02 §5.12, 13 §7.
