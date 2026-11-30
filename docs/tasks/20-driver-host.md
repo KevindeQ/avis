@@ -175,11 +175,13 @@ flowchart LR
 ## 20.9 Model library
 05a §5.3, §5.4, D-211, D-240.
 
-- [ ] `kinematic_bicycle`: a kinematic bicycle integrator over `(t_{k−1}, t_k]` (wheelbase, steering limits and rate, acceleration limits), with the wheel contact points for a batched `ground` per step; it returns a full `vehicle_state` (velocities and acceleration in the vehicle frame, speed, steering angle).
-- [ ] `delayed<T>`: a ring buffer that makes a decision at step `k` take effect at `k + d` (the actuation delay).
-- [ ] `pure_pursuit`, `pid`, `route_follower` (projection onto a route polyline with arc length, nearest segment search that's stable along the route), `ground_cache` (holds the corridor ground mesh from `ground_corridor` and applies the `ground` rule locally with the World's `h_up` and `h_down`).
+- [x] `kinematic_bicycle`: a kinematic bicycle integrator over `(t_{k−1}, t_k]` (wheelbase, steering limits and rate, acceleration limits), with the wheel contact points for a batched `ground` per step; it returns a full `vehicle_state` (velocities and acceleration in the vehicle frame, speed, steering angle).
+- [x] `delayed<T>`: a ring buffer that makes a decision at step `k` take effect at `k + d` (the actuation delay).
+- [x] `pure_pursuit`, `pid`, `route_follower` (projection onto a route polyline with arc length, nearest segment search that's stable along the route), `ground_cache` (holds the corridor ground mesh from `ground_corridor` and applies the `ground` rule locally with the World's `h_up` and `h_down`).
 
 **Tests** (`test_model_library.cpp`, `[driver_host][unit]`): a straight drive at constant speed covers `v × t`; a constant steering angle gives the expected turn radius; `delayed<T>` with `d = 2` returns the decision two steps late; pure pursuit converges onto a straight route from a 1 m offset; `route_follower` projects onto the right segment near a U-turn; `ground_cache` agrees with a fake World's `ground` on the synthetic world's tiles.
+
+*As implemented: 18 cases; 05a §5.4 has the rules. `ground_cache` is compared with the World's own `ground_rule` on the synthetic world, at over 60 000 points, instead of a fake's; that world's tiles meet exactly, so the gaps the weld closes are tested on hand-made tiles. `route_follower::create` fails for a route without two points apart.*
 
 ## 20.10 `model_testing` and the conformance suite
 05a §2.1, 13 §6.

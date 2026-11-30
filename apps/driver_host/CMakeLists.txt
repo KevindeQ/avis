@@ -34,6 +34,17 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	model/types.cpp
 	model/types.h
 	model/world_services.h
+	model_library/delayed.h
+	model_library/ground_cache.cpp
+	model_library/ground_cache.h
+	model_library/kinematic_bicycle.cpp
+	model_library/kinematic_bicycle.h
+	model_library/pid.cpp
+	model_library/pid.h
+	model_library/pure_pursuit.cpp
+	model_library/pure_pursuit.h
+	model_library/route_follower.cpp
+	model_library/route_follower.h
 	model_conversions.cpp
 	model_conversions.h
 	model_instance.cpp

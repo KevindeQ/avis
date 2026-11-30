@@ -124,6 +124,7 @@ target_sources(AVIS_TESTS
 		driver_host/test_host_service.cpp
 		driver_host/test_host_step_executor.cpp
 		driver_host/test_model_headers.cpp
+		driver_host/test_model_library.cpp
 		driver_host/test_model_registry.cpp
 		driver_host/test_world_client.cpp
 		geo/test_geo_cell_id.cpp

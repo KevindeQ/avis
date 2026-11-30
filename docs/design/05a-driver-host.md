@@ -171,6 +171,14 @@ Small, optional helpers that models choose to use; none is a host stage:
 - `pure_pursuit`, `pid`, `route_follower` (projection onto a route polyline with arc length).
 - `ground_cache`: holds the corridor ground mesh and applies the `ground` rule locally, for models that need many dependent samples within a step.
 
+They're plain classes in `avis::driver_host::model_library`, over the model interface's types only:
+
+- **`kinematic_bicycle`** moves along arcs of at most 5 ms with the steering at its rate limit; it stops at standstill unless `reverse` is set. `settle` puts it on the ground's answers: its height is the rear wheels', pitch and roll follow the axles' and sides' mean heights, a wheel without ground keeps its height. The heading is the bicycle's own, so the ground doesn't turn it. It reports the rear axle's velocity and the yaw rate; pitch and roll rates aren't reported. A kerb tilts it at once: there's no suspension.
+- **`delayed<T>`** with `d` steps: a decision pushed in `observe k` is `current()` in `advance k+d+1`, the motion from `t_{k+d}`.
+- **`pid`** limits its output and doesn't integrate past a limit. **`pure_pursuit`** is a function: vehicle pose, target point and wheelbase to a steering angle.
+- **`route_follower`** measures horizontally, with 3D arc lengths. After the first projection it searches 5 m back to 20 m ahead of the last one, and among those the nearest segment within 90° of the vehicle's heading, so neither a U-turn's other leg nor a crossing catches it. After a jump the model resets it. Beyond the route's ends, `point_at` goes on straight.
+- **`ground_cache`** answers like the World to within the weld's millimetre ([04a §3.5](04a-mesh-world.md)): the payloads aren't welded, so a point that meets no face is looked up again within 2 mm of one. `drivable` comes from the class table.
+
 ## 6. Debug drawing, signals and events
 
 What a model believes and intends is published on the host's own scene stream ([02 §6](02-communication.md#6-scene-stream)), straight to the Workbench (D-216). Everything belongs to step `k` and is committed with it.
