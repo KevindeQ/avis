@@ -52,6 +52,8 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	model_conversions.h
 	model_instance.cpp
 	model_instance.h
+	record_hashes.cpp
+	record_hashes.h
 	run_executor.h
 	run_load.cpp
 	run_load.h

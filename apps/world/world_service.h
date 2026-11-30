@@ -16,6 +16,7 @@
 // the executor's completions only post to it. state(), bound_session() and hosts_changed() may be called from any
 // thread.
 
+#include "application/session_endpoints.h"
 #include "application/work_queue.h"
 #include "world/run_executor.h"
 
@@ -49,20 +50,7 @@ namespace avis::world
         network::protocol::debug_mode_info debug_mode; // 05 §10
     };
 
-    // What comes and goes with the binding, besides the service's own: the hosts' and the Workbench's requests
-    // (requests/request_server.h), the logs and the telemetry (diagnostics_publisher.h). Called on the service thread.
-    class session_endpoints
-    {
-    public:
-        virtual ~session_endpoints() = default;
-
-        virtual result<void> bind(std::string_view session_id) = 0;
-        virtual void unbind() = 0;
-
-        // Around a step, its resume or its replay
-        virtual void step_started(std::uint64_t /*step*/) {}
-        virtual void step_ended() {}
-    };
+    using application::session_endpoints;
 
     struct world_service_options
     {

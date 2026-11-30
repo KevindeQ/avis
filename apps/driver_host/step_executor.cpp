@@ -105,6 +105,7 @@ namespace avis::driver_host
         {
             const std::scoped_lock lock{ mutex_ };
             enabled_layers_ = request.enabled_layers;
+            timings_ = {};
         }
         queue_->post(
             [this, binding = std::move(binding), request = std::move(request), done = std::move(done)]() mutable
@@ -113,6 +114,10 @@ namespace avis::driver_host
                 load_outcome outcome;
                 try
                 {
+                    if (options_.hashes != nullptr)
+                    {
+                        options_.hashes->begin_run();
+                    }
                     run_.reset(); // a reload is a fresh instance, and the old one is gone before
                     outcome = load_run(
                         binding,
@@ -159,6 +164,7 @@ namespace avis::driver_host
             [this, request, done = std::move(done)]() mutable
             {
                 wh::advance_reply reply = run_advance(request);
+                account(reply);
                 end();
                 done(std::move(reply));
             });
@@ -171,9 +177,43 @@ namespace avis::driver_host
             [this, request = std::move(request), done = std::move(done)]() mutable
             {
                 wh::observe_reply reply = run_observe(request);
+                account(reply);
                 end();
                 done(std::move(reply));
             });
+    }
+
+    template<typename Reply>
+    void step_executor::account(const Reply& reply)
+    {
+        {
+            const std::scoped_lock lock{ mutex_ };
+            for (const protocol::phase_timing& timing : reply.timings)
+            {
+                timings_.phases[timing.name] += timing.microseconds;
+            }
+            timings_.requests += reply.request_count;
+            if constexpr (std::is_same_v<Reply, wh::observe_reply>)
+            {
+                timings_.steps += reply.status == wh::phase_status::ok ? 1 : 0;
+            }
+        }
+        // A phase that the host's end interrupts ends by chance
+        if (options_.hashes == nullptr || stop_.stop_requested())
+        {
+            return;
+        }
+        const auto written = guarded(
+            [&]() -> result<void>
+            {
+                options_.hashes->reply(reply);
+                return {};
+            });
+        if (!written)
+        {
+            log::get("driver_host")
+                ->error("step {} isn't in the hashes: {}", reply.step_index, written.error().message);
+        }
     }
 
     wh::advance_reply step_executor::run_advance(const wh::advance_request& request)
@@ -266,6 +306,10 @@ namespace avis::driver_host
         {
             return std::unexpected{ received.error() };
         }
+        if (options_.hashes != nullptr)
+        {
+            options_.hashes->samples(request.step_index, *received, run_->sensors);
+        }
         const auto decoded = decode_samples(
             *received, run_->subscriptions, run_->sensors, request.step_index, request.simulation_time_ns);
         if (!decoded)
@@ -309,7 +353,19 @@ namespace avis::driver_host
         run_->published = std::move(*frames);
         run_->published_step = step;
         run_->next_sequence += run_->published.size();
+        if (options_.hashes != nullptr)
+        {
+            options_.hashes->stream(step, run_->published);
+        }
         run_->stream->publish(run_->published);
+        {
+            const std::scoped_lock lock{ mutex_ };
+            timings_.stream_messages += run_->published.size();
+            for (const stream_frame& message : run_->published)
+            {
+                timings_.stream_bytes += message.frame.size();
+            }
+        }
         timings.push_back({ "publishing", microseconds_since(start) });
         return {};
     }
@@ -353,6 +409,12 @@ namespace avis::driver_host
     {
         const std::scoped_lock lock{ mutex_ };
         return enabled_layers_;
+    }
+
+    run_timings step_executor::timings() const
+    {
+        const std::scoped_lock lock{ mutex_ };
+        return timings_;
     }
 
     run_progress step_executor::progress() const

@@ -2,10 +2,13 @@
 // and a scripted output. Task 13.13's fake World drives whole steps; elsewhere the test sends the phases itself, as the
 // World.
 
+#include "application/diagnostics_publisher.h"
 #include "driver_host/belief_publisher.h"
+#include "driver_host/driver_host_root.h"
 #include "driver_host/host_service.h"
 #include "driver_host/model/registry.h"
 #include "driver_host/model_conversions.h"
+#include "driver_host/record_hashes.h"
 #include "driver_host/sample_decoding.h"
 #include "driver_host/sample_receiver.h"
 #include "driver_host/step_executor.h"
@@ -18,9 +21,11 @@
 #include "helpers/temporary_directory.h"
 
 #include "avis/geo/cell_id.h"
+#include "avis/log.h"
 #include "avis/network/error.h"
 #include "avis/network/framing.h"
 #include "avis/network/key_expressions.h"
+#include "avis/network/protocol/diagnostics.h"
 #include "avis/network/protocol/host/control.h"
 #include "avis/network/protocol/host/discovery.h"
 #include "avis/network/protocol/scene_stream.h"
@@ -43,6 +48,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -359,10 +365,16 @@ sensors:
                               .signals = &no_output,
                               .events = &no_output,
                               .steps = steps != nullptr ? steps : &output },
-                  .tiles = &tiles });
+                  .tiles = &tiles,
+                  .hashes = hashes.get() });
             REQUIRE(started_executor);
             executor = std::move(*started_executor);
-            auto started = host_service::start(host(), *executor, avis::runtime::thread_pool(), { .host_id = "dh-1" });
+            auto started = host_service::start(
+                host(),
+                *executor,
+                avis::runtime::thread_pool(),
+                { .host_id = "dh-1" },
+                { .endpoints = { endpoints.begin(), endpoints.end() } });
             REQUIRE(started);
             service = std::move(*started);
             presence.emplace(
@@ -544,6 +556,8 @@ sensors:
         tile_payload_cache tiles{ cache_directory.path(), 1 << 20 };
         belief_publisher no_output; // the model's, whatever the steps' is
         scripted_output output;
+        std::unique_ptr<record_hashes> hashes; // for start(), with the endpoints
+        std::vector<avis::application::session_endpoints*> endpoints;
         std::unique_ptr<tests::fake_world> world_process;
         std::unique_ptr<step_executor> executor;
         std::unique_ptr<host_service> service;
@@ -1181,4 +1195,245 @@ TEST_CASE_METHOD(tests::runtime_fixture, "samples are decoded for the model", "[
         CHECK(view.kind == model::sensor_kind::camera);
         CHECK(view.payload.index() == 0);
     }
+}
+
+// ---- --record-hashes, logs and telemetry (docs/tasks/20-driver-host.md §20.12)
+
+namespace
+{
+    std::vector<std::string> lines_of(const std::string& text)
+    {
+        std::vector<std::string> lines;
+        std::istringstream stream{ text };
+        for (std::string line; std::getline(stream, line);)
+        {
+            lines.push_back(std::move(line));
+        }
+        return lines;
+    }
+
+    // The lines of one load, without the run
+    std::vector<std::string> lines_of_run(const std::string& text, const int run)
+    {
+        std::vector<std::string> lines;
+        const std::string prefix = std::to_string(run) + '\t';
+        for (const std::string& line : lines_of(text))
+        {
+            if (line.starts_with(prefix))
+            {
+                lines.push_back(line.substr(prefix.size()));
+            }
+        }
+        return lines;
+    }
+} // namespace
+
+TEST_CASE_METHOD(step_fixture, "identical runs record identical hashes, another one doesn't", "[driver_host]")
+{
+    auto recorded = std::make_unique<std::ostringstream>();
+    const std::ostringstream& text = *recorded;
+    hashes = std::make_unique<record_hashes>(std::move(recorded));
+    start();
+    constexpr std::uint64_t steps = 4;
+    for (int run = 1; run <= 3; ++run)
+    {
+        if (run > 1)
+        {
+            load();
+        }
+        if (run == 3)
+        {
+            const std::scoped_lock lock{ script_mutex };
+            on_advance = [](const model::advance_input& input, model::context&, model::vehicle_state& state)
+            { state.pose.position.x() += input.step_index == 2 ? 1e-9 : 0.0; };
+        }
+        for (std::uint64_t step = 0; step < steps; ++step)
+        {
+            REQUIRE(advance(step).status == phase_status::ok);
+            publish(lidar_id, step, lidar_sample(step));
+            publish(gnss_id, step, gnss_sample(step));
+            const std::vector<wh::sensor_range> ranges{ { .sensor_id = lidar_id, .first = step, .end = step + 1 },
+                                                        { .sensor_id = gnss_id, .first = step, .end = step + 1 } };
+            REQUIRE(observe(step, ranges).status == phase_status::ok);
+            if (run == 2 && step == 1)
+            {
+                // Repeats record nothing
+                REQUIRE(advance(step).status == phase_status::ok);
+                REQUIRE(observe(step, ranges).status == phase_status::ok);
+            }
+        }
+    }
+    const std::vector<std::string> all = lines_of(text.str());
+    REQUIRE_FALSE(all.empty());
+    CHECK(all[0] == "# avis driver host record-hashes 1: run step kind name sequence xxh3");
+
+    const std::vector<std::string> first = lines_of_run(text.str(), 1);
+    constexpr std::size_t per_step = 1 + 2 + frames_per_step + 1;
+    REQUIRE(first.size() == steps * per_step);
+    CHECK(first[per_step + 0].starts_with("1\treply\tadvance\t1\t"));
+    CHECK(first[per_step + 1].starts_with("1\tsample\troof_lidar\t1\t"));
+    CHECK(first[per_step + 2].starts_with("1\tsample\tgnss\t1\t"));
+    CHECK(first[per_step + 3].starts_with("1\tstream\tproperties\t2\t"));
+    CHECK(first[per_step + 4].starts_with("1\tstream\tevent\t3\t"));
+    CHECK(first[per_step + 5].starts_with("1\treply\tobserve\t1\t"));
+    CHECK(first[0].size() == std::string_view{ "0\treply\tadvance\t0\t" }.size() + 16);
+    CHECK(lines_of_run(text.str(), 2) == first);
+
+    // A nanometre in one step's report
+    const std::vector<std::string> other = lines_of_run(text.str(), 3);
+    REQUIRE(other.size() == first.size());
+    for (std::size_t i = 0; i < first.size(); ++i)
+    {
+        INFO(first[i]);
+        CHECK((first[i] == other[i]) == (i != 2 * per_step));
+    }
+}
+
+TEST_CASE_METHOD(step_fixture, "a fault is recorded, with what came before it", "[driver_host]")
+{
+    auto recorded = std::make_unique<std::ostringstream>();
+    const std::ostringstream& text = *recorded;
+    hashes = std::make_unique<record_hashes>(std::move(recorded));
+    start();
+    run_steps(0, 1);
+    {
+        const std::scoped_lock lock{ output.mutex };
+        output.mistake = "not a number";
+    }
+    REQUIRE(advance(1).status == phase_status::ok);
+    publish(gnss_id, 0, gnss_sample(1));
+    const std::vector<wh::sensor_range> ranges{ { .sensor_id = gnss_id, .first = 0, .end = 1 } };
+    REQUIRE(observe(1, ranges).status == phase_status::host_fault);
+
+    const std::vector<std::string> lines = lines_of_run(text.str(), 1);
+    REQUIRE(lines.size() == 2 + frames_per_step + 3);
+    CHECK(lines[lines.size() - 3].starts_with("1\treply\tadvance\t1\t"));
+    CHECK(lines[lines.size() - 2].starts_with("1\tsample\tgnss\t0\t"));
+    CHECK(lines[lines.size() - 1].starts_with("1\treply\tobserve\t1\t"));
+}
+
+TEST_CASE("a reply's timings aren't hashed", "[driver_host][unit]")
+{
+    wh::advance_reply advanced{ .step_index = 3, .request_count = 2 };
+    const std::uint64_t advance_hash = reply_hash(advanced);
+    advanced.timings.push_back({ "advance", 12 });
+    CHECK(reply_hash(advanced) == advance_hash);
+    advanced.request_count = 3;
+    CHECK(reply_hash(advanced) != advance_hash);
+
+    wh::observe_reply observed{ .step_index = 3, .stream_first = 1, .stream_end = 4 };
+    const std::uint64_t observe_hash = reply_hash(observed);
+    observed.timings.push_back({ "samples", 12 });
+    CHECK(reply_hash(observed) == observe_hash);
+    observed.stream_end = 5;
+    CHECK(reply_hash(observed) != observe_hash);
+}
+
+TEST_CASE("a hash file that can't be created is refused", "[driver_host][unit]")
+{
+    const tests::temporary_directory directory;
+    const auto refused = record_hashes::create(directory.path() / "missing" / "hashes.txt");
+    REQUIRE_FALSE(refused);
+    CHECK_THAT(refused.error().message, ContainsSubstring("--record-hashes") && ContainsSubstring("hashes.txt"));
+    CHECK(record_hashes::create(directory.path() / "hashes.txt"));
+}
+
+TEST_CASE_METHOD(step_fixture, "a model's log and the telemetry reach the Workbench", "[driver_host]")
+{
+    std::mutex mutex;
+    std::vector<protocol::log_record> records;
+    std::vector<protocol::telemetry> telemetry;
+    auto log_subscriber = tests::make_subscriber(
+        workbench(),
+        tests::checked_key(keys::host_log(session_id, host_id)),
+        [&](const avis::network::message_view sample)
+        {
+            if (auto record = tests::decode_frame<protocol::log_record>(sample.payload()))
+            {
+                const std::scoped_lock lock{ mutex };
+                records.push_back(std::move(*record));
+            }
+        });
+    auto telemetry_subscriber = tests::make_subscriber(
+        workbench(),
+        tests::checked_key(keys::host_telemetry(session_id, host_id)),
+        [&](const avis::network::message_view sample)
+        {
+            if (auto message = tests::decode_frame<protocol::telemetry>(sample.payload()))
+            {
+                const std::scoped_lock lock{ mutex };
+                telemetry.push_back(std::move(*message));
+            }
+        });
+    auto diagnostics = avis::application::diagnostics_publisher::create(
+        host(),
+        avis::runtime::thread_pool(),
+        { .log_key = keys::host_log,
+          .telemetry_key = keys::host_telemetry,
+          .logger = "driver_host",
+          .telemetry = [this] { return telemetry_counters({ .private_bytes = 7 }, tiles, executor->timings()); },
+          .telemetry_interval = 20ms });
+    REQUIRE(diagnostics);
+    endpoints.push_back(diagnostics->get());
+    {
+        const std::scoped_lock lock{ script_mutex };
+        on_observe = [](const model::observation& input, model::context& context) -> avis::result<void>
+        {
+            context.log().info("observing {}", input.step_index);
+            context.log().debug("too fine");
+            return {};
+        };
+    }
+    start();
+    run_steps(0, 3);
+
+    const auto record = [&](const std::string_view message) -> std::optional<protocol::log_record>
+    {
+        const std::scoped_lock lock{ mutex };
+        const auto found = std::ranges::find(records, message, &protocol::log_record::message);
+        return found != records.end() ? std::optional{ *found } : std::nullopt;
+    };
+    REQUIRE(tests::wait_for([&] { return record("observing 2").has_value(); }));
+    CHECK(record("observing 1")->logger == "model.scripted");
+    CHECK(record("observing 1")->level == protocol::log_level::info);
+    CHECK(record("observing 1")->step_index == 1);
+    CHECK(record("observing 2")->step_index == 2);
+    CHECK_FALSE(record("too fine").has_value());
+    {
+        const std::scoped_lock lock{ mutex };
+        // The load's are no step's
+        const auto loaded = std::ranges::find_if(
+            records, [](const protocol::log_record& r) { return r.message.starts_with("loaded 'scripted'"); });
+        REQUIRE(loaded != records.end());
+        CHECK_FALSE(loaded->has_step());
+        CHECK(loaded->logger == "driver_host");
+    }
+
+    const auto counter = [&](const std::string_view name) -> std::optional<double>
+    {
+        const std::scoped_lock lock{ mutex };
+        if (telemetry.empty())
+        {
+            return std::nullopt;
+        }
+        const auto found = std::ranges::find(telemetry.back().counters, name, &protocol::telemetry_counter::name);
+        return found != telemetry.back().counters.end() ? std::optional{ found->value } : std::nullopt;
+    };
+    REQUIRE(tests::wait_for([&] { return counter("run.steps") == 3.0; }));
+    CHECK(counter("process.private_bytes") == 7.0);
+    CHECK(counter("run.stream_messages") == 3.0 * frames_per_step);
+    CHECK(counter("run.stream_bytes") > 0.0);
+    CHECK(counter("run.requests") == 0.0);
+    CHECK(counter("tile_cache.fetches") == 0.0);
+    for (const char* const phase : { "advance", "samples", "observe", "publishing" })
+    {
+        CHECK(counter("timings." + std::string{ phase } + "_us").has_value());
+    }
+
+    load(); // a run's counters start again
+    CHECK(executor->timings().steps == 0);
+    CHECK(executor->timings().phases.empty());
+
+    service.reset(); // before its endpoints
+    diagnostics->reset();
 }

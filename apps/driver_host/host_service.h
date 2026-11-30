@@ -17,6 +17,7 @@
 // Threads: everything runs on the service thread, a long-running thread of the runtime's pool. The Zenoh handlers and
 // the executor's completions only post to it. state() and binding() may be called from any thread.
 
+#include "application/session_endpoints.h"
 #include "driver_host/run_executor.h"
 
 #include "avis/error.h"
@@ -45,6 +46,8 @@ namespace avis::driver_host
 
     struct host_service_options
     {
+        // Bound in this order, unbound in reverse; they outlive the service
+        std::vector<application::session_endpoints*> endpoints;
         std::chrono::milliseconds heartbeat_interval{ 500 }; // host_status (02a §3.4)
     };
 

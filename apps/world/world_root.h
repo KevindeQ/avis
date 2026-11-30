@@ -12,7 +12,7 @@
 //
 // Thread: created and destroyed on the main thread, with avis::runtime alive.
 
-#include "world/diagnostics_publisher.h"
+#include "application/diagnostics_publisher.h"
 #include "world/record_hashes.h"
 #include "world/requests/request_server.h"
 #include "world/sensors/acceleration_scene.h"
@@ -169,7 +169,7 @@ namespace avis::world
         std::unique_ptr<step_executor> executor_;
         std::unique_ptr<world_requests> requests_;
         std::unique_ptr<request_server> request_server_;
-        std::unique_ptr<diagnostics_publisher> diagnostics_;
+        std::unique_ptr<application::diagnostics_publisher> diagnostics_;
         std::unique_ptr<world_service> service_;
         // Destroyed bottom-up: shaders, then the completion thread, then the device (the destructor idles the GPU
         // first)

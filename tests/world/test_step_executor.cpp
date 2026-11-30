@@ -1019,7 +1019,7 @@ TEST_CASE("An image is hashed as its decoded pixels", "[world][unit]")
     {
         const auto frame = network::encode_message(9, image);
         REQUIRE(frame.has_value());
-        return sample_hash(frame->span());
+        return avis::application::sample_hash(frame->span());
     };
     wh::camera_image raw{ .width = width, .height = height, .row_stride = width * 3, .data = pixels };
 

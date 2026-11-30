@@ -214,9 +214,16 @@ flowchart LR
 ## 20.12 `--record-hashes`, logs, docs
 03 §6, 02 §5.12, 13 §7.
 
-- [ ] `record_hashes.*`: per step an xxh3 of every reply (without `timings`) and stream message, for task 21.
-- [ ] `log_record`s of `info` and above on `…/log` with the step, the `model.<name>` logger for model logs (13 §7), and `telemetry` (per-model memory, cumulative timings).
-- [ ] Update [05a](../design/05a-driver-host.md) wherever the implementation differs (the model value types, `parameter_node`, the registry mechanism, the conformance hook), add rows to the [README](README.md), and an **As implemented** section here.
+- [x] `record_hashes.*`: per step an xxh3 of every reply (without `timings`) and stream message, for task 21.
+  - *As implemented:* 05a §11 has the lines. The observed samples are in it too (03 §6, and 22.15 expects them), hashed as the World does. The form moved out of the World's recorder into `hash_file.*` in `AVIS_APPLICATION`.
+- [x] `log_record`s of `info` and above on `…/log` with the step, the `model.<name>` logger for model logs (13 §7), and `telemetry` (per-model memory, cumulative timings).
+  - *As implemented:* the World's `diagnostics_publisher.*` moved to `AVIS_APPLICATION`, with `session_endpoints.h`: `bind` has the process's id in the session too, and `host_service` calls the endpoints around its phases. The per-model memory is the process's, since a host runs one model. `application_threads` is 4.
+- [x] Update [05a](../design/05a-driver-host.md) wherever the implementation differs (the model value types, `parameter_node`, the registry mechanism, the conformance hook), add rows to the [README](README.md), and an **As implemented** section here.
+  - *As implemented:* the notes are per item, like task 19's; 05a was kept up with each task. The README's rows were there, and those of the open points done are marked.
+
+**Tests:** two identical runs record identical hashes and another doesn't; repeats aren't recorded; `timings` are excluded; a fault is; a model's log and the counters reach the Workbench.
+
+*As implemented: 5 cases in `test_host_step_executor.cpp`, 1 in `test_host_service.cpp` (the endpoints), and the root's case records and publishes too. A manual run of the executable wrote its file and stopped through its event, and refused a file it can't create. Not covered: a failing write (a full disk), two processes' files (task 21.2 and its determinism tests), and a Workbench showing the logs (task 12, Part B).*
 
 ## Acceptance criteria
 - The Driver Host starts headless with no dataset, pack or GPU, is found by scouting, binds under the scenario's id, and follows 02a §3.6's state machine.
@@ -229,4 +236,4 @@ flowchart LR
 - **Model-facing types.** *(Done in 20.2, as proposed.)* 05a §2 names types (`contact`, `vehicle_state`, `run_frame`, `sensor_info`) without fixing where they live. Proposed: value types in `avis::driver_host::model`, converted from the protocol by the host, so models compile without network headers and the protocol can change without touching models.
 - **Static-init registration in an object library.** *(Done in 20.2: the linker keeps it.)* `AVIS_REGISTER_MODEL` relies on static initialisers, which an object library keeps (unlike a static library). If a model's registration is dropped by the linker anyway, a generated list of model `info` objects replaces it.
 - **Detecting wall-clock reads.** *(Done in 20.10, as proposed.)* The conformance suite can't intercept `std::chrono::steady_clock` in model code. Proposed: the suite checks bit-identical outputs under different wall-clock speeds (a model reading the clock for logic diverges), and code review covers the rest.
-- **SEH tests under ASan.** ASan intercepts access violations itself; the SEH tests are excluded from the ASan run and kept in Debug and Release.
+- **SEH tests under ASan.** *(Done in 20.8, as proposed.)* ASan intercepts access violations itself; the SEH tests are excluded from the ASan run and kept in Debug and Release.

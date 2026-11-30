@@ -342,7 +342,7 @@ A heartbeat from the World's **service thread**, every 500 ms while a `load` or 
 
 ### 5.12 Log record and telemetry (pub/sub, best effort)
 - `log_record`: `timestamp_ns (wall)`, `level`, `logger`, `message`, `step_index (u64, or max for none)`. The Workbench's log panel tags each record by source and step, so a log line can be found from the timeline ([12 §11.4](12-workbench.md#114-timeline)).
-- `telemetry`: `timestamp_ns (wall)`, `counters[] {name, value f64}`: tile residency and prefetch, GPU memory, per-model memory, cumulative timings (the World's: [05 §14](05-world.md#14-logs-and-telemetry)). No scene or sensor data.
+- `telemetry`: `timestamp_ns (wall)`, `counters[] {name, value f64}`: tile residency and prefetch, GPU memory, per-model memory, cumulative timings (the World's: [05 §14](05-world.md#14-logs-and-telemetry); a host's: [05a §11](05a-driver-host.md#11-hashes-logs-and-telemetry)). No scene or sensor data.
 
 ### 5.13 Not yet in the catalogue
 

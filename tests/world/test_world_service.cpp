@@ -798,7 +798,7 @@ TEST_CASE_METHOD(service_fixture, "The requests' endpoints come and go with the 
     class recorded_endpoints final : public session_endpoints
     {
     public:
-        avis::result<void> bind(const std::string_view session_id) override
+        avis::result<void> bind(const std::string_view session_id, std::string_view) override
         {
             const std::scoped_lock lock{ mutex };
             bound = session_id;

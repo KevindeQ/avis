@@ -12,6 +12,7 @@
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <string_view>
 #include <utility>
 
@@ -69,7 +70,7 @@ namespace avis::driver_host
             session{ session_in },
             executor{ executor_in },
             description{ std::move(description_in) },
-            options{ options_in }
+            options{ std::move(options_in) }
         {}
 
         network::session& session;
@@ -257,6 +258,13 @@ namespace avis::driver_host
             busy = true;
             operation_phase = phase;
             operation_step = step;
+            if (running != state_kind::loading)
+            {
+                for (application::session_endpoints* const endpoints : options.endpoints)
+                {
+                    endpoints->step_started(step);
+                }
+            }
             set_state(running);
             publish_status();
             schedule_beat();
@@ -270,6 +278,10 @@ namespace avis::driver_host
             {
                 queue->cancel(*beat_id);
                 beat_id.reset();
+            }
+            for (application::session_endpoints* const endpoints : options.endpoints)
+            {
+                endpoints->step_ended();
             }
             set_state(next);
             publish_status();
@@ -414,6 +426,14 @@ namespace avis::driver_host
                 session_queryables.push_back(std::move(*declared));
             }
 
+            for (application::session_endpoints* const endpoints : options.endpoints)
+            {
+                if (auto done = endpoints->bind(bound.session_id, bound.host_id); !done)
+                {
+                    return done;
+                }
+            }
+
             auto status_key = keys::host_status(bound.session_id, bound.host_id);
             if (!status_key)
             {
@@ -477,6 +497,11 @@ namespace avis::driver_host
             if (is_bound())
             {
                 log->info("unbound from session {}", bound.session_id);
+            }
+            // After the last of the session's records
+            for (application::session_endpoints* const endpoints : options.endpoints | std::views::reverse)
+            {
+                endpoints->unbind();
             }
             bound = {};
             {
@@ -833,7 +858,7 @@ namespace avis::driver_host
         host_description description,
         host_service_options options)
     {
-        auto state = std::make_unique<impl>(session, executor, std::move(description), options);
+        auto state = std::make_unique<impl>(session, executor, std::move(description), std::move(options));
         auto queue = work_queue::start(pool, "host-service", "driver_host");
         if (!queue)
         {

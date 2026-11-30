@@ -1,17 +1,17 @@
-#ifndef AVIS_WORLD_DIAGNOSTICS_PUBLISHER_H
-#define AVIS_WORLD_DIAGNOSTICS_PUBLISHER_H
+#ifndef AVIS_SHARED_APPLICATION_DIAGNOSTICS_PUBLISHER_H
+#define AVIS_SHARED_APPLICATION_DIAGNOSTICS_PUBLISHER_H
 
-// The World's logs and telemetry for the Workbench (docs/design/02-communication.md §5.12, 13 §7), while the World is
-// bound: every logger's records of info and above on …/log, tagged with the step in progress, and telemetry every
-// interval on …/telemetry. Best effort: puts that fail aren't reported, records above log_capacity between two flushes
-// are dropped (and counted in a record of their own), and nothing waits for either.
+// The World's and the Driver Host's logs and telemetry for the Workbench (docs/design/02-communication.md §5.12,
+// 13 §7), while the process is bound: every logger's records of info and above on …/log, tagged with the step in
+// progress, and telemetry every interval on …/telemetry. Best effort: puts that fail aren't reported, records above
+// log_capacity between two flushes are dropped (and counted in a record of their own), and nothing waits for either.
 //
 // Threads: a log record is queued on the thread that logs and published on the publisher's own thread (a long-running
 // pool thread), which also reads the telemetry; records logged there aren't published, so publishing can't feed
 // itself. bind, unbind, step_started and step_ended are the service's.
 
+#include "application/session_endpoints.h"
 #include "application/work_queue.h"
-#include "world/world_service.h"
 
 #include "avis/error.h"
 #include "avis/network/protocol/diagnostics.h"
@@ -30,11 +30,14 @@
 #include <string_view>
 #include <vector>
 
-namespace avis::world
+namespace avis::application
 {
     struct diagnostics_options
     {
-        std::string world_id;
+        // Where each goes, by session and the process's id in it (network::keys::world_log, host_log, ...)
+        result<std::string> (*log_key)(std::string_view session, std::string_view id) = nullptr;
+        result<std::string> (*telemetry_key)(std::string_view session, std::string_view id) = nullptr;
+        std::string logger; // the application's, for the publisher's own records
         // The counters of a telemetry message, on the publisher's thread; none: no telemetry
         std::function<std::vector<network::protocol::telemetry_counter>()> telemetry;
         std::chrono::milliseconds telemetry_interval{ 1'000 };
@@ -53,7 +56,7 @@ namespace avis::world
         diagnostics_publisher(const diagnostics_publisher&) = delete;
         diagnostics_publisher& operator=(const diagnostics_publisher&) = delete;
 
-        result<void> bind(std::string_view session_id) override;
+        result<void> bind(std::string_view session_id, std::string_view id) override;
         void unbind() override;
         void step_started(std::uint64_t step) override;
         void step_ended() override;
@@ -78,6 +81,6 @@ namespace avis::world
         std::optional<std::uint64_t> telemetry_timer_;
         std::unique_ptr<application::work_queue> queue_; // stopped first
     };
-} // namespace avis::world
+} // namespace avis::application
 
 #endif

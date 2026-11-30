@@ -13,6 +13,7 @@
 
 #include "application/work_queue.h"
 #include "driver_host/model/registry.h"
+#include "driver_host/record_hashes.h"
 #include "driver_host/run_executor.h"
 #include "driver_host/run_load.h"
 
@@ -24,6 +25,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -39,6 +41,17 @@ namespace avis::driver_host
         tile_payload_cache* tiles = nullptr; // not nullptr
         watchdog* calls = nullptr; // of the model; nullptr: they aren't watched
         unsigned suggested_thread_count = 1;
+        record_hashes* hashes = nullptr; // --record-hashes
+    };
+
+    // What the run's steps cost so far, for telemetry (02 §5.12)
+    struct run_timings
+    {
+        std::uint64_t steps = 0; // observed
+        std::uint64_t requests = 0; // the model's, to the World
+        std::uint64_t stream_messages = 0; // published, repeats not counted
+        std::uint64_t stream_bytes = 0;
+        std::map<std::string, std::uint64_t> phases; // microseconds, by the replies' names
     };
 
     class step_executor final : public run_executor
@@ -64,6 +77,9 @@ namespace avis::driver_host
         std::vector<std::string> set_layers(std::vector<std::string> enabled) override;
         run_progress progress() const override;
 
+        // The loaded run's, or the last one's. Any thread.
+        run_timings timings() const;
+
     private:
         using clock = std::chrono::steady_clock;
 
@@ -79,6 +95,10 @@ namespace avis::driver_host
             const network::protocol::world_host::observe_request& request, network::protocol::phase_timings& timings);
         result<void> publish(std::uint64_t step, network::protocol::phase_timings& timings);
 
+        // A phase ended: its timings, and its line in the hashes
+        template<typename Reply>
+        void account(const Reply& reply);
+
         std::vector<std::string> enabled_layers() const;
         void begin(network::protocol::world_host::host_phase phase);
         void end();
@@ -92,6 +112,7 @@ namespace avis::driver_host
         clock::time_point phase_start_{};
         std::optional<clock::duration> phase_duration_{ clock::duration::zero() }; // once the phase has ended
         std::vector<std::string> enabled_layers_;
+        run_timings timings_; // the run's
 
         std::unique_ptr<loaded_run> run_; // the executor thread's
         std::unique_ptr<application::work_queue> queue_;

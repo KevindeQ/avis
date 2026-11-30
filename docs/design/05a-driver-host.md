@@ -13,7 +13,7 @@
 | Built-in models | `avis::driver_host::models::<name>` | `AVIS_DRIVER_HOST` | `apps/driver_host/models/<name>/` |
 | Belief and debug publisher | `avis::driver_host` | `AVIS_DRIVER_HOST` | `apps/driver_host/belief_publisher.*` |
 | Fault firewall (SEH thunk) | `avis::driver_host` | `AVIS_DRIVER_HOST` | `apps/driver_host/fault_firewall.*` |
-| Command line, the configuration's common sections, crash handler, stop signal (shared with the World) | `avis::application` | `AVIS_APPLICATION` | `apps/shared/application/` |
+| Command line, the configuration's common sections, crash handler, stop signal, hash file, logs and telemetry (shared with the World) | `avis::application` | `AVIS_APPLICATION` | `apps/shared/application/` |
 
 The executable is `driver_host` (`avis_driver_host.exe`). There's no plug-in SDK, no DLL loading and no C ABI: models are C++ code compiled into the Driver Host (D-217).
 
@@ -279,7 +279,30 @@ avis_driver_host.exe [--configuration driver_host.yaml] [--host-id <id>]
 | Service thread (pool, long-running) | State machine, every query of the Workbench and the World ([02a §3.6](02a-world-host-protocol.md#36-host-state-machine)), `host_status` heartbeat |
 | Step executor (pool, long-running) | All model calls (a model's creation and destruction too), World requests, belief publishing |
 | Watchdog (pool, long-running; not in debug mode) | Dumps a model call that hangs (§8) |
+| Diagnostics (pool, long-running) | Publishes the logs and the telemetry (§11) |
 | Parallel workers (runtime's pool) | Sample decoding (QOI), belief serialisation |
 | Model threads (optional, owned by the model) | §5.1 |
 
-`driver_host_root` creates the session, the watchdog, the step executor and the service, and is the only place that knows their types. `host_service` holds the state machine, the binding and the cached replies, and no run logic: it asks a `run_executor` (`run_executor.h`) to load, advance, observe, replay (re-publish) and unload, one at a time, each with a completion. It stops in the reverse order: the service first, so the host disappears, then the executor with its model, then the session.
+`driver_host_root` creates the session, the watchdog, the step executor, the diagnostics publisher and the service, and is the only place that knows their types. `host_service` holds the state machine, the binding and the cached replies, and no run logic: it asks a `run_executor` (`run_executor.h`) to load, advance, observe, replay (re-publish) and unload, one at a time, each with a completion. It stops in the reverse order: the service first, so the host disappears, then the diagnostics, then the executor with its model, then the session.
+
+## 11. Hashes, logs and telemetry
+
+**`--record-hashes <file>`** writes an xxh3 per item in [05 §13](05-world.md#13-determinism)'s form: `run`, `step`, `kind`, `name`, `sequence`, `hash`. A file that can't be created ends the process at startup. A step's lines are, in this order:
+
+| `kind` | `name` | `sequence` | What's hashed |
+|---|---|---|---|
+| `reply` | `advance` | The step | The `advance` reply without its `timings` (A-94) |
+| `sample` | The sensor, in the setup's order, then by sequence | The sample's | What the World delivered, hashed as the World hashes it, so a sample's line has the same hash in both files |
+| `stream` | The channel, in stream order | The stream's | The frame |
+| `reply` | `observe` | The step | The `observe` reply without its `timings` |
+
+So the first line that differs tells a model that diverged from one that was given other samples. Repeats record nothing, and neither does a phase that the host's own end interrupts. A faulted phase has its reply, with its message: one that names an address, or a World that was lost, may differ between runs. The file is flushed after each phase. World requests are in the World's file.
+
+While the host is bound it forwards its **logs** and its **telemetry** to the Workbench on its session keys, under the scenario's id, with the World's publisher and rules ([05 §14](05-world.md#14-logs-and-telemetry)). A record logged while a phase runs (its repeat included) carries the step; the load's, and what a model's own threads log between the phases, carry none. `model.<name>` is the model's logger. The telemetry, once per second:
+
+| Counters | |
+|---|---|
+| `process.private_bytes`, `process.working_set_bytes` | The process's memory. A host runs one model, so this is the per-model memory of [02 §5.12](02-communication.md#512-log-record-and-telemetry-pubsub-best-effort), with the host's own in it; the heap doesn't tell the two apart. |
+| `tile_cache.memory_bytes`, `tile_cache.disk_bytes`, `tile_cache.fetches` | The cache's meshes in memory and its files (§5.2); payloads asked of a World since the process started |
+| `run.steps`, `run.requests`, `run.stream_messages`, `run.stream_bytes` | The run's observed steps, its counted World requests, and its scene stream without repeats; from 0 at each load |
+| `timings.advance_us`, `timings.samples_us`, `timings.observe_us`, `timings.publishing_us` | The run's cumulative phase timings, as in its replies |

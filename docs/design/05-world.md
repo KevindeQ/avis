@@ -56,7 +56,9 @@ apps/world/
   scene_publisher.{h,cpp}     # diff → scene stream, stream sequence, retry cache
   step_faults.{h,cpp}         # which status a failure ends its step with (§11)
   record_hashes.{h,cpp}       # --record-hashes (§13)
-  diagnostics_publisher.{h,cpp} # logs and telemetry (§14)
+apps/shared/application/
+  hash_file.{h,cpp}           # the hash file's form, shared with the Driver Host (§13)
+  diagnostics_publisher.{h,cpp} # logs and telemetry, shared with the Driver Host (§14)
 ```
 
 ### 2.1 Threads

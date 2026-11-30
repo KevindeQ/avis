@@ -1,8 +1,7 @@
-#include "world/diagnostics_publisher.h"
+#include "application/diagnostics_publisher.h"
 
 #include "avis/log.h"
 #include "avis/network/framing.h"
-#include "avis/network/key_expressions.h"
 
 #include <spdlog/sinks/base_sink.h>
 
@@ -11,12 +10,11 @@
 #include <mutex>
 #include <utility>
 
-namespace avis::world
+namespace avis::application
 {
     namespace
     {
         namespace protocol = network::protocol;
-        namespace keys = network::keys;
 
         constexpr network::publisher_options best_effort{ .reliability = network::reliability::best_effort,
                                                           .congestion = network::congestion_control::drop };
@@ -112,7 +110,7 @@ namespace avis::world
         network::session& session, threading::thread_pool& pool, diagnostics_options options)
     {
         std::unique_ptr<diagnostics_publisher> publisher{ new diagnostics_publisher{ session, std::move(options) } };
-        auto queue = application::work_queue::start(pool, "world-diagnostics", "world");
+        auto queue = application::work_queue::start(pool, "diagnostics", publisher->options_.logger);
         if (!queue)
         {
             return std::unexpected{ std::move(queue).error() };
@@ -143,15 +141,15 @@ namespace avis::world
         }
     }
 
-    result<void> diagnostics_publisher::bind(const std::string_view session_id)
+    result<void> diagnostics_publisher::bind(const std::string_view session_id, const std::string_view id)
     {
         unbind();
-        auto log_key = keys::world_log(session_id, options_.world_id);
+        auto log_key = options_.log_key(session_id, id);
         if (!log_key)
         {
             return std::unexpected{ std::move(log_key).error() };
         }
-        auto telemetry_key = keys::world_telemetry(session_id, options_.world_id);
+        auto telemetry_key = options_.telemetry_key(session_id, id);
         if (!telemetry_key)
         {
             return std::unexpected{ std::move(telemetry_key).error() };
@@ -222,7 +220,7 @@ namespace avis::world
             records.push_back(
                 { .timestamp_ns = nanoseconds(std::chrono::system_clock::now()),
                   .level = protocol::log_level::warn,
-                  .logger = "world",
+                  .logger = options_.logger,
                   .message = std::format("{} log records weren't sent: too many at once", dropped) });
         }
         for (const protocol::log_record& record : records)
@@ -249,4 +247,4 @@ namespace avis::world
         }
         telemetry_timer_ = queue_->post_after(options_.telemetry_interval, [this] { publish_telemetry(); });
     }
-} // namespace avis::world
+} // namespace avis::application

@@ -527,10 +527,12 @@ namespace avis::world
             return std::unexpected{ std::move(server).error() };
         }
         root->request_server_ = std::move(*server);
-        auto diagnostics = diagnostics_publisher::create(
+        auto diagnostics = application::diagnostics_publisher::create(
             *root->session_,
             runtime::thread_pool(),
-            { .world_id = configuration.world_id,
+            { .log_key = network::keys::world_log,
+              .telemetry_key = network::keys::world_telemetry,
+              .logger = "world",
               .telemetry = [store = root->store_.get(), device = root->device_.get(), run = root->executor_.get()]
               {
                   return telemetry_counters(

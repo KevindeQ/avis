@@ -12,8 +12,6 @@ add_library(AVIS_WORLD_COMPONENTS OBJECT
 	contact_report.h
 	contacts.cpp
 	contacts.h
-	diagnostics_publisher.cpp
-	diagnostics_publisher.h
 	geometry/bvh.cpp
 	geometry/bvh.h
 	geometry/ground_rule.cpp

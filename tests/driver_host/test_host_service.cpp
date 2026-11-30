@@ -9,6 +9,7 @@
 #include "helpers/fake_support.h"
 #include "helpers/network_fixture.h"
 #include "helpers/network_ports.h"
+#include "helpers/runtime_fixture.h"
 #include "helpers/temporary_directory.h"
 
 #include "avis/network/key_expressions.h"
@@ -24,6 +25,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -351,12 +353,12 @@ namespace
         }
 
         // Starts the service on the host's session, and the World's presence; waits until everyone knows them
-        void start(const host_service_options options = {})
+        void start(host_service_options options = {})
         {
             world_presence.emplace(
                 avis::tests::make_liveliness(world(), avis::tests::checked_key(keys::world_liveliness(world_id))));
-            auto started =
-                host_service::start(host(), executor, avis::runtime::thread_pool(), test_description(), options);
+            auto started = host_service::start(
+                host(), executor, avis::runtime::thread_pool(), test_description(), std::move(options));
             REQUIRE(started);
             service = std::move(*started);
             settle();
@@ -964,6 +966,69 @@ TEST_CASE_METHOD(service_fixture, "layers are set in every bound state", "[drive
     }
 }
 
+TEST_CASE_METHOD(service_fixture, "the endpoints come and go with the binding, around the phases", "[driver_host]")
+{
+    class recorded_endpoints final : public avis::application::session_endpoints
+    {
+    public:
+        avis::result<void> bind(const std::string_view session, const std::string_view id) override
+        {
+            record("bind " + std::string{ session } + " " + std::string{ id });
+            return {};
+        }
+
+        void unbind() override
+        {
+            record("unbind");
+        }
+
+        void step_started(const std::uint64_t step) override
+        {
+            record("step " + std::to_string(step));
+        }
+
+        void step_ended() override
+        {
+            record("end");
+        }
+
+        std::vector<std::string> take()
+        {
+            const std::scoped_lock lock{ mutex };
+            return std::exchange(events, {});
+        }
+
+    private:
+        void record(std::string event)
+        {
+            const std::scoped_lock lock{ mutex };
+            events.push_back(std::move(event));
+        }
+
+        std::mutex mutex;
+        std::vector<std::string> events;
+    };
+    using events = std::vector<std::string>;
+
+    recorded_endpoints endpoints;
+    start({ .endpoints = { &endpoints } });
+    CHECK(endpoints.take().empty());
+    bind();
+    CHECK(endpoints.take() == events{ "bind 0123456789abcdef host-a" });
+    // A phase ends after its reply: the next reply is behind it
+    load_ready();
+    CHECK(bench.layers({}).known_layers.size() == 1);
+    CHECK(endpoints.take() == events{ "end" });
+    REQUIRE(bench.advance(0).status == wh::phase_status::ok);
+    REQUIRE(bench.observe(0).status == wh::phase_status::ok);
+    REQUIRE(bench.observe(0).status == wh::phase_status::ok); // a repeat publishes again
+    CHECK(bench.layers({}).known_layers.size() == 1);
+    CHECK(endpoints.take() == events{ "step 0", "end", "step 0", "end", "step 0", "end" });
+    bench.disconnect();
+    CHECK(endpoints.take() == events{ "unbind" });
+    service.reset();
+}
+
 TEST_CASE_METHOD(service_fixture, "host_status beats during a load and a slow phase", "[driver_host]")
 {
     start();
@@ -1074,7 +1139,25 @@ TEST_CASE_METHOD(service_fixture, "an invalid host id doesn't start", "[driver_h
     CHECK_FALSE(host_service::start(host(), executor, avis::runtime::thread_pool(), description));
 }
 
-TEST_CASE_METHOD(avis::tests::network_fixture, "driver_host_root makes the host discoverable", "[driver_host]")
+namespace
+{
+    // As many application threads as main gives the runtime
+    class root_fixture : public avis::tests::network_fixture
+    {
+    protected:
+        root_fixture() : network_fixture{ configuration() } {}
+
+    private:
+        static avis::runtime_configuration configuration()
+        {
+            avis::runtime_configuration configuration = avis::tests::small_runtime_configuration();
+            configuration.application_threads = 4;
+            return configuration;
+        }
+    };
+} // namespace
+
+TEST_CASE_METHOD(root_fixture, "driver_host_root makes the host discoverable", "[driver_host]")
 {
     open_sessions(0, 0);
     driver_host_configuration configuration;
@@ -1087,8 +1170,15 @@ TEST_CASE_METHOD(avis::tests::network_fixture, "driver_host_root makes the host 
     zenoh.listen = { avis::tests::free_loopback_endpoint() };
     zenoh.connect = workbench().configuration().listen;
 
-    auto root = driver_host_root::create(configuration, { .zenoh = zenoh });
+    // Hashes that can't be recorded end the process
+    const auto refused = driver_host_root::create(
+        configuration, { .record_hashes = cache_directory.path() / "missing" / "hashes.txt", .zenoh = zenoh });
+    REQUIRE_FALSE(refused);
+
+    const auto hashes = cache_directory.path() / "hashes.txt";
+    auto root = driver_host_root::create(configuration, { .record_hashes = hashes, .zenoh = zenoh });
     REQUIRE(root);
+    CHECK(std::filesystem::exists(hashes));
     REQUIRE(
         avis::tests::wait_for(
             [&]
@@ -1109,4 +1199,25 @@ TEST_CASE_METHOD(avis::tests::network_fixture, "driver_host_root makes the host 
     CHECK(reply.models.size() == model::built_in_models().all().size());
     CHECK(std::ranges::contains(reply.models, "test_parked", &control::model_info::name));
     CHECK((*root)->service().state() == host_state::unbound);
+
+    // Its telemetry, once it's bound
+    std::atomic<int> messages = 0;
+    auto telemetry = avis::tests::make_subscriber(
+        workbench(),
+        avis::tests::checked_key(keys::host_telemetry("0123456789abcdef", "host-a")),
+        [&](const avis::network::message_view sample)
+        {
+            const auto message = avis::tests::decode_frame<protocol::telemetry>(sample.payload());
+            messages += message && message->counters.at(0).name == "process.private_bytes" &&
+                        message->counters.at(0).value > 0.0;
+        });
+    avis::tests::wait_until_declarations_arrive(workbench(), (*root)->session());
+    REQUIRE(
+        avis::tests::call<control::connect_reply>(
+            workbench(),
+            avis::tests::checked_key(keys::host_rpc("host-9", keys::discovery_method::connect)),
+            control::connect_request{ .protocol_major = 1, .session_id = "0123456789abcdef", .as_host_id = "host-a" },
+            call_timeout)
+            .status == protocol::connect_status::ok);
+    CHECK(avis::tests::wait_for([&] { return messages > 0; }));
 }

@@ -12,6 +12,8 @@
 #    define WIN32_LEAN_AND_MEAN
 #endif
 #include <Windows.h>
+// After Windows.h, which it needs
+#include <Psapi.h>
 
 namespace avis::application
 {
@@ -51,6 +53,17 @@ namespace avis::application
         const auto* const dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
         const auto* const nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
         return std::format("{:08x}{:x}", nt->FileHeader.TimeDateStamp, nt->OptionalHeader.SizeOfImage);
+    }
+
+    process_memory current_process_memory()
+    {
+        PROCESS_MEMORY_COUNTERS_EX counters{};
+        if (!K32GetProcessMemoryInfo(
+                GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters)))
+        {
+            return {};
+        }
+        return { .private_bytes = counters.PrivateUsage, .working_set_bytes = counters.WorkingSetSize };
     }
 
     std::string utf8(const std::filesystem::path& path)

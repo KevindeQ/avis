@@ -103,6 +103,7 @@ namespace avis::driver_host
             keep(name, mesh);
             return mesh;
         }
+        ++fetches_;
         const auto frame = fetch();
         if (!frame)
         {

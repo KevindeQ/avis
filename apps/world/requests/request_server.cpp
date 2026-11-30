@@ -146,7 +146,7 @@ namespace avis::world
         }
     }
 
-    result<void> request_server::bind(const std::string_view session_id)
+    result<void> request_server::bind(const std::string_view session_id, std::string_view /*world_id*/)
     {
         unbind();
         for (const request_endpoint& endpoint : requests_.endpoints())

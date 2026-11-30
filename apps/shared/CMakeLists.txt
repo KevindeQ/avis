@@ -24,9 +24,14 @@ add_library(AVIS_APPLICATION STATIC
 	application/configuration.h
 	application/crash_handler.cpp
 	application/crash_handler.h
+	application/diagnostics_publisher.cpp
+	application/diagnostics_publisher.h
 	application/executable.cpp
 	application/executable.h
+	application/hash_file.cpp
+	application/hash_file.h
 	application/service_support.h
+	application/session_endpoints.h
 	application/stop_signal.cpp
 	application/stop_signal.h
 	application/work_queue.cpp

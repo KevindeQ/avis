@@ -222,4 +222,4 @@ where `xxh3` is the 64-bit XXH3 with seed 0. `pcg32` is the PCG-XSH-RR 64/32 ref
 
 **Rendering in the Workbench is not part of determinism.** TAA jitter, async compute timing and frame pacing are free to vary there. Rendering in the World for camera samples is: that's what the deterministic profile is for.
 
-A **determinism check mode** (`--record-hashes` on the World and the Driver Host) writes per step an xxh3 hash of every reply (without its `timings`), scene stream message and sensor sample (decoded pixels for images, so raw and QOI deliveries hash the same) to a file per process; `avis-hashdiff` compares two runs per process ([13 §6](13-build-and-quality.md#6-testing-strategy)).
+A **determinism check mode** (`--record-hashes` on the World and the Driver Host) writes per step an xxh3 hash of every reply (without its `timings`), scene stream message and sensor sample (decoded pixels for images, so raw and QOI deliveries hash the same) to a file per process ([05 §13](05-world.md#13-determinism), [05a §11](05a-driver-host.md#11-hashes-logs-and-telemetry)); `avis-hashdiff` compares two runs per process ([13 §6](13-build-and-quality.md#6-testing-strategy)).

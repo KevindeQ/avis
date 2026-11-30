@@ -826,7 +826,7 @@ TEST_CASE_METHOD(requests_fixture, "The requests are answered over loopback sess
     record_hashes hashes{ std::move(output) };
     auto server = request_server::create(world(), avis::runtime::thread_pool(), *requests_, 2, &hashes);
     REQUIRE(server.has_value());
-    REQUIRE((*server)->bind(requests_session).has_value());
+    REQUIRE((*server)->bind(requests_session, "world-0").has_value());
     avis::tests::wait_until_declarations_arrive(world(), host());
 
     const auto query = [&](const std::string& key, network::message_buffer payload = {})

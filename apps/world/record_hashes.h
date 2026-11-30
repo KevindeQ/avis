@@ -1,16 +1,12 @@
 #ifndef AVIS_WORLD_RECORD_HASHES_H
 #define AVIS_WORLD_RECORD_HASHES_H
 
-// --record-hashes (docs/design/05-world.md §13, 03 §6): what each step gave, as a file that two runs can be compared
-// by. One line per item, tab-separated:
+// --record-hashes (docs/design/05-world.md §13, 03 §6): what each step of the World gave, in the form of
+// application/hash_file.h.
 //
-//   run  step  kind  name  sequence  hash
-//
-// - run counts the loads of the process from 1; hash is an xxh3 as 16 hexadecimal digits.
-// - A step's lines are in this order: sample (name {host}/{sensor}), stream (name: the channel, or objects/{host}),
-//   request (the World's reply to a host's request; name {host}/{request}, sequence the request index), and reply (its
-//   step_result). Samples and stream messages are in publication order, requests in host and index order.
-// - A line starting with # is a comment. A tab, line break or backslash in a name is escaped with a backslash.
+// A step's lines are in this order: sample (name {host}/{sensor}), stream (name: the channel, or objects/{host}),
+// request (the World's reply to a host's request; name {host}/{request}, sequence the request index), and reply (its
+// step_result). Samples and stream messages are in publication order, requests in host and index order.
 //
 // What's hashed: whole frames, except that a step_result has no timings (A-94), and an image is hashed as its decoded
 // pixels, so raw and QOI deliveries hash the same (a PNG or JPEG as stored). Not in the file, since they depend on
@@ -18,6 +14,8 @@
 // (tile, asset) and captures.
 //
 // Threads: any. A step's lines are in the file when step() returns.
+
+#include "application/hash_file.h"
 
 #include "avis/error.h"
 #include "avis/network/protocol/world/control.h"
@@ -37,9 +35,6 @@
 
 namespace avis::world
 {
-    // The xxh3 of a sample's frame, an image's over its decoded pixels
-    std::uint64_t sample_hash(std::span<const std::byte> frame);
-
     // The xxh3 of a step_result without its timings
     std::uint64_t result_hash(network::protocol::world::step_result result);
 
@@ -73,20 +68,8 @@ namespace avis::world
             const network::protocol::world::step_result& result);
 
     private:
-        struct line
-        {
-            std::uint64_t step = 0;
-            std::string name;
-            std::uint64_t sequence = 0;
-            std::uint64_t hash = 0;
-        };
-
-        void write(std::string_view kind, const line& entry);
-
         std::mutex mutex_;
-        std::unique_ptr<std::ostream> output_;
-        std::uint64_t run_ = 0;
-        bool failed_ = false;
+        application::hash_file file_;
         // Step, host, request index, request, hash: the order they're written in
         std::set<std::tuple<std::uint64_t, std::string, std::uint32_t, std::string, std::uint64_t>> requests_;
     };

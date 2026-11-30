@@ -103,7 +103,7 @@ namespace avis::world
         request_server(const request_server&) = delete;
         request_server& operator=(const request_server&) = delete;
 
-        result<void> bind(std::string_view session_id) override;
+        result<void> bind(std::string_view session_id, std::string_view world_id) override;
         void unbind() override;
 
     private:

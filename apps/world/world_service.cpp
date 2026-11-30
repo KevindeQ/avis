@@ -391,7 +391,7 @@ namespace avis::world
             }
             for (session_endpoints* const endpoints : options.endpoints)
             {
-                if (auto bound = endpoints->bind(session_id); !bound)
+                if (auto bound = endpoints->bind(session_id, description.world_id); !bound)
                 {
                     return bound;
                 }

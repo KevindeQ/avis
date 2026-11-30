@@ -39,8 +39,8 @@ namespace
     constexpr std::string_view program = "avis_driver_host";
 
     // The long-running threads the host starts itself on the runtime's pool (05a §10.1): the service, the step
-    // executor and the watchdog. The IO thread is the runtime's own.
-    constexpr std::size_t driver_host_application_threads = 3;
+    // executor, the watchdog and the diagnostics publisher. The IO thread is the runtime's own.
+    constexpr std::size_t driver_host_application_threads = 4;
 } // namespace
 
 int wmain(const int argc, wchar_t* argv[])
@@ -135,11 +135,12 @@ int wmain(const int argc, wchar_t* argv[])
     }
     if (options->record_hashes)
     {
-        log->warn("--record-hashes isn't implemented yet: no hashes are written (task 20.12)");
+        log->info("recording each step's hashes in {}", application::utf8(*options->record_hashes));
     }
 
     // The session, the executor and the service (05a §10)
-    auto root = driver_host::driver_host_root::create(configuration, { .dump_directory = log_directory });
+    auto root = driver_host::driver_host_root::create(
+        configuration, { .dump_directory = log_directory, .record_hashes = options->record_hashes });
     if (!root)
     {
         log->critical("startup failed: {}", root.error().message);

@@ -10,7 +10,8 @@
 // that's damaged, or of another protocol version, is fetched again. Processes may share the directory: a file that's
 // gone is a miss. The disk is an optimisation, so a directory that can't be used is a warning, not an error.
 //
-// On the step executor; the files go through the runtime's IO context.
+// On the step executor, except the sizes and the count, which any thread may read; the files go through the runtime's
+// IO context.
 
 #include "driver_host/model/world_services.h"
 
@@ -18,6 +19,7 @@
 #include "avis/network/key_expressions.h"
 #include "avis/network/message_buffer.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -57,6 +59,18 @@ namespace avis::driver_host
             return disk_size_;
         }
 
+        // The meshes it keeps in memory, in bytes
+        std::uint64_t memory_size() const noexcept
+        {
+            return memory_size_;
+        }
+
+        // The payloads asked of a World so far
+        std::uint64_t fetches() const noexcept
+        {
+            return fetches_;
+        }
+
     private:
         struct memory_entry
         {
@@ -87,12 +101,13 @@ namespace avis::driver_host
         bool on_disk_ = false;
 
         std::map<std::string, disk_entry> files_;
-        std::uint64_t disk_size_ = 0;
+        std::atomic<std::uint64_t> disk_size_ = 0;
         std::filesystem::file_time_type last_used_{}; // every use has its own time
 
         std::list<memory_entry> recent_; // the most recently used first
         std::unordered_map<std::string, std::list<memory_entry>::iterator> meshes_;
-        std::uint64_t memory_size_ = 0;
+        std::atomic<std::uint64_t> memory_size_ = 0;
+        std::atomic<std::uint64_t> fetches_ = 0;
     };
 } // namespace avis::driver_host
 

@@ -2,9 +2,9 @@
 // with the step in progress, and telemetry every interval reach a Workbench while the World is bound, and only then;
 // too many records at once are counted; and the counters of a telemetry message.
 
+#include "application/diagnostics_publisher.h"
 #include "helpers/network_fixture.h"
 #include "helpers/runtime_fixture.h"
-#include "world/diagnostics_publisher.h"
 #include "world/world_root.h"
 
 #include "avis/log.h"
@@ -94,10 +94,12 @@ namespace
 
         void create(const std::size_t log_capacity = 1'024)
         {
-            auto publisher = diagnostics_publisher::create(
+            auto publisher = application::diagnostics_publisher::create(
                 world(),
                 avis::runtime::thread_pool(),
-                { .world_id = "world-0",
+                { .log_key = keys::world_log,
+                  .telemetry_key = keys::world_telemetry,
+                  .logger = "world",
                   .telemetry =
                       [this]
                   {
@@ -122,7 +124,7 @@ namespace
         std::optional<network::subscriber> log_subscriber_;
         std::optional<network::subscriber> telemetry_subscriber_;
         double calls_ = 0.0; // the publisher's thread's
-        std::unique_ptr<diagnostics_publisher> publisher_;
+        std::unique_ptr<application::diagnostics_publisher> publisher_;
     };
 } // namespace
 
@@ -131,7 +133,7 @@ TEST_CASE_METHOD(diagnostics_fixture, "Logs and telemetry reach the Workbench wh
     create();
     const auto world_log = log::get("world");
     world_log->info("before the binding");
-    REQUIRE(publisher_->bind(session).has_value());
+    REQUIRE(publisher_->bind(session, "world-0").has_value());
 
     world_log->info("outside a step");
     world_log->debug("too fine");
@@ -164,7 +166,7 @@ TEST_CASE_METHOD(diagnostics_fixture, "Logs and telemetry reach the Workbench wh
 
     publisher_->unbind();
     world_log->info("after the binding");
-    REQUIRE(publisher_->bind(session).has_value());
+    REQUIRE(publisher_->bind(session, "world-0").has_value());
     world_log->info("bound again");
     REQUIRE(avis::tests::wait_for([&] { return record("bound again").has_value(); }));
     CHECK_FALSE(record("after the binding").has_value());
@@ -177,7 +179,7 @@ TEST_CASE_METHOD(diagnostics_fixture, "Logs and telemetry reach the Workbench wh
 TEST_CASE_METHOD(diagnostics_fixture, "Too many records at once are counted", "[world]")
 {
     create(4);
-    REQUIRE(publisher_->bind(session).has_value());
+    REQUIRE(publisher_->bind(session, "world-0").has_value());
     const auto world_log = log::get("world");
     const auto counted = [&]
     {
