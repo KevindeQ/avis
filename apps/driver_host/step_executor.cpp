@@ -30,30 +30,11 @@ namespace avis::driver_host
         }
 
         std::unexpected<error>
-            model_failure(const loaded_run& run, const std::string_view call, const std::string_view why)
+            invalid_output(const loaded_run& run, const std::string_view call, const std::string_view why)
         {
             return std::unexpected{ make_error(
                 generic_error_kind::logic_error,
                 std::format("the model '{}' failed in {}: {}", run.setup.model.name, call, why)) };
-        }
-
-        // A model's call; its errors and C++ exceptions name it
-        template<typename Call>
-        std::invoke_result_t<Call> call_model(const loaded_run& run, const std::string_view name, Call&& call)
-        {
-            try
-            {
-                auto outcome = std::forward<Call>(call)();
-                if (!outcome)
-                {
-                    return model_failure(run, name, outcome.error().message);
-                }
-                return outcome;
-            }
-            catch (...)
-            {
-                return model_failure(run, name, make_error(std::current_exception()).message);
-            }
         }
 
         // The host's own exceptions (out of memory, mostly)
@@ -140,6 +121,7 @@ namespace avis::driver_host
                           .models = options_.models,
                           .output = options_.output,
                           .tiles = options_.tiles,
+                          .calls = options_.calls,
                           .enabled_layers = enabled_layers(),
                           .suggested_thread_count = options_.suggested_thread_count,
                           .stop = stop_.get_token() });
@@ -204,11 +186,11 @@ namespace avis::driver_host
             return reply;
         }
         run_->published.clear();
-        run_->client->begin_phase(request.step_index);
+        run_->model->client().begin_phase(request.step_index);
         const auto start = clock::now();
         auto state = guarded([&] { return advance_model(request); });
         reply.timings.push_back({ "advance", microseconds_since(start) });
-        reply.request_count = run_->client->request_count();
+        reply.request_count = run_->model->client().request_count();
         if (!state)
         {
             reply.status = wh::phase_status::host_fault;
@@ -223,16 +205,10 @@ namespace avis::driver_host
     result<protocol::vehicle_state> step_executor::advance_model(const wh::advance_request& request)
     {
         options_.output.steps->enable_layers(enabled_layers());
-        const auto state = call_model(
-            *run_,
-            "advance",
-            [&]
-            {
-                return run_->model->advance(
-                    { .step_index = request.step_index,
-                      .time_ns = request.simulation_time_ns,
-                      .delta_time_ns = request.delta_time_ns });
-            });
+        const auto state = run_->model->advance(
+            { .step_index = request.step_index,
+              .time_ns = request.simulation_time_ns,
+              .delta_time_ns = request.delta_time_ns });
         if (!state)
         {
             return std::unexpected{ state.error() };
@@ -247,7 +223,7 @@ namespace avis::driver_host
               .previous = run_->last_state });
         if (violation)
         {
-            return model_failure(*run_, "advance", *violation);
+            return invalid_output(*run_, "advance", *violation);
         }
         return report;
     }
@@ -261,7 +237,7 @@ namespace avis::driver_host
             reply.fault_message = no_run;
             return reply;
         }
-        run_->client->begin_phase(request.step_index);
+        run_->model->client().begin_phase(request.step_index);
         reply.stream_first = run_->next_sequence;
         const auto done = guarded(
             [&]() -> result<void>
@@ -273,7 +249,7 @@ namespace avis::driver_host
                 return publish(request.step_index, reply.timings);
             });
         reply.stream_end = run_->next_sequence;
-        reply.request_count = run_->client->request_count();
+        reply.request_count = run_->model->client().request_count();
         if (!done)
         {
             reply.status = wh::phase_status::host_fault;
@@ -311,18 +287,12 @@ namespace avis::driver_host
         timings.push_back({ "samples", microseconds_since(samples_start) });
 
         const auto observe_start = clock::now();
-        auto observed = call_model(
-            *run_,
-            "observe",
-            [&]
-            {
-                return run_->model->observe(
-                    { .step_index = request.step_index,
-                      .time_ns = request.simulation_time_ns,
-                      .samples = samples,
-                      .contacts = contacts,
-                      .on_drivable = request.on_drivable });
-            });
+        auto observed = run_->model->observe(
+            { .step_index = request.step_index,
+              .time_ns = request.simulation_time_ns,
+              .samples = samples,
+              .contacts = contacts,
+              .on_drivable = request.on_drivable });
         timings.push_back({ "observe", microseconds_since(observe_start) });
         return observed;
     }
@@ -334,7 +304,7 @@ namespace avis::driver_host
         auto frames = options_.output.steps->finish_step(step, run_->next_sequence);
         if (!frames)
         {
-            return model_failure(*run_, "observe", frames.error().message);
+            return invalid_output(*run_, "observe", frames.error().message);
         }
         run_->published = std::move(*frames);
         run_->published_step = step;

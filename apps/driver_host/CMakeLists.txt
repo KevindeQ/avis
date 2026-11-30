@@ -11,6 +11,9 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	driver_host_configuration.h
 	driver_host_root.cpp
 	driver_host_root.h
+	fault_firewall.cpp
+	fault_firewall.h
+	fault_firewall_seh.cpp
 	host_service.cpp
 	host_service.h
 	layer_drawing.cpp
@@ -33,6 +36,8 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	model/world_services.h
 	model_conversions.cpp
 	model_conversions.h
+	model_instance.cpp
+	model_instance.h
 	run_executor.h
 	run_load.cpp
 	run_load.h
@@ -47,6 +52,8 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	step_output.h
 	tile_payload_cache.cpp
 	tile_payload_cache.h
+	watchdog.cpp
+	watchdog.h
 	world_connection.cpp
 	world_connection.h
 	zenoh_world_client.cpp

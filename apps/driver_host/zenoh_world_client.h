@@ -33,7 +33,7 @@ namespace avis::driver_host
     class zenoh_world_client final : public model::world_services, public model::privileged_world
     {
     public:
-        // At step 0, where the load's requests count. `world` and `tiles` outlive the client.
+        // At step 0, where the load's requests count. `tiles` outlive the client.
         zenoh_world_client(const world_connection& world, tile_payload_cache& tiles, std::string host_id);
 
         // Before each phase: request_count starts over, and the request index when the step is another
@@ -73,7 +73,7 @@ namespace avis::driver_host
             std::span<const network::protocol::tile_anchor> anchors,
             network::keys::tile_filter filter);
 
-        const world_connection* world_;
+        world_connection world_;
         tile_payload_cache* tiles_;
         std::string host_id_;
         std::uint64_t step_ = 0;

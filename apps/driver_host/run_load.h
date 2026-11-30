@@ -3,18 +3,16 @@
 
 // Loading a run (docs/design/02a-world-host-protocol.md §3.1, 02 §5.8, 05a §4): the host setup is parsed and checked,
 // its model created with the merged parameters and reset to the initial state, the vehicle registered and the sensors
-// subscribed with the World. Any failure leaves no run, and the instance made is destroyed.
+// subscribed with the World. Any failure leaves no run, and the instance made is destroyed (or abandoned, 05a §8).
 
-#include "driver_host/model/context.h"
-#include "driver_host/model/model.h"
 #include "driver_host/model/registry.h"
+#include "driver_host/model_instance.h"
 #include "driver_host/run_executor.h"
 #include "driver_host/sample_receiver.h"
 #include "driver_host/scene_stream.h"
 #include "driver_host/step_output.h"
 #include "driver_host/tile_payload_cache.h"
 #include "driver_host/world_connection.h"
-#include "driver_host/zenoh_world_client.h"
 
 #include "avis/network/protocol/host/control.h"
 #include "avis/network/protocol/world_host/registration.h"
@@ -47,6 +45,7 @@ namespace avis::driver_host
         const model::model_registry* models = nullptr;
         output_interfaces output;
         tile_payload_cache* tiles = nullptr;
+        watchdog* calls = nullptr; // the model's; nullptr: they aren't watched
         std::vector<std::string> enabled_layers;
         unsigned suggested_thread_count = 1; // for a model's own threads (05a §5.1)
         stdexec::inplace_stop_token stop; // ends a World request in progress
@@ -77,10 +76,7 @@ namespace avis::driver_host
         std::uint64_t published_step = 0;
         std::uint64_t next_sequence = 0; // of the stream
 
-        // The model goes before its context, and that before the client it asks the World through
-        std::unique_ptr<zenoh_world_client> client;
-        std::unique_ptr<model::context> context;
-        std::unique_ptr<model::driving_model> model;
+        std::unique_ptr<model_instance> model; // with its context and its client
     };
 
     struct load_outcome

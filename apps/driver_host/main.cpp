@@ -38,9 +38,9 @@ namespace
 
     constexpr std::string_view program = "avis_driver_host";
 
-    // The long-running threads the host starts itself on the runtime's pool (05a §10.1): the service and the step
-    // executor. The IO thread is the runtime's own.
-    constexpr std::size_t driver_host_application_threads = 2;
+    // The long-running threads the host starts itself on the runtime's pool (05a §10.1): the service, the step
+    // executor and the watchdog. The IO thread is the runtime's own.
+    constexpr std::size_t driver_host_application_threads = 3;
 } // namespace
 
 int wmain(const int argc, wchar_t* argv[])
@@ -139,7 +139,7 @@ int wmain(const int argc, wchar_t* argv[])
     }
 
     // The session, the executor and the service (05a §10)
-    auto root = driver_host::driver_host_root::create(configuration);
+    auto root = driver_host::driver_host_root::create(configuration, { .dump_directory = log_directory });
     if (!root)
     {
         log->critical("startup failed: {}", root.error().message);

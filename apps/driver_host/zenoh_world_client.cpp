@@ -76,7 +76,7 @@ namespace avis::driver_host
 
     zenoh_world_client::zenoh_world_client(
         const world_connection& world, tile_payload_cache& tiles, std::string host_id) :
-        world_{ &world },
+        world_{ world },
         tiles_{ &tiles },
         host_id_{ std::move(host_id) }
     {}
@@ -101,7 +101,7 @@ namespace avis::driver_host
     result<Reply>
         zenoh_world_client::ask(const world_method method, const std::string_view what, const Request& request)
     {
-        auto reply = world_->ask<Reply>(method, request);
+        auto reply = world_.ask<Reply>(method, request);
         if (!reply)
         {
             return unanswered(what, reply.error());
@@ -251,7 +251,7 @@ namespace avis::driver_host
         for (const model::tile_handle& handle : *handles)
         {
             const auto key = network::keys::parse_world_tile(handle.key);
-            if (!key || key->world_id != world_->world_id() || key->tile_id != handle.tile.value() ||
+            if (!key || key->world_id != world_.world_id() || key->tile_id != handle.tile.value() ||
                 key->hash != handle.hash || key->filter != filter)
             {
                 return failed(
@@ -277,7 +277,7 @@ namespace avis::driver_host
                 "tile",
                 std::format("'{}' isn't a key the World handed out in this run", handle.key));
         }
-        auto mesh = tiles_->get(*key, [&] { return world_->fetch(handle.key); });
+        auto mesh = tiles_->get(*key, [&] { return world_.fetch(handle.key); });
         if (!mesh)
         {
             return unanswered("tile", mesh.error());

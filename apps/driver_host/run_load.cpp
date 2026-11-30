@@ -12,7 +12,6 @@
 #include "avis/simulation/run_files_yaml.h"
 
 #include <algorithm>
-#include <exception>
 #include <format>
 #include <functional>
 #include <string>
@@ -195,11 +194,11 @@ namespace avis::driver_host
                 const output_interfaces& output = environment_.output;
                 output.steps->start_run(run_->binding.host_id, run_->host_index, run_->vehicle_entity);
                 output.steps->enable_layers(environment_.enabled_layers);
-                run_->client =
+                auto client =
                     std::make_unique<zenoh_world_client>(run_->world, *environment_.tiles, run_->binding.host_id);
-                run_->context = std::make_unique<model::context>(
-                    model::context_interfaces{ .world = *run_->client,
-                                               .privileged = *run_->client,
+                auto context = std::make_unique<model::context>(
+                    model::context_interfaces{ .world = *client,
+                                               .privileged = *client,
                                                .belief = *output.belief,
                                                .debug = *output.debug,
                                                .signals = *output.signals,
@@ -211,28 +210,16 @@ namespace avis::driver_host
                                       .frame = frame_,
                                       .route = request_.route,
                                       .suggested_thread_count = environment_.suggested_thread_count });
-                try
-                {
-                    run_->model = info_->create(*run_->context, parameters_);
-                }
-                catch (...)
-                {
-                    return model_failed("couldn't be created", make_error(std::current_exception()).message);
-                }
-                return run_->model != nullptr || model_failed("couldn't be created", "it gave no instance");
+                run_->model =
+                    std::make_unique<model_instance>(*info_, std::move(client), std::move(context), environment_.calls);
+                const auto created = run_->model->create(parameters_);
+                return created.has_value() || fail(load_status::load_failed, created.error().message);
             }
 
             bool reset_model()
             {
-                try
-                {
-                    const auto reset = run_->model->reset(from_protocol(request_.initial_state));
-                    return reset.has_value() || model_failed("failed in reset", reset.error().message);
-                }
-                catch (...)
-                {
-                    return model_failed("failed in reset", make_error(std::current_exception()).message);
-                }
+                const auto reset = run_->model->reset(from_protocol(request_.initial_state));
+                return reset.has_value() || fail(load_status::load_failed, reset.error().message);
             }
 
             bool register_vehicle()
@@ -313,7 +300,7 @@ namespace avis::driver_host
                     add(run_->sensors[i].diagnostics);
                     infos.push_back(to_sensor_info(run_->subscriptions[i], run_->sensors[i]));
                 }
-                run_->context->set_sensors(std::move(infos));
+                run_->model->context().set_sensors(std::move(infos));
                 return true;
             }
 
@@ -375,11 +362,6 @@ namespace avis::driver_host
             }
 
             // ---- Failures
-
-            bool model_failed(const std::string_view what, const std::string_view why)
-            {
-                return fail(load_status::load_failed, std::format("the model '{}' {}: {}", info_->name, what, why));
-            }
 
             bool refused(const std::string_view why)
             {

@@ -4,6 +4,7 @@
 #include "driver_host/belief_publisher.h"
 #include "driver_host/step_executor.h"
 #include "driver_host/tile_payload_cache.h"
+#include "driver_host/watchdog.h"
 
 #include "avis/runtime.h"
 
@@ -56,6 +57,12 @@ namespace avis::driver_host
         root->tiles_ =
             std::make_unique<tile_payload_cache>(configuration.tile_cache.path, configuration.tile_cache.size_limit);
         root->output_ = std::make_unique<belief_publisher>();
+        auto calls = watchdog::start(runtime::thread_pool(), configuration, options.dump_directory);
+        if (!calls)
+        {
+            return std::unexpected{ std::move(calls).error() };
+        }
+        root->watchdog_ = std::move(*calls);
         auto executor = step_executor::start(
             *root->session_,
             runtime::thread_pool(),
@@ -66,6 +73,7 @@ namespace avis::driver_host
                           .events = root->output_.get(),
                           .steps = root->output_.get() },
               .tiles = root->tiles_.get(),
+              .calls = root->watchdog_.get(),
               .suggested_thread_count = static_cast<unsigned>(runtime::configuration().parallel.workers) });
         if (!executor)
         {

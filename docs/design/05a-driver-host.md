@@ -220,6 +220,13 @@ Built in like any model, and written against the debug API so they double as exa
 
 A crash takes the Driver Host down, never the World or the Workbench.
 
+- **Which calls.** The model's creation, `reset`, `advance`, `observe` and destruction, all through one `model_instance`. A fault in the load is `load_failed`. One in the destructor has no step to report it and is logged.
+- **Destroyed at once.** After a C++ exception the instance is destroyed before the reply, and after either kind nothing calls it again: the calls there would be fail without one.
+- **What's abandoned** is the instance with its context and World client, since threads of its own may still use them. The run's subscribers and publishers aren't: they go with the run.
+- **SEH destructors.** A structured exception runs no destructors on its way out, so locks held in the model's frames stay held. A bad pointer handed to the host's interfaces faults in the host's code and counts as the model's fault; the host reads what a model hands it before it takes its own locks. The belief written so far is dropped with the next load.
+- **The message** has the exception's name and code, an access violation's address, and where it happened as module and offset: *"access violation (0xC0000005) reading 0x0 at avis_driver_host.exe+0x1a2b"*. Any code counts, except a stack overflow and a heap corruption. `std::abort`, a failed assertion and a throwing destructor end the process too.
+- **The watchdog** has its own thread, so a dump doesn't hold up the heartbeat's timing more than the moment in which the process stands still. It writes one dump per call, `driver_host_hang_<yyyymmdd>_<hhmmss>_<pid>.dmp` next to the log, with a warning that names the model and the call. A World request counts as part of the call that waits for it; the wait for samples doesn't.
+
 ## 9. Debug mode
 
 Model authors debug inside the Driver Host, for example at a breakpoint in `observe`. A breakpoint freezes the whole process, Zenoh's threads included, so debugging gets an explicit mode:
@@ -252,7 +259,8 @@ avis_driver_host.exe [--configuration driver_host.yaml] [--host-id <id>]
 | Zenoh threads | Receive queries and samples |
 | Service thread (pool, long-running) | State machine, every query of the Workbench and the World ([02a §3.6](02a-world-host-protocol.md#36-host-state-machine)), `host_status` heartbeat |
 | Step executor (pool, long-running) | All model calls (a model's creation and destruction too), World requests, belief publishing |
+| Watchdog (pool, long-running; not in debug mode) | Dumps a model call that hangs (§8) |
 | Parallel workers (runtime's pool) | Sample decoding (QOI), belief serialisation |
 | Model threads (optional, owned by the model) | §5.1 |
 
-`driver_host_root` creates the session, the step executor and the service, and is the only place that knows their types. `host_service` holds the state machine, the binding and the cached replies, and no run logic: it asks a `run_executor` (`run_executor.h`) to load, advance, observe, replay (re-publish) and unload, one at a time, each with a completion. It stops in the reverse order: the service first, so the host disappears, then the executor with its model, then the session.
+`driver_host_root` creates the session, the watchdog, the step executor and the service, and is the only place that knows their types. `host_service` holds the state machine, the binding and the cached replies, and no run logic: it asks a `run_executor` (`run_executor.h`) to load, advance, observe, replay (re-publish) and unload, one at a time, each with a completion. It stops in the reverse order: the service first, so the host disappears, then the executor with its model, then the session.
