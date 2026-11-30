@@ -186,8 +186,17 @@ flowchart LR
 ## 20.10 `model_testing` and the conformance suite
 05a §2.1, 13 §6.
 
-- [ ] `tests/driver_host/model_testing/`: `fake_world` (a flat plane, a straight route, or the synthetic test world's tiles through `avis::world_asset`; scripted `ideal_objects`; switchable refusals), `recording_belief_writer`, signal and event recorders, a scripted sample source.
-- [ ] The **model conformance suite** (`test_model_conformance.cpp`): every registered model, against `fake_world`, twice with the same seed: `advance` for step 0 returns the initial state; reported times equal `t_k`; outputs are bit-identical across the two runs; no wall-clock reads (a hook that fails if the model calls the host's clock functions; see Open points); its schema parses and its defaults validate. A model that fails it fails the tests.
+- [x] `tests/driver_host/model_testing/`: `fake_world` (a flat plane, a straight route, or the synthetic test world's tiles through `avis::world_asset`; scripted `ideal_objects`; switchable refusals), `recording_belief_writer`, signal and event recorders, a scripted sample source.
+- [x] The **model conformance suite** (`test_model_conformance.cpp`): every registered model, against `fake_world`, twice with the same seed: `advance` for step 0 returns the initial state; reported times equal `t_k`; outputs are bit-identical across the two runs; no wall-clock reads (a hook that fails if the model calls the host's clock functions; see Open points); its schema parses and its defaults validate. A model that fails it fails the tests.
+  - *As implemented:* 05a §2.1 has the runs. `check_conformance` returns what's broken, so the suite itself is tested, with 19 flawed models.
+  - *No hook:* as the open point proposes, the second run waits now and then.
+
+*As implemented: 14 cases in `test_model_testing.cpp` (9) and `test_model_conformance.cpp` (5).*
+
+- *`fake_world`* answers with the World's errors, orders and frames; the synthetic one is compared with the World's own request handlers (`world_info`, `ground`, corridors, `world_geometry` of two LODs with its tiles, the timed route). Objects move as scripted: nothing hides them, the range isn't limited, and noise only changes the confidence. Privileged requests are invalid before the registration, as in a load.
+- *`model_output.*`* has the recorders. They pass everything on to a `belief_publisher`, so layers, ids and mistakes are the host's.
+- *`model_bench.*`* loads and steps a model as the host does (parameters with defaults, create, reset, registration, sensors, the report's check, the frames).
+- *`scripted_samples.*`*: each sensor's capture is a function of the step and the vehicle; a lidar over the plane and an exact GNSS/IMU are there.
 
 ## 20.11 Example models
 05a §7.
@@ -215,5 +224,5 @@ flowchart LR
 ## Open points
 - **Model-facing types.** *(Done in 20.2, as proposed.)* 05a §2 names types (`contact`, `vehicle_state`, `run_frame`, `sensor_info`) without fixing where they live. Proposed: value types in `avis::driver_host::model`, converted from the protocol by the host, so models compile without network headers and the protocol can change without touching models.
 - **Static-init registration in an object library.** *(Done in 20.2: the linker keeps it.)* `AVIS_REGISTER_MODEL` relies on static initialisers, which an object library keeps (unlike a static library). If a model's registration is dropped by the linker anyway, a generated list of model `info` objects replaces it.
-- **Detecting wall-clock reads.** The conformance suite can't intercept `std::chrono::steady_clock` in model code. Proposed: the suite checks bit-identical outputs under different wall-clock speeds (a model reading the clock for logic diverges), and code review covers the rest.
+- **Detecting wall-clock reads.** *(Done in 20.10, as proposed.)* The conformance suite can't intercept `std::chrono::steady_clock` in model code. Proposed: the suite checks bit-identical outputs under different wall-clock speeds (a model reading the clock for logic diverges), and code review covers the rest.
 - **SEH tests under ASan.** ASan intercepts access violations itself; the SEH tests are excluded from the ASan run and kept in Debug and Release.

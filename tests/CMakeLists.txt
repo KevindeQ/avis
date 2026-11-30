@@ -123,9 +123,21 @@ target_sources(AVIS_TESTS
 		driver_host/test_host_load.cpp
 		driver_host/test_host_service.cpp
 		driver_host/test_host_step_executor.cpp
+		driver_host/model_testing/conformance.cpp
+		driver_host/model_testing/conformance.h
+		driver_host/model_testing/fake_world.cpp
+		driver_host/model_testing/fake_world.h
+		driver_host/model_testing/model_bench.cpp
+		driver_host/model_testing/model_bench.h
+		driver_host/model_testing/model_output.cpp
+		driver_host/model_testing/model_output.h
+		driver_host/model_testing/scripted_samples.cpp
+		driver_host/model_testing/scripted_samples.h
+		driver_host/test_model_conformance.cpp
 		driver_host/test_model_headers.cpp
 		driver_host/test_model_library.cpp
 		driver_host/test_model_registry.cpp
+		driver_host/test_model_testing.cpp
 		driver_host/test_world_client.cpp
 		geo/test_geo_cell_id.cpp
 		geo/test_geo_frames.cpp

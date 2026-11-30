@@ -9,6 +9,7 @@
 #include "driver_host/model_library/pid.h"
 #include "driver_host/model_library/pure_pursuit.h"
 #include "driver_host/model_library/route_follower.h"
+#include "driver_host/model_testing/fake_world.h"
 #include "helpers/runtime_fixture.h"
 #include "world/geometry/ground_rule.h"
 #include "world/synthetic_world.h"
@@ -17,11 +18,6 @@
 #include "avis/geo/cell_id.h"
 #include "avis/geo/frames.h"
 #include "avis/runtime.h"
-#include "avis/scene/assets/asset_cache.h"
-#include "avis/threading/parallel_helpers.h"
-#include "avis/world_asset/class_table.h"
-#include "avis/world_asset/tile_mesh.h"
-#include "avis/world_asset/tile_payload.h"
 #include "avis/world_asset/world_asset_pack.h"
 
 #include <Eigen/Geometry>
@@ -447,41 +443,12 @@ namespace
             store = std::move(*created);
             auto pack = world_asset::world_asset_pack::open(avis::tests::synthetic_directory());
             REQUIRE(pack.has_value());
-
-            avis::scene::asset_cache cache{ avis::runtime::io_context() };
-            for (std::size_t i = 0; i < pack->index().size(); ++i)
-            {
-                const world_asset::tile_entry entry = pack->index().at(i);
-                if (entry.lod != geo::leaf_level)
-                {
-                    continue;
-                }
-                auto mesh = avis::threading::sync_wait_result(world_asset::load_tile(cache, *pack, entry));
-                REQUIRE(mesh.has_value());
-                auto payload = from_protocol(world_asset::make_tile_payload(*mesh, world_asset::tile_filter::ground));
-                REQUIRE(payload.has_value());
-                tiles.push_back(
-                    { .handle = { .tile = entry.tile,
-                                  .anchor = entry.anchor,
-                                  .origin = entry.origin,
-                                  .anchor_to_run = geo::anchor_to_run(entry.anchor, frame->anchor) },
-                      .mesh = std::make_shared<const model::tile_mesh>(std::move(*payload)) });
-            }
-            REQUIRE(tiles.size() > 1);
             store->open(std::move(*pack), *frame);
 
-            const world_asset::class_table& table = world_asset::avis_class_table();
-            for (int id = 0; id < 256; ++id)
-            {
-                if (const auto* info = table.find(static_cast<world_asset::class_id>(id)))
-                {
-                    description.classes.push_back(
-                        { .id = info->id,
-                          .name = std::string{ info->name },
-                          .ground = table.is_ground(info->id),
-                          .drivable = table.is_drivable(info->id) });
-                }
-            }
+            const model_testing::fake_world synthetic = model_testing::make_synthetic_world();
+            tiles = synthetic.ground_tiles();
+            description = synthetic.description();
+            REQUIRE(tiles.size() > 1);
         }
 
         // The generator's local origin is 162 m up, at the cell's centre
