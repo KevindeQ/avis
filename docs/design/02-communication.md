@@ -414,7 +414,7 @@ Generic key/value properties for the inspector.
 
 | Field | Type | Notes |
 |---|---|---|
-| `updates[]` | `{entity, set[], removed[]}` | Only changed properties |
+| `updates[]` | `{entity, set[], removed[]}` | Only changed properties, and the numeric ones a model set this step |
 | ↳ `set[]` | `{key string, value property_value, unit string}` | Dotted keys group the inspector rows: `perception.classification`, `control.steering` (rad), `planner.cost`, `collision.state` |
 | ↳ `removed[]` | string | Keys to drop |
 

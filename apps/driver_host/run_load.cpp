@@ -193,7 +193,7 @@ namespace avis::driver_host
             bool create_model()
             {
                 const output_interfaces& output = environment_.output;
-                output.steps->start_run(run_->host_index, run_->vehicle_entity);
+                output.steps->start_run(run_->binding.host_id, run_->host_index, run_->vehicle_entity);
                 output.steps->enable_layers(environment_.enabled_layers);
                 run_->client =
                     std::make_unique<zenoh_world_client>(run_->world, *environment_.tiles, run_->binding.host_id);

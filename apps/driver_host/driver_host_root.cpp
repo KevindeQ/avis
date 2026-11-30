@@ -1,7 +1,7 @@
 #include "driver_host/driver_host_root.h"
 
 #include "application/executable.h"
-#include "driver_host/placeholder_interfaces.h"
+#include "driver_host/belief_publisher.h"
 #include "driver_host/step_executor.h"
 #include "driver_host/tile_payload_cache.h"
 
@@ -55,7 +55,7 @@ namespace avis::driver_host
         const model::model_registry& models = options.models != nullptr ? *options.models : model::built_in_models();
         root->tiles_ =
             std::make_unique<tile_payload_cache>(configuration.tile_cache.path, configuration.tile_cache.size_limit);
-        root->output_ = std::make_unique<placeholder_output>();
+        root->output_ = std::make_unique<belief_publisher>();
         auto executor = step_executor::start(
             *root->session_,
             runtime::thread_pool(),

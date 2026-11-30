@@ -4,7 +4,7 @@
 // The output side of a step, as the step executor sees it (docs/design/05a-driver-host.md §6, 02 §6): what a model
 // wrote and drew through belief_writer, debug_draw, signal_sink and event_sink becomes the step's scene stream
 // messages. The executor publishes them and keeps them for a repeat (02a §3.5). The host's implementation is
-// belief_publisher (task 20.7).
+// belief_publisher.
 //
 // Threads: the step executor's, except known_layers.
 
@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace avis::driver_host
@@ -26,7 +27,9 @@ namespace avis::driver_host
         virtual ~step_output() = default;
 
         // A load, before the model is created: an empty scene. What the model writes from here on belongs to step 0.
-        virtual void start_run(std::uint8_t host_index, network::protocol::entity_id vehicle) = 0;
+        // host_id is the host's in the session, which its events name.
+        virtual void
+            start_run(std::string_view host_id, std::uint8_t host_index, network::protocol::entity_id vehicle) = 0;
 
         // The debug layers to publish: for the load, and then before each advance (02 §5.9)
         virtual void enable_layers(std::span<const std::string> layers) = 0;

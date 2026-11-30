@@ -3,6 +3,8 @@
 # AVIS_TESTS both link (13 §2.1.1), so the components are tested without the process. Models are directories under
 # models/ whose sources are added here (task 20.11). Sources include each other as "driver_host/<file>.h" from apps/.
 add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
+	belief_publisher.cpp
+	belief_publisher.h
 	command_line.cpp
 	command_line.h
 	driver_host_configuration.cpp
@@ -11,6 +13,8 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	driver_host_root.h
 	host_service.cpp
 	host_service.h
+	layer_drawing.cpp
+	layer_drawing.h
 	model/belief_writer.h
 	model/context.h
 	model/debug_draw.h
@@ -29,7 +33,6 @@ add_library(AVIS_DRIVER_HOST_COMPONENTS OBJECT
 	model/world_services.h
 	model_conversions.cpp
 	model_conversions.h
-	placeholder_interfaces.h
 	run_executor.h
 	run_load.cpp
 	run_load.h

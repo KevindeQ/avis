@@ -1,10 +1,10 @@
 // Loading a run (docs/tasks/20-driver-host.md §20.4): the host's service and step executor against task 13.13's fake
 // World on loopback sessions, with the test as the Workbench.
 
+#include "driver_host/belief_publisher.h"
 #include "driver_host/host_service.h"
 #include "driver_host/model/registry.h"
 #include "driver_host/model_conversions.h"
-#include "driver_host/placeholder_interfaces.h"
 #include "driver_host/step_executor.h"
 #include "driver_host/tile_payload_cache.h"
 #include "helpers/fake_support.h"
@@ -375,7 +375,7 @@ fields:
         model::model_registry registry;
         tests::temporary_directory cache_directory;
         tile_payload_cache tiles{ cache_directory.path(), 1 << 20 };
-        placeholder_output no_output;
+        belief_publisher no_output;
         std::unique_ptr<tests::fake_world> world_process;
         std::unique_ptr<step_executor> executor;
         std::unique_ptr<host_service> service;

@@ -2,10 +2,10 @@
 // and a scripted output. Task 13.13's fake World drives whole steps; elsewhere the test sends the phases itself, as the
 // World.
 
+#include "driver_host/belief_publisher.h"
 #include "driver_host/host_service.h"
 #include "driver_host/model/registry.h"
 #include "driver_host/model_conversions.h"
-#include "driver_host/placeholder_interfaces.h"
 #include "driver_host/sample_decoding.h"
 #include "driver_host/sample_receiver.h"
 #include "driver_host/step_executor.h"
@@ -227,9 +227,11 @@ namespace
     class scripted_output final : public step_output
     {
     public:
-        void start_run(const std::uint8_t host_index, const protocol::entity_id vehicle) override
+        void start_run(
+            const std::string_view run_host, const std::uint8_t host_index, const protocol::entity_id vehicle) override
         {
             const std::scoped_lock lock{ mutex };
+            host = run_host;
             ++runs;
             index = host_index;
             entity = vehicle;
@@ -268,6 +270,7 @@ namespace
         std::mutex mutex;
         int runs = 0;
         int finished = 0;
+        std::string host;
         std::uint8_t index = 0;
         protocol::entity_id entity = protocol::no_entity;
         std::vector<std::vector<std::string>> enabled;
@@ -344,7 +347,7 @@ sensors:
         }
 
         // A run loaded with two sensors; the Workbench receives the host's scene stream
-        void start(tests::fake_world_options options = {})
+        void start(tests::fake_world_options options = {}, step_output* steps = nullptr)
         {
             world_process = std::make_unique<tests::fake_world>(world(), std::move(options));
             auto started_executor = step_executor::start(
@@ -355,7 +358,7 @@ sensors:
                               .debug = &no_output,
                               .signals = &no_output,
                               .events = &no_output,
-                              .steps = &output },
+                              .steps = steps != nullptr ? steps : &output },
                   .tiles = &tiles });
             REQUIRE(started_executor);
             executor = std::move(*started_executor);
@@ -539,7 +542,7 @@ sensors:
         model::model_registry registry;
         tests::temporary_directory cache_directory;
         tile_payload_cache tiles{ cache_directory.path(), 1 << 20 };
-        placeholder_output no_output;
+        belief_publisher no_output; // the model's, whatever the steps' is
         scripted_output output;
         std::unique_ptr<tests::fake_world> world_process;
         std::unique_ptr<step_executor> executor;
@@ -635,6 +638,7 @@ TEST_CASE_METHOD(step_fixture, "the replies of a step", "[driver_host]")
     {
         const std::scoped_lock lock{ output.mutex };
         CHECK(output.runs == 1);
+        CHECK(output.host == host_id);
         CHECK(output.index == 3);
         CHECK(output.entity == vehicle);
         CHECK(output.enabled == std::vector<std::vector<std::string>>{ { "perception" } });
@@ -1026,6 +1030,56 @@ TEST_CASE_METHOD(step_fixture, "a model's mistakes are host faults", "[driver_ho
         }
         check_observe("an index of geometry is out of range");
     }
+}
+
+TEST_CASE_METHOD(step_fixture, "what a model believes and draws is published", "[driver_host]")
+{
+    start({}, &no_output);
+    {
+        const std::scoped_lock lock{ script_mutex };
+        on_observe = [](const model::observation& input, model::context& context) -> avis::result<void>
+        {
+            if (input.step_index == 0)
+            {
+                context.belief().create({ .name = "car", .parent = context.belief().vehicle() });
+            }
+            context.debug().line("perception", { 0.0, 0.0, 0.0 }, { 1.0, 0.0, 0.0 }); // the load enabled it
+            context.debug().line("planner", { 0.0, 0.0, 0.0 }, { 1.0, 0.0, 0.0 });
+            context.signals().signal("cost", 1.0);
+            context.events().event("observed", "");
+            if (input.step_index == 2)
+            {
+                context.belief().set_pose(context.belief().vehicle(), {});
+            }
+            return {};
+        };
+    }
+    REQUIRE(advance(0).status == phase_status::ok);
+    const wh::observe_reply first = observe(0);
+    CHECK(first.stream_first == 0);
+    CHECK(first.stream_end == 4); // the entities, the signal, the drawing and the event
+    REQUIRE(advance(1).status == phase_status::ok);
+    CHECK(observe(1).stream_end == 7);
+    const std::vector<stream_message> messages = by_sequence(received(7));
+    REQUIRE(messages.size() == 7);
+    const auto created = avis::network::decode_message<protocol::entity_update>(messages[0].bytes);
+    REQUIRE(created);
+    REQUIRE(created->second.operations.size() == 2);
+    CHECK(created->second.operations[0].parent == vehicle);
+    CHECK(protocol::host_index_of(created->second.operations[0].entity) == 3);
+    CHECK(created->second.operations[1].layer == "perception");
+    const auto event = avis::network::decode_message<protocol::timeline_event>(messages[6].bytes);
+    REQUIRE(event);
+    CHECK(event->second.step_index == 1);
+    CHECK(event->second.events.at(0).host_id == host_id);
+    CHECK(executor->set_layers({}) == std::vector<std::string>{ "perception", "planner" });
+
+    REQUIRE(advance(2).status == phase_status::ok);
+    const wh::observe_reply faulted = observe(2);
+    CHECK(faulted.status == phase_status::host_fault);
+    CHECK_THAT(
+        faulted.fault_message,
+        ContainsSubstring("the model 'scripted' failed in observe: set_pose on the vehicle entity"));
 }
 
 TEST_CASE_METHOD(step_fixture, "step 0 must report the initial state", "[driver_host]")

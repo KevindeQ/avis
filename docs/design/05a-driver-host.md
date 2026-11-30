@@ -178,13 +178,21 @@ What a model believes and intends is published on the host's own scene stream ([
 ### 6.1 Belief
 `belief_writer` creates and deletes entities (perceived objects, belief geometry, trajectories) under the host's id space ([02 §6.1](02-communication.md#61-common-types)), sets their transforms and properties, and writes geometry chunks. A host may add children and properties to its vehicle entity (the World's), but never sets its pose.
 
+- **By difference.** The publisher keeps the model's entities as they should be, and a step's messages bring the Workbench from the last step's there: an entity created and removed within a step never appears, a pose set to what it is isn't published, and a subtree goes with one removal. `set_pose`, `set_extent` and the properties count by their last value of the step.
+- **Published ids.** An entity gets its published id when it's created on the stream, which depends on the layers (§6.2), so the ids a model works with are its own. A published id is never reused, and a parent's is below its children's, so a message in id order has parents first.
+- **Mistakes** are a `host_fault` of the next `observe`, which names the first one: an unknown entity or parent, the vehicle's pose, extent, removal or geometry, geometry on an entity that's neither `geometry` nor `route`, numbers that aren't finite, orientations that aren't unit quaternions, an empty property or signal name, and chunks the Workbench couldn't draw (indices out of range or on points, incomplete triangles or lines, other numbers of normals or colours than positions). So is a message over the stream's limit: a `geometry_update` holds about 8 MiB of chunks, and a larger chunk of a model's goes alone.
+
 ### 6.2 Named layers and immediate-mode drawing (D-214)
 - Every entity and debug primitive belongs to a **layer** chosen by the model (`planner/candidates`, `perception/clusters`); the Workbench lists them as toggles per host ([12 §11.2](12-workbench.md#112-debug-layers)).
 - `debug_draw` offers `line`, `polyline`, `points`, `box`, `arrow`, `text`, each with a layer, colour and size, **valid for one step**. The host turns them into `geometry_update` chunks on one geometry entity per layer, with `clear` each step.
 - `debug().enabled(layer)` tells the model whether a layer is on ([02 §5.9](02-communication.md#59-layers)); drawing into a disabled layer is a no-op. Disabled layers cost nothing on the wire, and nothing a model computes for its decisions may depend on them.
+- **Turning a layer off** removes its entities, with their subtrees, and the drawing's entity from the stream; turning it on creates them as they are by then, with their properties and geometry, under new published ids. Layer names are compared whole.
+- **Drawing** is a root entity per layer, named after it, created when something is drawn. Primitives are batched: lines by width and alpha, points by size and alpha, with vertex colours; texts by colour. Boxes are wireframes, arrows a shaft and a four-barbed head. A step that draws nothing clears the last one's drawing, then nothing is published.
+- **Mistakes in drawing** (numbers that aren't finite in single precision) are faults too, in enabled layers only: drawing into a disabled one isn't looked at. Mistakes in belief are found whatever the layers.
+- **Known layers** are those the model has created an entity in, drawn into or asked about, in the run. An empty name is no layer.
 
 ### 6.3 Signals
-`signals().signal(name, value, unit)` sets a numeric property on the vehicle entity (`planner.cost`, `control.lateral_error`), which the Workbench plots over time ([02 §6.5](02-communication.md#65-entity_properties)).
+`signals().signal(name, value, unit)` sets a numeric property on the vehicle entity (`planner.cost`, `control.lateral_error`), which the Workbench plots over time ([02 §6.5](02-communication.md#65-entity_properties)). Numeric properties of any entity are published in every step that sets them, so a constant signal has a value per step; other properties only when they change.
 
 ### 6.4 Events
 `events().event(name, message)` publishes a `model_event` timeline marker ([02 §6.8](02-communication.md#68-timeline_event)); the developer can make chosen events pause the run ([03 §5.3](03-simulation-core.md#53-pause-on-marker)).
