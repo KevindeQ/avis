@@ -180,7 +180,11 @@ ApplicationWindow {
         Menu {
             title: "&Simulation"
 
-            PendingMenuItem { text: "&Connect Driver…"; reason: root.partB }
+            Action {
+                // 12 §6.2: the Worlds and hosts scouting finds
+                text: "&Connect…"
+                onTriggered: connect_dialog.open()
+            }
             MenuSeparator {}
             PendingMenuItem { text: "&Start"; reason: root.partB }
             PendingMenuItem { text: "&Pause"; reason: root.partB }
@@ -620,6 +624,10 @@ ApplicationWindow {
 
     ScreenshotDialog {
         id: screenshot_dialog
+    }
+
+    ConnectDialog {
+        id: connect_dialog
     }
 
     ExposureDialog {

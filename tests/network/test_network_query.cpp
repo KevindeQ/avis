@@ -17,6 +17,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -519,4 +520,88 @@ TEST_CASE_METHOD(avis::tests::runtime_fixture, "network query on a session's own
     auto reply = sync_wait_result(session.query("avis/test/query/one/echo", text("hello"), 5s));
     require_reply(reply);
     CHECK(as_text(reply->span()) == "avis/test/query/one/echo");
+}
+
+TEST_CASE_METHOD(avis::tests::runtime_fixture, "network query_all collects every reply", "[network]")
+{
+    auto sessions = avis::tests::connected_sessions();
+    const auto reply_with_key = [](const std::string_view prefix)
+    {
+        return [prefix = std::string{ prefix }](incoming_query query)
+        { (void)query.reply(text(prefix + as_text(query.payload()))); };
+    };
+    auto own = sessions.first.declare_queryable("avis/test/all/a/describe", reply_with_key("near "));
+    auto remote = sessions.second.declare_queryable("avis/test/all/b/describe", reply_with_key("far "));
+    auto same = sessions.second.declare_queryable("avis/test/all/a/describe", reply_with_key("same "));
+    REQUIRE((own && remote && same));
+    avis::tests::wait_until_declarations_arrive(sessions.second, sessions.first);
+
+    SECTION("with the replier's Zenoh id and key")
+    {
+        auto replies = sync_wait_result(sessions.first.query_all("avis/test/all/*/describe", text("hello"), 5s));
+        REQUIRE(replies);
+        REQUIRE(replies->size() == 3);
+        std::ranges::sort(*replies, {}, [](const auto& reply) { return as_text(reply.payload.span()); });
+        CHECK(as_text((*replies)[0].payload.span()) == "far hello");
+        CHECK((*replies)[0].key == "avis/test/all/b/describe");
+        CHECK((*replies)[0].zenoh_id == sessions.second.zenoh_id());
+        CHECK(as_text((*replies)[1].payload.span()) == "near hello");
+        CHECK((*replies)[1].zenoh_id == sessions.first.zenoh_id());
+        CHECK(as_text((*replies)[2].payload.span()) == "same hello"); // the same key, another session
+        CHECK((*replies)[2].zenoh_id == sessions.second.zenoh_id());
+    }
+
+    SECTION("an error reply is left out")
+    {
+        auto failing = sessions.second.declare_queryable(
+            "avis/test/all/c/describe", [](incoming_query query) { (void)query.reply_error(text("no")); });
+        REQUIRE(failing);
+        avis::tests::wait_until_declarations_arrive(sessions.second, sessions.first);
+        auto replies = sync_wait_result(sessions.first.query_all("avis/test/all/*/describe", text("hello"), 5s));
+        REQUIRE(replies);
+        CHECK(replies->size() == 3);
+    }
+
+    SECTION("one that never answers costs the timeout, not the others' replies")
+    {
+        std::mutex mutex;
+        std::vector<incoming_query> held;
+        auto silent = sessions.second.declare_queryable(
+            "avis/test/all/c/describe",
+            [&](incoming_query query)
+            {
+                const std::scoped_lock lock{ mutex };
+                held.push_back(std::move(query));
+            });
+        REQUIRE(silent);
+        avis::tests::wait_until_declarations_arrive(sessions.second, sessions.first);
+        const auto begin = std::chrono::steady_clock::now();
+        auto replies = sync_wait_result(sessions.first.query_all("avis/test/all/*/describe", text("hello"), 500ms));
+        REQUIRE(replies);
+        CHECK(replies->size() == 3);
+        CHECK(std::chrono::steady_clock::now() - begin >= 500ms);
+        const std::scoped_lock lock{ mutex };
+        held.clear();
+    }
+
+    SECTION("nothing matches")
+    {
+        auto replies = sync_wait_result(sessions.first.query_all("avis/test/none/*", text("hello"), 5s));
+        REQUIRE(replies);
+        CHECK(replies->empty());
+    }
+
+    SECTION("a bad key and a stop")
+    {
+        auto refused = sync_wait_result(sessions.first.query_all("avis/test/bad?key", text("hello"), 1s));
+        REQUIRE_FALSE(refused);
+        CHECK(avis::network::is_error(refused.error(), network_error_kind::invalid_key_expression));
+        stdexec::inplace_stop_source source;
+        source.request_stop();
+        auto stopped = sync_wait_result(
+            stdexec::write_env(
+                sessions.first.query_all("avis/test/all/*/describe", text("hello"), 5s),
+                stdexec::prop{ stdexec::get_stop_token, source.get_token() }));
+        CHECK_FALSE(stopped);
+    }
 }

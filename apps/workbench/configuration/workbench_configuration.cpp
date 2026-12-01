@@ -30,7 +30,7 @@ namespace avis::workbench::configuration
 
         // The sections this file reads; any other top-level key is kept as written
         constexpr std::array<std::string_view, 8> known_sections{
-            "runtime", "logging", "render", "representation", "screenshots", "lockstep", "network", "ui",
+            "runtime", "logging", "render", "representation", "screenshots", "lockstep", "zenoh", "ui",
         };
 
         constexpr std::array<std::pair<std::string_view, log_level>, 7> level_names{ {
@@ -152,7 +152,24 @@ namespace avis::workbench::configuration
         {
             ui_settings settings;
             section ui{ reader, root["ui"], "ui" };
-            ui.read("last_driver", settings.last_driver);
+            ui.read("last_world", settings.last_used.world);
+            const YAML::Node last_hosts = ui.given("last_hosts");
+            if (!ui.failed() && is_given(last_hosts))
+            {
+                const std::string path = ui.path_of("last_hosts");
+                if (auto checked = reader.expect_map(last_hosts, path); !checked)
+                {
+                    return std::unexpected{ std::move(checked).error() };
+                }
+                for (const auto& entry : last_hosts)
+                {
+                    if (!entry.first.IsScalar() || !entry.second.IsScalar())
+                    {
+                        return std::unexpected{ reader.error_at(entry.first, path, "expected host ids") };
+                    }
+                    settings.last_used.hosts.insert_or_assign(entry.first.Scalar(), entry.second.Scalar());
+                }
+            }
             const YAML::Node recent = ui.given("recent_files");
             if (!ui.failed() && is_given(recent))
             {
@@ -276,7 +293,13 @@ namespace avis::workbench::configuration
         YAML::Node ui_to_yaml(const ui_settings& settings)
         {
             YAML::Node ui{ YAML::NodeType::Map };
-            ui["last_driver"] = scalar(settings.last_driver);
+            ui["last_world"] = scalar(settings.last_used.world);
+            YAML::Node last_hosts = yaml_reading::flow_map();
+            for (const auto& [slot, host] : settings.last_used.hosts)
+            {
+                last_hosts[slot] = scalar(host);
+            }
+            ui["last_hosts"] = last_hosts;
             YAML::Node recent{ YAML::NodeType::Sequence };
             if (settings.recent_files.empty())
             {
@@ -344,7 +367,7 @@ namespace avis::workbench::configuration
     {
         return equal(left.runtime, right.runtime) && left.render == right.render &&
                left.representation == right.representation && left.screenshots == right.screenshots &&
-               left.lockstep == right.lockstep && left.network == right.network && left.ui == right.ui &&
+               left.lockstep == right.lockstep && left.zenoh == right.zenoh && left.ui == right.ui &&
                left.unknown_sections == right.unknown_sections;
     }
 
@@ -399,7 +422,13 @@ namespace avis::workbench::configuration
             }
             configuration.lockstep = std::move(*lockstep);
 
-            auto network = read_raw_section(reader, root, "network");
+            auto zenoh = read_raw_section(reader, root, "zenoh");
+            if (!zenoh)
+            {
+                return std::unexpected{ with_source(std::move(zenoh).error(), source_name) };
+            }
+            configuration.zenoh = std::move(*zenoh);
+            auto network = network::parse_session_configuration(yaml_text);
             if (!network)
             {
                 return std::unexpected{ with_source(std::move(network).error(), source_name) };
@@ -451,9 +480,9 @@ namespace avis::workbench::configuration
         {
             root["lockstep"] = configuration.lockstep.node;
         }
-        if (is_given(configuration.network.node))
+        if (is_given(configuration.zenoh.node))
         {
-            root["network"] = configuration.network.node;
+            root["zenoh"] = configuration.zenoh.node;
         }
         root["ui"] = ui_to_yaml(configuration.ui);
         if (configuration.unknown_sections.node.IsMap())

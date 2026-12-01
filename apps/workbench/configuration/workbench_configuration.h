@@ -9,8 +9,10 @@
 #include "rendering/render_settings.h"
 #include "representation/presentation_state.h"
 #include "representation/representation_settings.h"
+#include "simulation/last_binding.h"
 
 #include "avis/error.h"
+#include "avis/network/session_configuration.h"
 #include "avis/runtime_configuration.h"
 
 #include <yaml-cpp/yaml.h>
@@ -50,7 +52,8 @@ namespace avis::workbench::configuration
         // How many recent files File → Recent keeps
         static constexpr std::size_t maximum_recent_files = 10;
 
-        std::string last_driver; // the id of the last connected Driver; empty = none
+        // What was bound last (12 §6.2): the World's id, and the hosts' own ids by the scenario's
+        simulation::last_binding last_used;
         // Most recent first, at most maximum_recent_files, each once (same_recent_file)
         std::vector<std::filesystem::path> recent_files;
         // The View menu's toggles as the last run left them; until one changes, the ones the `representation`
@@ -67,8 +70,8 @@ namespace avis::workbench::configuration
     // Whether two recent-file paths name the same file: compared lexically normalised, without case (Windows paths)
     bool same_recent_file(const std::filesystem::path& left, const std::filesystem::path& right);
 
-    // A section kept as written, until the code that reads it exists (`lockstep` and `network` until Part B), or one
-    // the Workbench doesn't know. Null when the file doesn't have it.
+    // A section kept as written: one whose reader doesn't write it back (`zenoh`), doesn't exist yet
+    // (`lockstep`, 12.19), or one the Workbench doesn't know. Null when the file doesn't have it.
     struct raw_section
     {
         YAML::Node node;
@@ -84,7 +87,8 @@ namespace avis::workbench::configuration
         representation::representation_settings representation; // 12 §9
         screenshot_settings screenshots; // 12 §6.3
         raw_section lockstep; // 02 §6.2, parsed in Part B
-        raw_section network; // the Zenoh configuration, parsed in Part B
+        raw_section zenoh; // as written, and
+        network::session_configuration network; // what it says (02 §2)
         ui_settings ui;
         // Top-level sections the Workbench doesn't know, as a mapping in file order; written back unchanged on save
         raw_section unknown_sections;

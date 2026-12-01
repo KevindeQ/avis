@@ -20,8 +20,8 @@
 #include "avis/network/protocol/world/control.h"
 #include "avis/network/protocol/world/discovery.h"
 #include "avis/network/protocol/world_host/sensor_payloads.h"
-#include "avis/network/session_state.h"
 #include "avis/network/shared_memory.h"
+#include "avis/threading/parallel_helpers.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -30,7 +30,6 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
-#include <cstring>
 #include <format>
 #include <future>
 #include <iterator>
@@ -557,52 +556,17 @@ TEST_CASE_METHOD(
     fake_world second{ world(1), fake_world_options{} };
     settle();
 
-    // session::query takes the first reply (13.4's open point), so the Workbench stand-in collects every reply with
-    // its replier's Zenoh id through Zenoh itself, as task 12's discovery will
-    const auto& state = avis::network::detail::session_access::state(workbench());
-    std::mutex mutex;
-    std::condition_variable finished;
-    bool dropped = false;
+    auto collected = avis::threading::sync_wait_result(
+        workbench().query_all(keys::all_world_describe(), encode_frame(0, world::describe_request{ 1, 0 }), 5s));
+    REQUIRE(collected);
     std::vector<std::pair<std::string, world::describe_reply>> replies;
-
-    zenoh::Session::GetOptions options = zenoh::Session::GetOptions::create_default();
-    options.payload = zenoh::Bytes{ [&]
-                                    {
-                                        const message_buffer frame = encode_frame(0, world::describe_request{ 1, 0 });
-                                        std::vector<std::uint8_t> bytes(frame.size());
-                                        std::memcpy(bytes.data(), frame.data(), frame.size());
-                                        return bytes;
-                                    }() };
-    options.consolidation = zenoh::QueryConsolidation{ zenoh::ConsolidationMode::Z_CONSOLIDATION_MODE_NONE };
-    options.timeout_ms = 5000;
-    state->session.get(
-        zenoh::KeyExpr{ keys::all_world_describe() },
-        "",
-        [&](const zenoh::Reply& reply)
-        {
-            if (!reply.is_ok())
-            {
-                return;
-            }
-            const std::vector<std::uint8_t> bytes = reply.get_ok().get_payload().as_vector();
-            auto decoded = avis::tests::decode_frame<world::describe_reply>(std::as_bytes(std::span{ bytes }));
-            const auto replier = reply.get_replier_id();
-            if (decoded && replier)
-            {
-                const std::scoped_lock lock{ mutex };
-                replies.emplace_back(replier->id().to_string(), std::move(*decoded));
-            }
-        },
-        [&]
-        {
-            const std::scoped_lock lock{ mutex };
-            dropped = true;
-            finished.notify_all();
-        },
-        std::move(options));
-
-    std::unique_lock lock{ mutex };
-    REQUIRE(finished.wait_for(lock, 10s, [&] { return dropped; }));
+    for (const avis::network::query_reply& reply : *collected)
+    {
+        CHECK(reply.key == checked_key(keys::world_rpc("world-0", keys::discovery_method::describe)));
+        auto decoded = avis::tests::decode_frame<world::describe_reply>(reply.payload.span());
+        REQUIRE(decoded);
+        replies.emplace_back(reply.zenoh_id, std::move(*decoded));
+    }
     REQUIRE(replies.size() == 2);
     CHECK(replies[0].second.world_id == "world-0");
     CHECK(replies[1].second.world_id == "world-0");

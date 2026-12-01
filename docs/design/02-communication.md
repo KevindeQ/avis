@@ -63,6 +63,10 @@ namespace avis::network
         query_sender query(std::string_view key, message_buffer payload,
                            std::chrono::milliseconds timeout) const;   // sender_of<…, message_buffer>
 
+        // the same to every matching queryable, completing with every reply
+        query_all_sender query_all(std::string_view key, message_buffer payload,
+                                   std::chrono::milliseconds timeout) const;   // sender_of<…, std::vector<query_reply>>
+
         std::string zenoh_id() const;
         bool is_local_peer(std::string_view zenoh_id) const;   // a peer on this machine, for 02a §5.4's raw-or-QOI choice
         void close();
@@ -73,12 +77,13 @@ namespace avis::network
 `scout` and `query` return named stdexec senders (`scout_sender`, `query_sender`), so the Workbench and the World compose discovery and request → timeout → continuation in the same style as the IO layer. Like the IO layer's senders, they complete with the value on `set_value`, a failure on `set_error(avis::error)` (`query_timeout`, `query_failed` for an error reply, `no_reply` when the queryable finishes without answering) and a stop request with `set_stopped`. Both post their completion to the runtime's IO context, or to one given to an overload. Zenoh's handlers run on Zenoh's threads and only copy and post.
 
 - **Held queries.** A queryable's `incoming_query` can be moved out of its handler and answered later from another thread, or dropped without a reply (`no_reply` for the querier). The World and the hosts hold a retry of the step in progress this way, and defer requests that arrive while a step runs (§7.1, [02a §3.5](02a-world-host-protocol.md#35-retries-and-caches)). The query sender turns Zenoh's reply consolidation off, since the default holds every reply back until the queryable finishes the query.
-- **First reply only.** `query` completes with the first reply. A query on a pattern that several queryables answer (`describe` on `avis/world/*/rpc/describe`) needs every reply with its replier's Zenoh id; a collecting `query_all` comes with the Workbench's discovery ([12](12-workbench.md)).
-- **Declarations take time to arrive.** A query sent before the queryable's declaration has reached the querier gets `no_reply`, and a sample published before a subscriber's declaration has reached the publisher is lost. So the Workbench retries a `describe` or `connect` that gets `no_reply` for a short while, and a host that has declared its sample subscribers sends one more query to the World (`world_info`, which isn't one of its model's requests) before it answers `load`, which travels behind the declarations on the same link.
+- **First reply only.** `query` completes with the first reply. A query on a pattern that several queryables answer (`describe` on `avis/world/*/rpc/describe`) needs every reply with its replier's Zenoh id: `query_all` completes with a `query_reply {key, zenoh_id, payload}` per reply once every queryable has finished, or with those that came within its timeout. Error replies are left out.
+- **Declarations take time to arrive.** A query sent before the queryable's declaration has reached the querier gets `no_reply`, and a sample published before a subscriber's declaration has reached the publisher is lost. So the Workbench repeats its `describe`s while a linked node hasn't answered, and every other request that gets `no_reply`, for a short while (its session's queryables are declared by `connect`), and a host that has declared its sample subscribers sends one more query to the World (`world_info`, which isn't one of its model's requests) before it answers `load`, which travels behind the declarations on the same link.
 - **Zenoh version.** zenoh-c and zenoh-cpp 1.10.2, vendored prebuilt for Windows with the `shared-memory` and `unstable` features ([13 §4](13-build-and-quality.md#4-dependency-management)). The unstable API is used for query cancellation and shared memory.
 
 ## 2. Zenoh topology, discovery and binding
 
+- **Endpoints:** without `listen` endpoints a peer listens where Zenoh's default says, a free TCP port on every interface, which scouting replies name. Windows asks once per executable to let it through the firewall; a World or host that isn't let through isn't found.
 - **Mode:** peer by default. Client mode with an explicit router or endpoint is supported for networks that block multicast. Everything is configured per application ([01 §7](01-system-architecture.md#7-configuration)).
 - **Three roles.** The **Workbench** owns the session and the clock. The **World** owns the simulation. **Hosts** run driving models; the Driver Host ([05a](05a-driver-host.md)) is Avis's host implementation, and the protocol only speaks of *hosts* (`host_id`, `avis/host/*`).
 - **Discovery uses Zenoh scouting**, and the Workbench is the side that initiates it:

@@ -2,9 +2,11 @@
 #define AVIS_WORKBENCH_WORKBENCH_ROOT_H
 
 #include "configuration/workbench_configuration.h"
+#include "simulation/connection_thread.h"
 #include "simulation/simulation_thread.h"
 #include "ui/camera_controller.h"
 #include "ui/configuration_store.h"
+#include "ui/connection_model.h"
 #include "ui/error_reporter.h"
 #include "ui/inspector_model.h"
 #include "ui/log_model.h"
@@ -82,6 +84,8 @@ class workbench_root : public QObject
     Q_PROPERTY(QObject* logFilter READ log_filter CONSTANT)
     // The simulation bar: time, step, effective speed, the Driver's status
     Q_PROPERTY(QObject* simulationStatus READ simulation_status CONSTANT)
+    // The Connect dialog (12 §6.2): the Worlds and hosts found, what's bound, refresh(), connectTo()
+    Q_PROPERTY(QObject* connections READ connections CONSTANT)
     // The scene tree (12.14): the entities, and the panel's search over them (`text`, indexOf())
     Q_PROPERTY(QObject* sceneTree READ scene_tree CONSTANT)
     Q_PROPERTY(QObject* sceneTreeFilter READ scene_tree_filter CONSTANT)
@@ -193,6 +197,11 @@ public:
         return &simulation_status_;
     }
 
+    QObject* connections() noexcept
+    {
+        return &connections_;
+    }
+
     QObject* scene_tree() noexcept
     {
         return &scene_tree_;
@@ -265,6 +274,10 @@ private:
     // Starts the simulation thread on the runtime's thread pool; a failure is a fatal error
     void start_simulation(bool demo_scene);
 
+    // Starts the connection thread on the runtime's thread pool: the last used World is looked for in the background,
+    // unless the demo scene stands in for one. A failure is logged, and nothing can be connected then.
+    void start_connections(bool demo_scene);
+
     // After start_graphics: the frame chain that renders into the rings (12 §3.4), with a default camera until the
     // camera controller (12.12)
     void start_frame_loop();
@@ -313,6 +326,11 @@ private:
 
     // Owns the scene (12.6). Stopped first at shutdown (12 §3.4). Null when it couldn't start.
     std::unique_ptr<avis::workbench::simulation::simulation_thread> simulation_;
+
+    // The World and the hosts (12.18): the Connect dialog's data, and the thread that talks to them. The thread is
+    // stopped right after the simulation; null when it couldn't start.
+    avis::workbench::ui::connection_model connections_;
+    std::unique_ptr<avis::workbench::simulation::connection_thread> connection_thread_;
 
     bool graphics_requested_ = false; // the window's first sceneGraphInitialized arrived
 

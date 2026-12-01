@@ -3,9 +3,10 @@
 
 // workbench.yaml while the Workbench runs (docs/design/12-workbench.md §8): the configuration main() loaded, and
 // what the UI changes in it, written back on change and on exit. The Render menu's choices, the View menu's toggles
-// (ui.view), the screenshots section, the recent files and the last Driver all go through update(). A change starts a
-// short timer, so a burst of changes (dragging the exposure slider) is one write; flush() writes at once, and the
-// destructor flushes. Window geometry and panel layout aren't here: they're per-user, in QSettings (main.qml).
+// (ui.view), the screenshots section, the recent files and the last bound World and hosts all go through update(). A
+// change starts a short timer, so a burst of changes (dragging the exposure slider) is one write; flush() writes at
+// once, and the destructor flushes. Window geometry and panel layout aren't here: they're per-user, in QSettings
+// (main.qml).
 //
 // Writes are synchronous (save_workbench_configuration, a small file renamed over the old one). A failed write is
 // logged once until a write succeeds again, and the change stays pending for the next one. GUI thread only.
@@ -21,7 +22,6 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
-#include <string>
 
 namespace avis::workbench::ui
 {
@@ -78,8 +78,8 @@ namespace avis::workbench::ui
         // add_recent_file on ui.recent_files (a scenario opened or saved, 12.20)
         void add_recent_file(const std::filesystem::path& file);
 
-        // ui.last_driver: the Driver connected last (Part B)
-        void set_last_driver(const std::string& driver_id);
+        // ui.last_world and ui.last_hosts: what was bound last (12 §6.2)
+        void set_last_used(const simulation::last_binding& last);
 
         QStringList recent_files() const;
 

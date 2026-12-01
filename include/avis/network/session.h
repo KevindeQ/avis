@@ -93,6 +93,16 @@ namespace avis::network
             message_buffer payload,
             std::chrono::milliseconds timeout) const;
 
+        // The same request to every queryable that matches key, for every reply with its replier's Zenoh id (the
+        // Workbench's describe, 02 §2)
+        query_all_sender
+            query_all(std::string_view key, message_buffer payload, std::chrono::milliseconds timeout) const;
+        query_all_sender query_all(
+            io::io_context& context,
+            std::string_view key,
+            message_buffer payload,
+            std::chrono::milliseconds timeout) const;
+
         // This session's Zenoh id as Zenoh prints it: up to 32 lowercase hex characters. Empty when closed.
         std::string zenoh_id() const;
 

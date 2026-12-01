@@ -97,6 +97,10 @@ namespace avis::tests
         first_configuration.listen = { endpoint };
         first_configuration.scouting.multicast_enabled = false;
         second_configuration.connect = { endpoint };
+        if (second_configuration.listen.empty())
+        {
+            second_configuration.listen = { free_loopback_endpoint() }; // not Zenoh's default, every interface
+        }
         second_configuration.scouting.multicast_enabled = false;
 
         session_pair pair{ open_session(first_configuration), open_session(second_configuration) };

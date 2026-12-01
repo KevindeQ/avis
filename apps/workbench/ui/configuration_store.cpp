@@ -83,10 +83,9 @@ namespace avis::workbench::ui
                { configuration::add_recent_file(configuration.ui, file); });
     }
 
-    void configuration_store::set_last_driver(const std::string& driver_id)
+    void configuration_store::set_last_used(const simulation::last_binding& last)
     {
-        update([&](configuration::workbench_configuration& configuration)
-               { configuration.ui.last_driver = driver_id; });
+        update([&](configuration::workbench_configuration& configuration) { configuration.ui.last_used = last; });
     }
 
     QStringList configuration_store::recent_files() const

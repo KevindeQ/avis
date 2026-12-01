@@ -102,7 +102,7 @@ capacity = io.threads + application_threads + 2 (headroom)
 
 | Application | `application_threads` | Defaults |
 |---|---|---|
-| Workbench | 1 (simulation; the renderer has no thread of its own, it's a sender chain) | io 1, parallel workers `max(1, hardware_concurrency − 2)` |
+| Workbench | 2 (simulation, connections; the renderer has no thread of its own, it's a sender chain) | io 1, parallel workers `max(1, hardware_concurrency − 2)` |
 | World | 5 (service, step executor, 2 request threads, GPU completion) | io 2 ([07 §3.1](07-io-layer.md#31-threading-one-strand-per-file)), parallel workers `max(1, hardware_concurrency − 2)` |
 | Driver Host | 2 (service, step executor) | io 1, parallel workers `max(1, hardware_concurrency − 2)`; models size their own threads by `suggested_thread_count` ([05a §5.1](05a-driver-host.md#51-calls)) |
 | Tests | per fixture | small explicit values |

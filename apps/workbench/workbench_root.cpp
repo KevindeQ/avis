@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -110,6 +111,22 @@ workbench_root::workbench_root(
     scene_tree_{ [this](avis::workbench::simulation::simulation_command command) { post(std::move(command)); },
                  [this](const avis::scene::entity_category category)
                  { return view_.trails(static_cast<int>(category)); } },
+    connections_{ { .refresh =
+                        [this]()
+                    {
+                        if (connection_thread_ != nullptr)
+                        {
+                            connection_thread_->refresh();
+                        }
+                    },
+                    .connect =
+                        [this](std::string world_id, std::map<std::string, std::string> hosts)
+                    {
+                        if (connection_thread_ != nullptr)
+                        {
+                            connection_thread_->connect(std::move(world_id), std::move(hosts));
+                        }
+                    } } },
     camera_{ simulation_updates_, renderer_updates_, selection_ },
     render_debug_{ [this](std::vector<rendering::debug_selection> blits)
                    {
@@ -253,10 +270,16 @@ workbench_root::workbench_root(
                              { configuration.ui.view = view_.toggles(); });
         });
     QObject::connect(
+        &connections_,
+        &avis::workbench::ui::connection_model::last_used_changed,
+        &settings_,
+        [this]() { settings_.set_last_used(connections_.state().last_used); });
+    QObject::connect(
         QCoreApplication::instance(), &QCoreApplication::aboutToQuit, &settings_, [this]() { settings_.flush(); });
 
     load_vehicle_proxy();
     start_simulation(demo_scene);
+    start_connections(demo_scene);
 }
 
 workbench_root::~workbench_root()
@@ -266,6 +289,7 @@ workbench_root::~workbench_root()
     // left them with the window), and the render system destroys the graphics objects in reverse and the RHI last,
     // waiting for the GPU.
     simulation_.reset();
+    connection_thread_.reset(); // disconnects the World and the hosts
     camera_.set_frame_loop(nullptr);
     frame_loop_.reset();
     completion_notifier_.reset();
@@ -563,6 +587,39 @@ void workbench_root::load_vehicle_proxy()
     vehicle_proxy_ = std::move(*loaded);
 }
 
+void workbench_root::start_connections(const bool demo_scene)
+{
+    avis::workbench::simulation::connection_settings settings{
+        .network = configuration().network,
+        .workbench_version = AVIS_WORKBENCH_VERSION,
+        .last_used = configuration().ui.last_used,
+        .bind_at_start = !demo_scene,
+    };
+    auto started = avis::workbench::simulation::connection_thread::start(
+        avis::runtime::thread_pool(),
+        std::move(settings),
+        [this]()
+        {
+            QMetaObject::invokeMethod(
+                this,
+                [this]()
+                {
+                    if (connection_thread_ != nullptr)
+                    {
+                        connections_.set_state(connection_thread_->state());
+                    }
+                },
+                Qt::QueuedConnection);
+        });
+    if (!started)
+    {
+        avis::log::get("workbench")->error("the connection thread could not start: {}", started.error());
+        return;
+    }
+    connection_thread_ = std::move(*started);
+    connections_.set_state(connection_thread_->state());
+}
+
 void workbench_root::post(avis::workbench::simulation::simulation_command command)
 {
     if (simulation_ != nullptr)
@@ -586,8 +643,7 @@ std::shared_ptr<const avis::workbench::fonts::font_atlas> workbench_root::load_l
     if (metrics.empty())
     {
         avis::log::get("workbench")
-            ->warn(
-                "no label font ({}): labels aren't drawn", avis::workbench::fonts::font_metrics_path(base).string());
+            ->warn("no label font ({}): labels aren't drawn", avis::workbench::fonts::font_metrics_path(base).string());
         return nullptr;
     }
     std::filesystem::path found = metrics;

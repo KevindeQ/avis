@@ -122,8 +122,8 @@ representation:
         configuration.screenshots.custom = { .width = 1920, .height = 1080 };
         configuration.screenshots.folder = std::filesystem::path{ "D:/Pictures/Avis" };
         configuration.lockstep.node = YAML::Load("{ communication_timeout: 5s, long_step_notice: 2s }");
-        configuration.network.node = YAML::Load("scouting: { timeout: 3s }");
-        configuration.ui.last_driver = "driver-0";
+        configuration.zenoh.node = YAML::Load("scouting: { timeout: 3s }");
+        configuration.ui.last_used = { .world = "world-0", .hosts = { { "host-a", "dh-1" }, { "host-b", "dh-2" } } };
         configuration.ui.recent_files = { std::filesystem::path{ "E:/scenarios/a.yaml" },
                                           std::filesystem::path{ "E:/scenarios/b.yaml" } };
         avis::workbench::representation::view_toggles view;
@@ -185,8 +185,9 @@ TEST_CASE("the configuration's defaults are the design's YAML blocks", "[workben
         CHECK(representation.stale.categories == std::vector{ entity_category::object });
 
         CHECK(defaults.lockstep.node.IsNull());
-        CHECK(defaults.network.node.IsNull());
-        CHECK(defaults.ui.last_driver.empty());
+        CHECK(defaults.zenoh.node.IsNull());
+        CHECK(defaults.network == avis::network::session_configuration{});
+        CHECK(defaults.ui.last_used == avis::workbench::simulation::last_binding{});
         CHECK(defaults.ui.recent_files.empty());
     }
 }
@@ -240,15 +241,23 @@ TEST_CASE("every configuration section rejects a bad value with its key path", "
         check_rejected("screenshots: { folder: [a] }", "screenshots.folder");
     }
 
-    SECTION("lockstep and network, kept as written, must be mappings")
+    SECTION("lockstep, kept as written, must be a mapping")
     {
         check_rejected("lockstep: 5s", "lockstep");
-        check_rejected("network: [peer]", "network");
+    }
+
+    SECTION("zenoh")
+    {
+        check_rejected("zenoh: [peer]", "zenoh");
+        check_rejected("zenoh: { mode: router }", "zenoh.mode");
+        check_rejected("zenoh: { scouting: { timeout: soon } }", "zenoh.scouting.timeout");
     }
 
     SECTION("ui")
     {
-        check_rejected("ui: { last_driver: [a] }", "ui.last_driver");
+        check_rejected("ui: { last_world: [a] }", "ui.last_world");
+        check_rejected("ui: { last_hosts: [a] }", "ui.last_hosts");
+        check_rejected("ui: { last_hosts: { host-a: [b] } }", "ui.last_hosts");
         check_rejected("ui: { recent_files: a.yaml }", "ui.recent_files");
         check_rejected("ui: { recent_files: [a.yaml, [b]] }", "ui.recent_files[1]");
         check_rejected("ui: { view: on }", "ui.view");
@@ -429,7 +438,7 @@ TEST_CASE("the View menu's toggles are kept in ui.view", "[workbench][unit]")
 
     SECTION("absent until the menu changes one")
     {
-        const auto configuration = parse("ui: { last_driver: d }");
+        const auto configuration = parse("ui: { last_world: w }");
         REQUIRE(configuration.has_value());
         CHECK_FALSE(configuration->ui.view.has_value());
         CHECK(to_yaml_text(workbench_configuration{}).find(" view:") == std::string::npos);

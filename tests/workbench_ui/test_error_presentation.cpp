@@ -103,8 +103,7 @@ namespace
             QCOMPARE(
                 ui::fatal_error_title(fatal_error_kind::shaders),
                 QStringLiteral("The renderer's shaders could not be loaded"));
-            QCOMPARE(
-                ui::fatal_error_title(fatal_error_kind::startup), QStringLiteral("The Workbench could not start"));
+            QCOMPARE(ui::fatal_error_title(fatal_error_kind::startup), QStringLiteral("The Workbench could not start"));
         }
 
         void a_lost_device_autosaves_then_shows_the_dialog_then_exits()
@@ -221,10 +220,11 @@ namespace
             QCOMPARE(written[0].render.exposure.ev100, 10.0f);
 
             // flush() writes at once, and only what's pending
-            store.set_last_driver("driver-7");
+            store.set_last_used({ .world = "world-7", .hosts = { { "host-a", "dh-1" } } });
             QVERIFY(store.flush());
             QCOMPARE(written.size(), std::size_t{ 2 });
-            QCOMPARE(written[1].ui.last_driver, std::string{ "driver-7" });
+            QCOMPARE(written[1].ui.last_used.world, std::string{ "world-7" });
+            QCOMPARE(written[1].ui.last_used.hosts.at("host-a"), std::string{ "dh-1" });
             QVERIFY(store.flush());
             QCOMPARE(written.size(), std::size_t{ 2 });
         }

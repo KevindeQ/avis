@@ -51,7 +51,10 @@ apps/workbench/
     simulation_thread.{h,cpp}      # tick loop (03), apply_result, snapshot publish
     simulation_command.h, command_queue.h, gui_sink.h   # GUI ↔ simulation (§4)
     demo_scene.{h,cpp}             # --demo-scene: a local scene source for Part A, tests and offline UI work
-    discovery.{h,cpp}              # scouting + describe of Worlds and hosts, binding (02 §2)
+    discovery.{h,cpp}              # scouting + describe of Worlds and hosts (02 §2)
+    session_binding.{h,cpp}, last_binding.h  # what's bound: one World, a host per scenario host (§6.2)
+    connection_thread.{h,cpp}      # both on a thread of their own, with the network session (§6.2)
+    wait_for.h                     # blocking on a sender with a stop token, for that thread
     simulation_endpoint.h          # interfaces the coordinator depends on: world_endpoint, host_endpoint (§6.2)
     zenoh_endpoints.{h,cpp}        # their Zenoh implementations; fakes live in tests/
     lockstep_coordinator.{h,cpp}   # load order, step, unload, retries (02 §7)
@@ -110,6 +113,7 @@ apps/workbench/
     error_reporter.{h,cpp}         # fatal errors (autosave, dialog, controlled exit) and the banner (§7)
     fatal_error_dialog.{h,cpp}     # the one dialog for startup failures and a lost device: a native message box (§7)
     configuration_store.{h,cpp}    # workbench.yaml while running: UI preferences written on change and on exit (§8)
+    connection_model.{h,cpp}       # the Connect dialog: Worlds, hosts, the scenario's hosts (§6.2)
     log_model.{h,cpp}              # local, World and host logs: the spdlog sink, the ring, the panel's filters
     timeline_model.{h,cpp}         # markers for the timeline (§11.4)
     signal_plot_model.{h,cpp}      # plotted signals (§11.3)
@@ -257,6 +261,7 @@ See [01 §4.1](01-system-architecture.md#41-workbench). Communication paths:
 |---|---|
 | GUI → simulation | `command_queue<simulation_command>` (MPSC) + condition-variable wake. Carries both simulation and presentation commands (§4.1). |
 | Zenoh → simulation | Queues of replies and scene stream messages, drained by `scene_stream` and the coordinator. `scene_stream`'s is a vector behind a mutex held for a push or a swap; the copy and the decoding are outside it |
+| GUI → connections, and back | Posted commands; `connection_state` copies, announced by queued calls (§6.2) |
 | Simulation → GUI | Queued Qt signals (`QMetaObject::invokeMethod(..., Qt::QueuedConnection)`) carrying value types: tree diffs, the selected entity's values with its update stamp and world bounds at up to 20 Hz, the follow target's bounds, the clock's status for the simulation bar when it changes, and scene statistics at 2 Hz ([08 §7](08-scene-management.md#7-ui-synchronisation)) |
 | Simulation → renderer | `snapshot_buffer` ([08 §6](08-scene-management.md#6-simulation--render-synchronisation-snapshots)) |
 | GUI → renderer | Latest-value atomics: camera state, viewport size, debug selection, render settings, screenshot requests |
@@ -392,7 +397,9 @@ The camera is a **presentation concept**: it isn't part of the simulation state 
 - *Connect* runs Zenoh **scouting**, connects to the peers that reply and sends `describe` to each ([02 §2](02-communication.md#2-zenoh-topology-discovery-and-binding)). The dialog lists every World and host found, with id, machine, version, catalogue (worlds, or models), debug mode and whether it's bound to another session; the user picks one World and, for each host id the scenario names, a host. Two peers reporting the same World or host id are shown as a conflict and can't be bound until one is restarted with another id ([02 §2](02-communication.md#2-zenoh-topology-discovery-and-binding)). *Refresh* scouts again.
 - Choosing runs `connect` on each, telling each host the scenario id it takes for the session (`as_host_id`, [02 §5.4](02-communication.md#54-connect--disconnect)); a host's own id can differ. *Start* requires a bound World and every host the scenario names, with matching World–host API majors.
 - At startup the Workbench scouts once in the background and rebinds the last used World if it's available and unbound, or starts local processes when configured (§13). It doesn't open a scenario, so hosts are connected once one is opened: for its host ids, the last used hosts are picked when they're available and unbound.
-- **A host's slot is fixed while it's bound** (A-98). When the open scenario names a bound host differently (another scenario opened, or the id edited), the Workbench disconnects it and connects it again with the new `as_host_id`; this happens only in `stopped`, like any edit.
+- **A host's slot is fixed while it's bound** (A-98). When the open scenario names a bound host differently (another scenario opened, or the id edited), the Workbench disconnects it and connects it again with the new `as_host_id`; this happens only in `stopped`, like any edit. Opening another scenario, a displaced host takes the slot it had there last, else the one at its old position, else the first free one; without a free slot it's disconnected.
+- **A thread of its own.** Scouting, links and requests block, so the network session, discovery and binding run on the *connections* thread (`connection_thread`), which takes the dialog's commands in order and publishes a `connection_state`: the peers found, what's bound with its endpoints, and what couldn't be done. The session opens with the first command that needs it; without a last used World, and with `--demo-scene`, that's when *Connect* is opened. A network that can't be opened is a message in the dialog, not a fatal error. At exit everything is disconnected, within 2 s.
+- **A refresh and what's bound.** A bound process that answers without this session has restarted, and is dropped. One that doesn't answer stays bound: a process paused in a debugger is the coordinator's to judge ([02 §8.1](02-communication.md#81-with-a-process-in-debug-mode)). Binding a World of another World–host API major disconnects the hosts that don't match.
 - **Dependency direction**: the lockstep coordinator, the run-file validation and the panels depend on two small interfaces, `world_endpoint` (describe, connect, load, step, unload, asset) and `host_endpoint` (describe, connect, load, unload, layers), not on Zenoh. `zenoh_endpoints` implements them; tests use fakes (the fake World and fake host of [13 §6](13-build-and-quality.md#6-testing-strategy)). The coordinator holds one `world_endpoint` and a list of `host_endpoint`s, so a second host is a second list entry, not new code.
 
 ### 6.3 Screenshots
@@ -441,7 +448,7 @@ Available in every clock state, from *File → Screenshot* and a toolbar button 
 > - **The store** owns the configuration `main()` loaded. Every change goes through `update()`, and a change that makes a difference starts a 500 ms timer, so a burst (the exposure slider) is one write. `QCoreApplication::aboutToQuit` and the store's destructor flush what's left. Writes use `save_workbench_configuration` (a temporary file renamed over the old one). A failed write is logged once until one succeeds, and the change stays pending.
 > - **The Render menu** goes back into `render`: `ao.enabled` and `shadows.enabled` (new keys, default `true`, 11 §14), `taa.enabled`, `tonemapper` and `exposure`. The AO intensity stays the configured one, and `render_options::from_settings` turns `ao.enabled: false` into an intensity of 0.
 > - **The View menu** goes into `ui.view`: `{ grid, axes_gizmo, hidden, labels, trails, stale_entities }`, the three lists being entity category names. `ui.view` is absent until a toggle changes. Then `presentation_state::apply(view_toggles)` sets the View menu and the simulation thread's first state from it (`simulation_settings::view`). Per-entity choices (the scene tree's check boxes and trails) aren't kept.
-> - **Recent files** are `ui.recent_files`, most recent first, at most 10. A file opened again moves to the front, matched lexically normalised and without case (`add_recent_file`, `same_recent_file`). A hand-edited list is capped and de-duplicated on load. *File → Recent* lists them, with *Clear Recent Files*. Opening one, and adding to the list, come with the scenario model (12.20). `ui.last_driver` has `configuration_store::set_last_driver` for Part B.
+> - **Recent files** are `ui.recent_files`, most recent first, at most 10. A file opened again moves to the front, matched lexically normalised and without case (`add_recent_file`, `same_recent_file`). A hand-edited list is capped and de-duplicated on load. *File → Recent* lists them, with *Clear Recent Files*. Opening one, and adding to the list, come with the scenario model (12.20). `ui.last_world` and `ui.last_hosts` (`{ scenario id: host id }`) are what was bound last (§6.2). The `zenoh` section is read ([02 §2](02-communication.md#2-zenoh-topology-discovery-and-binding)) and written back as it was.
 > - **Screenshots** write `screenshots.custom` and `include_debug_view` through the same store.
 
 ## 9. Scene representation

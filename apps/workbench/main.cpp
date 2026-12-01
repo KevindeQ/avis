@@ -113,7 +113,7 @@ int main(int argc, char* argv[])
 
     // Logging, thread pool, IO and the parallel pool, for the whole of main
     avis::runtime_configuration runtime_configuration = loaded->configuration.runtime;
-    runtime_configuration.application_threads = 1; // simulation; the renderer is a sender chain
+    runtime_configuration.application_threads = 2; // simulation and connections; the renderer is a sender chain
     workbench_log::file_path() =
         workbench::configuration::resolve_log_file(loaded->configuration, executable_directory());
     runtime_configuration.logging.file = workbench_log::file_path();

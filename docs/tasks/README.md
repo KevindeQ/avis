@@ -232,7 +232,7 @@ Each task document has an **Open points** section. They are collected here so th
 | 13 | *(Planned: `network/image_codecs.h` decodes all four encodings, 22.14)* `decode_pixels` handles `raw` and `qoi`; PNG and JPEG consumers use WIC |
 | 13 | Scouting tests need multicast on loopback; skipped where it's blocked |
 | 13 | *(Resolved: `connect` confirms a link that the Workbench's default autoconnect makes; Worlds and hosts set `autoconnect: []`; 02 §2)* Zenoh 1.10 can't add endpoints to an open session |
-| 13 | `session::query_all` (every reply with its replier's Zenoh id) for the Workbench's discovery (task 12), replacing the two-Worlds test's direct zenoh-cpp query |
+| 13 | *(Done in 12.18)* `session::query_all` (every reply with its replier's Zenoh id) for the Workbench's discovery (task 12), replacing the two-Worlds test's direct zenoh-cpp query |
 | 13 | *(Recorded in 02 §1)* Declarations before the first query: the Workbench retries a `describe` or `connect` that gets `no_reply` (task 12); the Driver Host queries the World once after declaring its sample subscribers (done in 20.6) |
 | 13 | Zenoh's transport-level shared memory for heap payloads: keep Zenoh's default or turn it off (task 21) |
 | 13 | *(Recorded in 02 §4, §5.4, §6.7 and 02a §4.5)* The host scene stream's version, the `reply_status` of `disconnect`, `unload` and `layers`, the `sun`'s types, untagged kind parameters |

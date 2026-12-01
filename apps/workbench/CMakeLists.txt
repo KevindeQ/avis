@@ -25,6 +25,8 @@ qt_add_executable(AVIS_WORKBENCH
 	ui/camera_controller.h
 	ui/configuration_store.cpp
 	ui/configuration_store.h
+	ui/connection_model.cpp
+	ui/connection_model.h
 	ui/error_reporter.cpp
 	ui/error_reporter.h
 	ui/fatal_error_dialog.cpp
@@ -60,6 +62,7 @@ qt_add_executable(AVIS_WORKBENCH
 set(AVIS_WORKBENCH_QML_FILES
 	qml/main.qml
 	qml/Banner.qml
+	qml/ConnectDialog.qml
 	qml/ExposureDialog.qml
 	qml/Inspector.qml
 	qml/LogPanel.qml
@@ -157,6 +160,9 @@ target_compile_definitions(AVIS_WORKBENCH
 	PRIVATE
 		$<$<CONFIG:debug>:QT_QML_DEBUG>
 )
+
+# Sent to the World and the hosts with connect (02 §5.4)
+target_compile_definitions(AVIS_WORKBENCH PRIVATE AVIS_WORKBENCH_VERSION="${PACKAGE_VERSION}")
 
 target_include_directories(AVIS_WORKBENCH
 	PRIVATE

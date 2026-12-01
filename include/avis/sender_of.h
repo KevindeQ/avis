@@ -7,8 +7,8 @@
 
 #include <type_traits>
 
-// The completion signatures every Avis sender uses (docs/design/07-io-layer.md §4.1). There's no type-erased sender:
-// if a consumer ever needs one, add the any_sender_of alias described in 07 §4.1 here.
+// The completion signatures every Avis sender uses (docs/design/07-io-layer.md §4.1). The type-erased
+// sender is avis::any_sender_of (any_sender_of.h).
 
 namespace avis
 {

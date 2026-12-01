@@ -425,6 +425,21 @@ namespace avis::network
         return query_sender{ state_, context, std::string{ key }, std::move(payload), timeout };
     }
 
+    query_all_sender session::query_all(
+        const std::string_view key, message_buffer payload, const std::chrono::milliseconds timeout) const
+    {
+        return query_all(runtime::io_context(), key, std::move(payload), timeout);
+    }
+
+    query_all_sender session::query_all(
+        io::io_context& context,
+        const std::string_view key,
+        message_buffer payload,
+        const std::chrono::milliseconds timeout) const
+    {
+        return query_all_sender{ state_, context, std::string{ key }, std::move(payload), timeout };
+    }
+
     result<liveliness_token> session::declare_liveliness(const std::string_view key)
     {
         if (!is_open())

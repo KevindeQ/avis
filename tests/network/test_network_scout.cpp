@@ -132,6 +132,27 @@ TEST_CASE_METHOD(
 }
 
 TEST_CASE_METHOD(
+    avis::tests::runtime_fixture,
+    "network scout finds a session without listen endpoints, which listens where Zenoh's default says",
+    "[network][scouting]")
+{
+    // As the shipped world.yaml and driver_host.yaml: an empty list must not mean no endpoint at all
+    const std::string address = private_multicast_address();
+    session_configuration world_configuration = world_style(address);
+    world_configuration.listen.clear();
+    auto world = avis::tests::open_session(world_configuration);
+
+    const auto nodes = scout_for(workbench_style(address), { world.zenoh_id() });
+    if (nodes.empty())
+    {
+        SKIP(multicast_unavailable);
+    }
+    CHECK_FALSE(find_node(nodes, world.zenoh_id())->locators.empty());
+    auto workbench = avis::tests::open_session(workbench_style(address));
+    CHECK(avis::tests::wait_for([&] { return std::ranges::contains(workbench.connected_nodes(), world.zenoh_id()); }));
+}
+
+TEST_CASE_METHOD(
     avis::tests::runtime_fixture, "network World-style sessions don't connect to each other", "[network][scouting]")
 {
     const std::string address = private_multicast_address();

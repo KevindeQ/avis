@@ -35,6 +35,9 @@ namespace avis::workbench_ui_tests
 
     // 12.16: ui::error_reporter, the fatal dialog's text and ui::configuration_store
     std::unique_ptr<QObject> make_error_presentation_test();
+
+    // 12.18: ui::connection_model
+    std::unique_ptr<QObject> make_connection_model_test();
 } // namespace avis::workbench_ui_tests
 
 #endif

@@ -37,8 +37,16 @@ namespace avis::network::detail
         {
             std::vector<std::pair<std::string, std::string>> settings;
             settings.emplace_back("mode", json_string(to_string(configuration.mode)));
-            settings.emplace_back("connect/endpoints", json_array(configuration.connect));
-            settings.emplace_back("listen/endpoints", json_array(configuration.listen));
+            // An empty list written to Zenoh would mean no endpoint at all, where its default for a peer listens on a
+            // free port of every interface
+            if (!configuration.connect.empty())
+            {
+                settings.emplace_back("connect/endpoints", json_array(configuration.connect));
+            }
+            if (!configuration.listen.empty())
+            {
+                settings.emplace_back("listen/endpoints", json_array(configuration.listen));
+            }
 
             const scouting_configuration& scouting = configuration.scouting;
             settings.emplace_back("scouting/multicast/enabled", json_bool(scouting.multicast_enabled));

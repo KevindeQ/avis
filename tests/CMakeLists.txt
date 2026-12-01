@@ -84,6 +84,7 @@ target_sources(AVIS_TESTS
 		helpers/graphics_fixture.cpp
 		helpers/renderer_fixture.cpp
 		helpers/rhi_fixture.cpp
+		test_any_sender_of.cpp
 		test_application.cpp
 		test_asio_senders_receivers.cpp
 		test_async_file.cpp
@@ -260,6 +261,7 @@ target_sources(AVIS_TESTS
 		workbench/rendering/test_sort_key.cpp
 		workbench/rendering/test_view.cpp
 		workbench/test_camera_controller.cpp
+		workbench/test_discovery.cpp
 		workbench/test_representation_budget.cpp
 		workbench/test_representation_geometry.cpp
 		workbench/test_representation_labels.cpp

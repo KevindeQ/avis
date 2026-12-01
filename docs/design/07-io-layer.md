@@ -154,15 +154,10 @@ namespace avis
 - In design documents, `sender_of<T>` stays as notation. In code, functions return **named sender types** (`read_at_sender`, `read_file_sender`, …), and tests check them with `static_assert(avis::sender_of<read_at_sender, std::size_t>)`.
 - Value types are passed **by value** in signatures (`set_value_t(std::vector<std::byte>)`), never as references.
 
-**No type erasure in iteration 1 (D-66).** Every pipeline built on an IO sender has its own unnameable type. That's fine while the sender is composed further, or connected and started where it's built. A type-erased sender (`exec::any_sender_of`) would only be needed to keep different pipelines in one container, to return a sender from a virtual function, or to store a sender whose pipeline is chosen at runtime. A container of one sender type (`std::vector<read_at_sender>`) doesn't need it.
+**No type erasure in the IO layer (D-66).** Every pipeline built on an IO sender has its own unnameable type. That's fine while the sender is composed further, or connected and started where it's built. A type-erased sender (`exec::any_sender_of`) would only be needed to keep different pipelines in one container, to return a sender from a virtual function, or to store a sender whose pipeline is chosen at runtime. A container of one sender type (`std::vector<read_at_sender>`) doesn't need it.
 - Type erasure costs a heap allocation and virtual calls per operation, drops environment queries such as the completion scheduler unless listed explicitly, and `exec::any_sender_of` is in stdexec's experimental `exec::` namespace.
 - The likeliest candidate, the World's tile prefetch ([05 §5.2](05-world.md#52-active-set-and-far-ring)), stores **results**, not senders: each slot is started straight away into a `stdexec::counting_scope` owned by the prefetcher, and its pipeline writes the decoded sample into the slot the step executor waits on. Polymorphism across sensor types sits above the sender (a virtual `start_prefetch(slot&)`), not in a return type.
-- If a consumer later needs an erased sender (most likely the dataset or world-asset readers), it's defined **once**, as an alias in `avis/sender_of.h`, so the IO layer doesn't change:
-
-  ```cpp
-  template<typename... Values>
-  using any_sender_of = exec::any_receiver_ref<avis::completions<Values...>>::any_sender<>;
-  ```
+- **`avis::any_sender_of<Values...>`** (`avis/any_sender_of.h`, task 12.18) is the one erased sender, for the Workbench's endpoints, whose virtual functions return senders ([12 §6.2](12-workbench.md#62-connecting-a-world-and-hosts)). It's hand-written: the environment of `exec::any_sender`'s erased receiver is a reference to an abstract type, which the `let_*` algorithms copy, so a pipeline with one doesn't compile. It allocates when a sender is erased and when it's connected, and passes the receiver's stop token on.
 
 - **Revisit when** a component needs a backlog of unstarted operations it reorders or prioritises before starting them (for example a priority-ordered prefetch).
 

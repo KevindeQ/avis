@@ -52,5 +52,6 @@ screenshots:
   custom: {width: 3840, height: 2160}
   include_debug_view: false
 ui:
-  last_driver: ""
+  last_world: ""
+  last_hosts: {}
   recent_files: []

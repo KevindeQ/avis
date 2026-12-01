@@ -3,10 +3,14 @@
 # configuration it starts from is read by the Workbench target (configuration/).
 
 add_library(AVIS_WORKBENCH_SIMULATION STATIC
+	connection_thread.cpp
 	demo_scene.cpp
+	discovery.cpp
 	scene_applier.cpp
 	scene_stream.cpp
-	simulation_thread.cpp)
+	session_binding.cpp
+	simulation_thread.cpp
+	zenoh_endpoints.cpp)
 
 target_compile_features(AVIS_WORKBENCH_SIMULATION
 	PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
