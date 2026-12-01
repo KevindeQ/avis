@@ -84,11 +84,11 @@ All components are plain aggregates in `include/avis/scene/components/`. The **r
 | ★ `vehicle` | `bool primary`, `vehicle_state state` (pose time, linear and angular velocity, acceleration, speed, steering angle) | Filled from `vehicle_state` messages. `primary` marks a hosted vehicle (the `primary` flag of [02 §6.2](02-communication.md#62-entity_update)), the follow camera's default target. |
 | ★ `sensor` | `sensor_kind kind` (camera, lidar, gnss_imu) | A `sensor` entity from the World ([05 §9](05-world.md#9-world-state-and-scene-publishing)), mounted as a child node of its vehicle with the mount as the local pose, or a root entity at its pose for a `world`-bound sensor. The effective calibration arrives as `sensor.*` properties. |
 | `light` | `light_kind` (directional, point, spot), colour, intensity, range, cone angles, `bool casts_shadows` | The sun is a Workbench helper set from the scenario's `visualization.environment` |
-| `streamed_entity` | `entity_category category`, `avis::flags<streamed_entity_flags> flags` | Marks an entity created by a scene stream (World or host). Read-only in the UI. |
-| `display_shape` | `shape` (none, box, vehicle, `mesh_asset`, axes, frustum), `Eigen::Vector3f extent`, colour, opacity, frustum angles and range, the mesh hash for `mesh_asset` | How the entity itself is drawn (`entity_update.display`, `transform_update.extent`). Semantic-free, but given mesh/material by the scene representation. The extent never becomes the entity node's scale (§4.3). For `mesh_asset` the representation loads the glTF with that hash, which the Workbench read from the host setup, through the asset cache (§5). |
+| `streamed_entity` | `entity_category category`, `avis::flags<streamed_entity_flags> flags`, `std::string layer` (the debug layer) | Marks an entity created by a scene stream (World or host). Read-only in the UI. |
+| `display_shape` | `shape` (none, box, vehicle, `mesh_asset`, axes, frustum), `Eigen::Vector3f extent`, colour, opacity, frustum angles and range, the mesh hash and file for `mesh_asset` | How the entity itself is drawn (`entity_update.display`, `transform_update.extent`). Semantic-free, but given mesh/material by the scene representation. The extent never becomes the entity node's scale (§4.3). For `mesh_asset` the representation loads the glTF with that hash, which the Workbench read from the host setup, through the asset cache (§5). |
 | `properties` | Ordered `key → {property_value, unit}` map | Streamed properties for the inspector (`entity_properties`) |
-| `belief_geometry` | `chunk_id → {topology, origin, positions, indices, normals, colours, style}` | Chunked geometry from `geometry_update`. The scene representation turns each chunk into a mesh. |
-| `world_tile` | `std::uint64_t tile_id`, `anchor_cell`, LOD hashes, bounds, `filled`/`changed` debug flags | A tile of the world mesh ([02 §6.7](02-communication.md#67-world_tiles)); the representation picks its LOD and loads it from the tile cache |
+| `belief_geometry` | `chunk_id → {topology, origin, positions, indices, normals, colours, style, labels}` | Chunked geometry from `geometry_update`. The scene representation turns each chunk into a mesh. |
+| `world_tile` | `std::uint64_t tile_id`, `anchor_cell`, LOD hashes, bounds | A tile of the world mesh ([02 §6.7](02-communication.md#67-world_tiles)); the representation picks its LOD and loads it from the tile cache |
 | `lidar_points` | Ring of the last `retention` sweeps: sensor pose, positions, channels | From the lidar's sensor samples ([02a §5](02a-world-host-protocol.md#5-sensor-samples)). The scene representation turns each sweep into a point mesh. |
 | `render_options` | `draw_layer layer`, `std::uint8_t layer_priority`, `avis::flags<instance_flags> flags`, `float maximum_view_distance` | Generic render settings for an entity that has `mesh` + `material`. Optional (defaults: `world`, visible, casts shadows, pickable, no distance limit). `screen_aligned` and `maximum_view_distance` are used by labels (§8.1). |
 | `visibility` | `bool visible`, `render_layer_mask layers` | UI toggles per entity or class |
@@ -103,21 +103,23 @@ The Workbench's `scene_stream` applies committed messages ([02 §7.3](02-communi
 
 | Message | Effect |
 |---|---|
-| `entity_update` create | `create_entity(name, parent)`, then `identity`, `streamed_entity`, `display_shape`, the local pose, and `vehicle` or `sensor` by category |
+| `entity_update` create | `create_entity(name, parent)`, then `identity`, `streamed_entity`, `display_shape`, the local pose, and `vehicle` or `sensor` by category (a sensor's kind follows from its `sensor.kind` property). A source creates, changes and deletes only ids of its own; a host may also set properties of its vehicle and create children under it |
 | `entity_update` delete | `destroy_entity` (subtree), then remove **every** destroyed entity from the index, using the list `destroy_entity` returns (§2) |
 | `transform_update` | `set_local` on the node, with `discontinuity` when the message marks a jump (§4.1); `display_shape.extent` when present |
 | `vehicle_state` | `set_local` from the pose (vehicles are root entities, [02 §6.2](02-communication.md#62-entity_update), so world equals local), with `discontinuity` when the message marks a jump; `vehicle.state` |
 | `entity_properties` | Set or remove keys in `properties`; numeric values also go to the run's signal history ([12 §11.3](12-workbench.md#113-signal-plots)) |
 | `geometry_update` | Replace or remove chunks in `belief_geometry` (the component is created on first use), with its style's `draw_layer` |
-| `world_tiles` | Create one `world_tile` entity per tile under a `world` group, with its anchor transform, bounds and LOD hashes; the representation loads the meshes from the tile cache ([12 §12](12-workbench.md#12-world-mesh-and-tile-cache)) |
-| `timeline_event` | Append to the run's marker history; contacts also set `collision.*` properties on the vehicle |
+| `world_tiles` | Create one `world_tile` entity per tile under a `world` group, placed at its origin by its anchor transform, with its bounds and LOD hashes; ids in the helper range and no `streamed_entity`, so *Reset* keeps them; the representation loads the meshes from the tile cache ([12 §12](12-workbench.md#12-world-mesh-and-tile-cache)) |
+| `timeline_event` | Append to the run's marker history. A contact's `collision.*` properties come from the World as `entity_properties` |
 | Lidar sample (observed on a sensor key, [02a §5](02a-world-host-protocol.md#5-sensor-samples)) | Push the points into `lidar_points` of the lidar's `sensor` entity, dropping the oldest beyond `retention`. The sensor entity is created by the World with the vehicle, from the subscription ([12 §11.1](12-workbench.md#111-sensor-views)) |
 
 Messages are applied source by source in the order of `step_result.sources[]`, each in sequence order ([02 §7.3](02-communication.md#73-stream-sequencing-and-commit-per-source)). The `layer` of an `entity_update` create is kept in `streamed_entity`, so the representation can hide a layer's entities without destroying them.
 
 Every message also stamps the entity's `update_stamp` with the step and simulation time it was committed in (§8.4): `entity_update` create sets every field, `transform_update` and `vehicle_state` set `pose`, `entity_properties` sets `properties`, and `geometry_update` and lidar samples set `geometry`.
 
-The Workbench creates only its own helpers (grid, axes, sun). At the start of each run all streamed entities are destroyed, so the scene starts empty.
+The Workbench creates only its own helpers (grid, axes, sun). At the start of each run all streamed entities and the last run's tiles are destroyed, so the scene starts empty; when a host's `load` succeeds, that host's are ([02 §5.8](02-communication.md#58-load--unload-host)).
+
+**What a message can't do.** A part of a message that doesn't fit the scene (an unknown entity, a taken id, another source's id, an impossible parent) is skipped with a problem; the rest is applied and the step is committed, since a retry would bring the same content. The run pauses with `protocol_error` ([02 §8](02-communication.md#8-failure-handling)). An entity destroyed earlier in the run, with its parent or by its source, isn't a problem: sources are applied one after the other, so a host's message can name what the World's delete just took.
 
 ## 4. Scene graph
 
@@ -559,7 +561,7 @@ Plain aggregates in `avis::scene::components`, one header per group, with the fi
 | `components/rendering.h` | `mesh`, `material`, `render_options`, `visibility`, `light` |
 | `components/vehicle.h` | `vehicle`, `vehicle_state` |
 | `components/sensor.h` | `sensor`, `sensor_kind` |
-| `components/driver.h` | `streamed_entity`, `display_shape`, `properties`, `property_value`, `belief_geometry`, `lidar_points` |
+| `components/driver.h` | `streamed_entity`, `display_shape`, `properties`, `property_value`, `belief_geometry`, `world_tile`, `lidar_points` |
 | `components/viewing.h` | `label`, `label_style`, `trail`, `trail_settings`, `trail_sample`, `update_stamp`, `update_time` (§8) |
 
 Additions beyond the table of §3:

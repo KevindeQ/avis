@@ -5,6 +5,7 @@ add_library(AVIS_WORKBENCH_REPRESENTATION STATIC
 	dynamic_mesh.cpp
 	geometry_budget.cpp
 	geometry_representation.cpp
+	gltf_models.cpp
 	helper_geometry.cpp
 	helper_parts.cpp
 	label_representation.cpp

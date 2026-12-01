@@ -1,7 +1,7 @@
 #ifndef AVIS_SCENE_COMPONENTS_SENSOR_H
 #define AVIS_SCENE_COMPONENTS_SENSOR_H
 
-// A sensor entity from the Driver (docs/design/08-scene-management.md §3): a child node of its vehicle, with the
+// A sensor entity from the World (docs/design/08-scene-management.md §3): a child node of its vehicle, with the
 // calibration extrinsic as the local pose. Intrinsics arrive as properties.
 
 #include <cstdint>

@@ -128,7 +128,7 @@ namespace avis::workbench::representation
     void trail_representation::assign_trails(scene::scene& scene, const presentation_state& state)
     {
         entt::registry& registry = scene.registry();
-        for (const auto [owner, driver, who] : registry.view<driver_entity, identity>().each())
+        for (const auto [owner, driver, who] : registry.view<streamed_entity, identity>().each())
         {
             const bool wanted = who.category != scene::entity_category::helper && state.trail(who.id, who.category);
             if (!wanted)

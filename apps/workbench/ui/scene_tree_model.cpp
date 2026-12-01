@@ -15,12 +15,18 @@ namespace avis::workbench::ui
                 return QStringLiteral("group");
             case scene::entity_category::vehicle:
                 return QStringLiteral("vehicle");
+            case scene::entity_category::actor:
+                return QStringLiteral("actor");
             case scene::entity_category::sensor:
                 return QStringLiteral("sensor");
             case scene::entity_category::object:
                 return QStringLiteral("object");
             case scene::entity_category::geometry:
                 return QStringLiteral("geometry");
+            case scene::entity_category::route:
+                return QStringLiteral("route");
+            case scene::entity_category::world_tile:
+                return QStringLiteral("world tile");
             case scene::entity_category::helper:
                 return QStringLiteral("helper");
             }

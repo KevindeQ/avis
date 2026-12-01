@@ -34,9 +34,12 @@ ApplicationWindow {
     // The entity categories (scene::entity_category) the View menu toggles
     readonly property var categories: [
         { name: "Vehicles", value: 1 },
-        { name: "Sensors", value: 2 },
-        { name: "Objects", value: 3 },
-        { name: "Geometry", value: 4 },
+        { name: "Actors", value: 2 },
+        { name: "Sensors", value: 3 },
+        { name: "Objects", value: 4 },
+        { name: "Geometry", value: 5 },
+        { name: "Routes", value: 6 },
+        { name: "World Tiles", value: 7 },
         { name: "Groups", value: 0 }
     ]
 
@@ -311,7 +314,7 @@ ApplicationWindow {
                 id: labels_menu
                 title: "&Labels"
                 Instantiator {
-                    model: root.categories.slice(0, 4)
+                    model: root.categories.slice(0, 5)
                     delegate: MenuItem {
                         required property var modelData
                         text: modelData.name
@@ -327,7 +330,7 @@ ApplicationWindow {
                 id: trails_menu
                 title: "&Trails"
                 Instantiator {
-                    model: root.categories.slice(0, 4)
+                    model: root.categories.slice(0, 5)
                     delegate: MenuItem {
                         required property var modelData
                         text: modelData.name

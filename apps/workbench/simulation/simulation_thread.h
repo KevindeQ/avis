@@ -144,7 +144,7 @@ namespace avis::workbench::simulation
 
         void create_helpers();
 
-        // Destroys every Driver entity, then the helpers whose owner went with them
+        // Destroys every streamed entity, then the helpers whose owner went with them
         void reset();
 
         void select(scene::object_id id);

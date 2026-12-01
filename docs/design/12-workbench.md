@@ -55,7 +55,8 @@ apps/workbench/
     simulation_endpoint.h          # interfaces the coordinator depends on: world_endpoint, host_endpoint (§6.2)
     zenoh_endpoints.{h,cpp}        # their Zenoh implementations; fakes live in tests/
     lockstep_coordinator.{h,cpp}   # load order, step, unload, retries (02 §7)
-    scene_stream.{h,cpp}           # stage scene streams per source and step, commit, apply (02 §7.3, 08 §3.1)
+    scene_stream.{h,cpp}           # stage scene streams per source, commit a step (02 §7.3)
+    scene_applier.{h,cpp}, streamed_entity_index.h  # a committed step's messages → the scene (08 §3.1)
     sensor_observer.{h,cpp}        # observed sensor keys: lidar into the 3D view, frames for camera panels (§11.1)
     run_history.{h,cpp}            # signal values and markers of the run so far (§11.3, §11.4)
     marker_pause.{h,cpp}           # pause on marker (03 §5.3)
@@ -72,6 +73,7 @@ apps/workbench/
     material_cache.{h,cpp}         # materials per role, colour and opacity
     helper_parts.{h,cpp}           # writing a helper's mesh, materials and options; the helpers group
     shape_representation.{h,cpp}   # box, vehicle, mesh_asset (a vehicle's glTF from the host setup), axes, frustum display shapes
+    gltf_models.{h,cpp}            # the glTF files mesh_asset shapes name by hash, loaded once
     geometry_budget.{h,cpp}        # the budget's planner (§9.1)
     dynamic_mesh.{h,cpp}           # a budgeted mesh and its helper; the progressive shuffle
     geometry_representation.{h,cpp}  # belief geometry chunks
@@ -254,7 +256,7 @@ See [01 §4.1](01-system-architecture.md#41-workbench). Communication paths:
 | From → To | Mechanism |
 |---|---|
 | GUI → simulation | `command_queue<simulation_command>` (MPSC) + condition-variable wake. Carries both simulation and presentation commands (§4.1). |
-| Zenoh → simulation | Lock-free queues of replies and scene stream messages, drained by `scene_stream` and the coordinator |
+| Zenoh → simulation | Queues of replies and scene stream messages, drained by `scene_stream` and the coordinator. `scene_stream`'s is a vector behind a mutex held for a push or a swap; the copy and the decoding are outside it |
 | Simulation → GUI | Queued Qt signals (`QMetaObject::invokeMethod(..., Qt::QueuedConnection)`) carrying value types: tree diffs, the selected entity's values with its update stamp and world bounds at up to 20 Hz, the follow target's bounds, the clock's status for the simulation bar when it changes, and scene statistics at 2 Hz ([08 §7](08-scene-management.md#7-ui-synchronisation)) |
 | Simulation → renderer | `snapshot_buffer` ([08 §6](08-scene-management.md#6-simulation--render-synchronisation-snapshots)) |
 | GUI → renderer | Latest-value atomics: camera state, viewport size, debug selection, render settings, screenshot requests |
@@ -449,6 +451,7 @@ The **scene representation** (`avis::workbench::representation`, `apps/workbench
 |---|---|---|
 | `display_shape` `box` | Instance of the shared unit-cube mesh scaled to `extent`, with a translucent material in the entity's colour and opacity (`alpha_mode = blend`), **plus** a child instance of the shared unit-cube **edge line mesh** with an unlit material in the same colour | faces: `world`; edges: `overlay` |
 | `display_shape` `vehicle` | The proxy glTF mesh (`data/assets/vehicle_proxy.glb`) scaled to `extent`. Opacity below 1 (for example a ghost host's vehicle) uses a translucent "ghost" material. | `world` |
+| `display_shape` `mesh_asset` | The glTF with that hash, one instance per node with a mesh, in the entity's frame and not scaled; the vehicle proxy while it loads and when it can't be loaded (`gltf_models`) | `world` |
 | `display_shape` `axes` | Small shared axes line mesh | `overlay` |
 | `display_shape` `frustum` | Line mesh built from the horizontal and vertical field of view and range | `overlay` |
 | `belief_geometry` chunk | One mesh per chunk, created or rewritten through `asset_cache::create_mesh` / `update_mesh` with the chunk's topology, vertex colours and normals; material from the chunk `style` (colour, opacity, lit or unlit, line width, point size). `points` chunks are progressive point meshes. | `world` or `overlay` from the style |

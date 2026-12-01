@@ -5,12 +5,16 @@
 // - box: the unit cube in `world`, translucent in the entity's colour and opacity, and the cube's edges in `overlay`,
 //   unlit, with representation.boxes.edge_width
 // - vehicle: the proxy in `world`, with a ghost material when the opacity is below 1
+// - mesh_asset: the glTF its hash names, in `world`, one part per node with a mesh; the vehicle proxy until it's
+// loaded,
+//   and when it can't be
 // - axes: the shared axes lines in `overlay`, scaled to the extent
 // - frustum: lines in `overlay` built from the angles and the range, one mesh per entity
 //
 // Each part is a helper child of the entity with `represents { entity }`, so picking it selects the entity and the
 // scene tree hides it. The extent is the part's scale, never the entity's (08 §4.3). Owned by the simulation thread.
 
+#include "representation/gltf_models.h"
 #include "representation/helper_parts.h"
 #include "representation/material_cache.h"
 #include "representation/representation_settings.h"
@@ -30,10 +34,11 @@ namespace avis::workbench::representation
     class shape_representation
     {
     public:
-        // Both must outlive this object
-        shape_representation(const shared_assets& shared, material_cache& materials) :
+        // All must outlive this object
+        shape_representation(const shared_assets& shared, material_cache& materials, gltf_models& models) :
             shared_{ shared },
-            materials_{ materials }
+            materials_{ materials },
+            models_{ models }
         {}
 
         // Brings the entity's parts in line with its display_shape. An entity without one, or with shape none, loses
@@ -84,6 +89,7 @@ namespace avis::workbench::representation
 
         const shared_assets& shared_;
         material_cache& materials_;
+        gltf_models& models_;
         std::unordered_map<scene::entity, entity_state> states_;
     };
 } // namespace avis::workbench::representation

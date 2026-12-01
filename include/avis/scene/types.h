@@ -28,7 +28,7 @@ namespace avis::scene
 {
     using entity = entt::entity; // runtime only; never stored across runs or sent anywhere
 
-    // identity.id: the Driver's entity_id (02 §5.7) for streamed entities; helpers use source 0xFF in bits 63–56
+    // identity.id: the streamed entity_id (02 §6.1) for streamed entities; helpers use source 0xFF in bits 63–56
     using object_id = std::uint64_t;
     inline constexpr std::uint64_t helper_source = 0xFF;
 
@@ -37,17 +37,20 @@ namespace avis::scene
         return (id >> 56) == helper_source;
     }
 
-    // The Driver's entity categories (02 §5.8.1), plus helpers
+    // The streamed entity categories (02 §6.2), plus world tiles and helpers
     enum class entity_category : std::uint8_t
     {
         group,
         vehicle,
+        actor,
         sensor,
         object,
         geometry,
+        route,
+        world_tile,
         helper
     };
-    inline constexpr std::size_t entity_category_count = 6;
+    inline constexpr std::size_t entity_category_count = 9;
     static_assert(static_cast<std::size_t>(entity_category::helper) + 1 == entity_category_count);
 
     // Linear RGBA; conversions from the protocol's sRGB u8x4

@@ -42,10 +42,11 @@ namespace
         light,
         vehicle,
         sensor,
-        driver_entity,
+        streamed_entity,
         display_shape,
         properties,
         belief_geometry,
+        world_tile,
         lidar_points,
         label,
         trail,
@@ -108,7 +109,7 @@ TEST_CASE("component defaults follow 08", "[scene][unit]")
     CHECK(shown.visible);
     CHECK(shown.layers == scene::all_render_layers);
 
-    const driver_entity marker;
+    const streamed_entity marker;
     CHECK(marker.flags.empty());
 
     CHECK(previous_world{}.world.isApprox(Eigen::Affine3f::Identity()));
@@ -307,8 +308,8 @@ TEST_CASE("instance and driver entity flags combine and test", "[scene][unit]")
     CHECK_FALSE(static_cast<bool>(scene::default_instance_flags & instance_flags::selected));
     CHECK_FALSE(static_cast<bool>(scene::default_instance_flags & instance_flags::screen_aligned));
 
-    driver_entity marker;
-    marker.flags |= scene::driver_entity_flags::primary;
-    CHECK(static_cast<bool>(marker.flags & scene::driver_entity_flags::primary));
-    CHECK_FALSE(static_cast<bool>(marker.flags & scene::driver_entity_flags::hidden_by_default));
+    streamed_entity marker;
+    marker.flags |= scene::streamed_entity_flags::primary;
+    CHECK(static_cast<bool>(marker.flags & scene::streamed_entity_flags::primary));
+    CHECK_FALSE(static_cast<bool>(marker.flags & scene::streamed_entity_flags::hidden_by_default));
 }

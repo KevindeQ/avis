@@ -212,7 +212,7 @@ TEST_CASE("reflect_components follows the header order, not the emplace order", 
     registry.emplace<label>(car);
     registry.emplace<properties>(car).set("perception.speed", 8.333, "m/s");
     registry.emplace<display_shape>(car);
-    registry.emplace<driver_entity>(car);
+    registry.emplace<streamed_entity>(car);
     registry.emplace<sensor>(car);
     registry.emplace<vehicle>(car);
     registry.emplace<light>(car);
@@ -231,9 +231,9 @@ TEST_CASE("reflect_components follows the header order, not the emplace order", 
     {
         names.push_back(component.name);
     }
-    const std::vector<std::string_view> expected = { "identity",      "mesh",          "material", "render_options",
-                                                     "visibility",    "light",         "vehicle",  "sensor",
-                                                     "driver_entity", "display_shape", "label",    "trail",
+    const std::vector<std::string_view> expected = { "identity",        "mesh",          "material", "render_options",
+                                                     "visibility",      "light",         "vehicle",  "sensor",
+                                                     "streamed_entity", "display_shape", "label",    "trail",
                                                      "update_stamp" };
     CHECK(names == expected);
 

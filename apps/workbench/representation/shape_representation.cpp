@@ -140,6 +140,24 @@ namespace avis::workbench::representation
         };
 
         std::vector<part_specification> parts;
+        const auto add_proxy = [&]() -> result<void>
+        {
+            const bool ghost = shape.opacity < 1.0f;
+            const result<scene::material_handle> body =
+                material(ghost ? material_role::ghost_vehicle : material_role::vehicle);
+            if (!body)
+            {
+                return std::unexpected(body.error());
+            }
+            parts.push_back(
+                { .name = "body",
+                  .mesh = shared_.vehicle_proxy(),
+                  .materials = { *body, ghost ? *body : shared_.wheel_material() },
+                  .layer = scene::draw_layer::world,
+                  .flags = ghost ? overlay_flags : scene::default_instance_flags,
+                  .local = scaled(shape.extent, { vehicle_body_offset * shape.extent.x(), 0.0f, 0.0f }) });
+            return {};
+        };
         switch (shape.shape)
         {
         case shape_kind::none:
@@ -176,23 +194,40 @@ namespace avis::workbench::representation
             }
 
         case shape_kind::vehicle:
+            if (result<void> added = add_proxy(); !added)
             {
-                const bool ghost = shape.opacity < 1.0f;
-                const result<scene::material_handle> body =
-                    material(ghost ? material_role::ghost_vehicle : material_role::vehicle);
-                if (!body)
-                {
-                    return std::unexpected(body.error());
-                }
-                parts.push_back(
-                    { .name = "body",
-                      .mesh = shared_.vehicle_proxy(),
-                      .materials = { *body, ghost ? *body : shared_.wheel_material() },
-                      .layer = scene::draw_layer::world,
-                      .flags = ghost ? overlay_flags : scene::default_instance_flags,
-                      .local = scaled(shape.extent, { vehicle_body_offset * shape.extent.x(), 0.0f, 0.0f }) });
-                break;
+                return std::unexpected(std::move(added.error()));
             }
+            break;
+
+        case shape_kind::mesh_asset:
+            if (const scene::gltf_asset_set* const model = models_.find(shape.mesh_hash, shape.mesh_file))
+            {
+                // Parents come before their children
+                std::vector<Eigen::Affine3f> placed;
+                placed.reserve(model->nodes.size());
+                for (const scene::gltf_node& node : model->nodes)
+                {
+                    placed.push_back(
+                        node.parent < 0 ? node.local.to_affine() :
+                                          placed[static_cast<std::size_t>(node.parent)] * node.local.to_affine());
+                    if (node.mesh.valid())
+                    {
+                        parts.push_back(
+                            { .name = "body",
+                              .mesh = node.mesh,
+                              .materials = node.materials,
+                              .layer = scene::draw_layer::world,
+                              .flags = scene::default_instance_flags,
+                              .local = scene::transform::from_affine(placed.back()) });
+                    }
+                }
+            }
+            else if (result<void> added = add_proxy(); !added)
+            {
+                return std::unexpected(std::move(added.error()));
+            }
+            break;
 
         case shape_kind::axes:
             parts.push_back(

@@ -14,9 +14,11 @@ Pane {
     readonly property QtObject selection: WorkbenchRoot.selection
     readonly property QtObject camera: WorkbenchRoot.camera
 
-    // By scene::entity_category: group, vehicle, sensor, object, geometry, helper
-    readonly property var badges: ["Gr", "V", "S", "O", "Ge", "H"]
-    readonly property var badgeColors: ["#7c8594", "#2f7ae5", "#9b59d0", "#e08a1e", "#1f9d74", "#5f6b7a"]
+    // By scene::entity_category: group, vehicle, actor, sensor, object, geometry, route, world_tile, helper
+    readonly property var badges: ["Gr", "V", "A", "S", "O", "Ge", "R", "T", "H"]
+    readonly property var badgeColors: [
+        "#7c8594", "#2f7ae5", "#c94f4f", "#9b59d0", "#e08a1e", "#1f9d74", "#3aa0a8", "#8a7a5c", "#5f6b7a"
+    ]
 
     padding: 4
 

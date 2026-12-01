@@ -354,16 +354,17 @@ namespace avis::scene
 
     // Read-only in the UI (08 §3)
     template<>
-    struct reflection<components::driver_entity>
+    struct reflection<components::streamed_entity>
     {
-        using type = components::driver_entity;
-        static constexpr std::string_view name = "driver_entity";
+        using type = components::streamed_entity;
+        static constexpr std::string_view name = "streamed_entity";
         static constexpr std::array fields = {
             field_description{ "category", "", &detail::read_member<&type::category> },
-            field_description{ "primary", "", &detail::read_flag<&type::flags, driver_entity_flags::primary> },
-            field_description{ "pickable", "", &detail::read_flag<&type::flags, driver_entity_flags::pickable> },
+            field_description{ "primary", "", &detail::read_flag<&type::flags, streamed_entity_flags::primary> },
+            field_description{ "pickable", "", &detail::read_flag<&type::flags, streamed_entity_flags::pickable> },
             field_description{
-                "hidden_by_default", "", &detail::read_flag<&type::flags, driver_entity_flags::hidden_by_default> },
+                "hidden_by_default", "", &detail::read_flag<&type::flags, streamed_entity_flags::hidden_by_default> },
+            field_description{ "layer", "", &detail::read_member<&type::layer> },
         };
     };
 
@@ -380,6 +381,30 @@ namespace avis::scene
             field_description{ "horizontal_fov", "rad", &detail::read_member<&type::horizontal_fov> },
             field_description{ "vertical_fov", "rad", &detail::read_member<&type::vertical_fov> },
             field_description{ "range", "m", &detail::read_member<&type::range> },
+            field_description{ "mesh_file",
+                               "",
+                               [](const void* component) -> field_value
+                               {
+                                   const std::u8string name =
+                                       detail::component_cast<type>(component).mesh_file.filename().u8string();
+                                   return std::string{ name.begin(), name.end() };
+                               } },
+        };
+    };
+
+    template<>
+    struct reflection<components::world_tile>
+    {
+        using type = components::world_tile;
+        static constexpr std::string_view name = "world_tile";
+        static constexpr std::array fields = {
+            field_description{ "tile_id", "", &detail::read_member<&type::tile_id> },
+            field_description{ "anchor_cell", "", &detail::read_member<&type::anchor_cell> },
+            field_description{
+                "lod_count",
+                "",
+                [](const void* component) -> field_value
+                { return static_cast<std::uint64_t>(detail::component_cast<type>(component).lods.size()); } },
         };
     };
 
@@ -485,8 +510,9 @@ namespace avis::scene::detail
         components::light,
         components::vehicle,
         components::sensor,
-        components::driver_entity,
+        components::streamed_entity,
         components::display_shape,
+        components::world_tile,
         geometry_summary,
         components::label,
         components::trail,

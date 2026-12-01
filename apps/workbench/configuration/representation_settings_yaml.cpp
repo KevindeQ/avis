@@ -30,8 +30,9 @@ namespace avis::workbench::configuration
 
         // The categories settings may name: every one but helper, which the representation creates itself
         constexpr std::array configurable_categories{
-            scene::entity_category::group,  scene::entity_category::vehicle,  scene::entity_category::sensor,
-            scene::entity_category::object, scene::entity_category::geometry,
+            scene::entity_category::group,  scene::entity_category::vehicle,    scene::entity_category::actor,
+            scene::entity_category::sensor, scene::entity_category::object,     scene::entity_category::geometry,
+            scene::entity_category::route,  scene::entity_category::world_tile,
         };
 
         std::string category_list()

@@ -236,6 +236,7 @@ namespace avis::workbench::representation
                 top = 0.5f * shape->extent.z(); // centred on the entity
                 break;
             case shape_kind::vehicle:
+            case shape_kind::mesh_asset:
             case shape_kind::axes:
                 top = shape->extent.z(); // standing on the entity's origin
                 break;
@@ -394,7 +395,7 @@ namespace avis::workbench::representation
     {
         entt::registry& registry = scene.registry();
         const label_settings& settings = state.representation.labels;
-        for (const auto [owner, driver, who] : registry.view<driver_entity, identity>().each())
+        for (const auto [owner, driver, who] : registry.view<streamed_entity, identity>().each())
         {
             const auto category = static_cast<std::size_t>(who.category);
             const std::string& text_template = settings.templates[category];

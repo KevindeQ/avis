@@ -37,7 +37,7 @@ namespace avis::workbench::simulation
         constexpr scene::object_id belief_id = demo_scene::driver_id(8);
         constexpr scene::object_id drivable_area_id = demo_scene::driver_id(9);
 
-        constexpr avis::flags<scene::driver_entity_flags> no_flags{ avis::empty };
+        constexpr avis::flags<scene::streamed_entity_flags> no_flags{ avis::empty };
 
         constexpr std::array fixed_ids{
             demo_scene::ego_vehicle_id,
@@ -119,7 +119,7 @@ namespace avis::workbench::simulation
             scene.registry().patch<update_stamp>(target, [&](update_stamp& stamp) { stamp.geometry = time; });
         }
 
-        // An entity_update create (08 §3.1): the entity with its identity, driver_entity and the local pose, and an
+        // An entity_update create (08 §3.1): the entity with its identity, streamed_entity and the local pose, and an
         // update stamp with every field set. Returns null after logging when the scene refuses it.
         entity create(
             scene::scene& scene,
@@ -128,7 +128,7 @@ namespace avis::workbench::simulation
             const entity_category category,
             const entity parent,
             const scene::transform& local,
-            const avis::flags<scene::driver_entity_flags> flags,
+            const avis::flags<scene::streamed_entity_flags> flags,
             const update_time time)
         {
             const result<entity> created = scene.create_entity(
@@ -139,7 +139,7 @@ namespace avis::workbench::simulation
                 return entt::null;
             }
             entt::registry& registry = scene.registry();
-            registry.emplace<driver_entity>(*created, category, flags);
+            registry.emplace<streamed_entity>(*created, streamed_entity{ .category = category, .flags = flags });
             registry.emplace<update_stamp>(*created, time, time, time, time);
             return *created;
         }
@@ -282,7 +282,7 @@ namespace avis::workbench::simulation
         const update_time now{ .step = step, .time = time };
         const float t = seconds(time);
         entt::registry& registry = scene.registry();
-        const auto pickable = avis::flags<scene::driver_entity_flags>{ scene::driver_entity_flags::pickable };
+        const auto pickable = avis::flags<scene::streamed_entity_flags>{ scene::streamed_entity_flags::pickable };
 
         // The ego vehicle and its sensors (08 §4.2)
         const entity ego = create(
@@ -292,7 +292,7 @@ namespace avis::workbench::simulation
             entity_category::vehicle,
             entt::null,
             pose(on_circle(ego_angle(t), track_radius), heading(ego_angle(t))),
-            pickable | scene::driver_entity_flags::primary,
+            pickable | scene::streamed_entity_flags::primary,
             now);
         if (ego == entt::null)
         {
@@ -523,7 +523,7 @@ namespace avis::workbench::simulation
             entity_category::object,
             *perception,
             pose(on_circle(angle, radius) + Eigen::Vector3f{ 0.0f, 0.0f, kind.extent.z() / 2.0f }, direction),
-            avis::flags<scene::driver_entity_flags>{ scene::driver_entity_flags::pickable },
+            avis::flags<scene::streamed_entity_flags>{ scene::streamed_entity_flags::pickable },
             now);
         ++next_box_;
         if (created == entt::null)

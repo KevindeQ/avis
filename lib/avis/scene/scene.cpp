@@ -437,7 +437,7 @@ namespace avis::scene
         }
 
 #ifndef NDEBUG
-        if (registry_.all_of<components::driver_entity>(entity))
+        if (registry_.all_of<components::streamed_entity>(entity))
         {
             AVIS_CHECK(
                 logger_name,

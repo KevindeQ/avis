@@ -141,7 +141,7 @@ flowchart TB
 | Avis frame chain (no thread of its own) | Workbench | A sender chain, re-armed every frame, that runs its stages on parallel workers and resumes on GPU completions, delivered from Qt's event loop through `rhi::completion_driver::poll_completions()` ([09 §5.2](09-rhi.md#52-driving-completions), [17](17-graphics-frames-and-transfers.md)). It extracts the latest snapshot, interpolates, builds and executes the render graph, and writes into the shared texture ring. |
 | Parallel workers (`exec::static_thread_pool`, owned by the runtime) | Avis library | Command recording, PSO creation, asset decode, tile loading ([15](15-parallel-scheduler.md)) |
 | IO threads (pool) | Avis library | Async IO completions, tile cache reads and writes ([07](07-io-layer.md)) |
-| Zenoh threads | zenoh-c | Network IO. Callbacks only enqueue into lock-free queues that the simulation thread drains. |
+| Zenoh threads | zenoh-c | Network IO. Callbacks only copy into queues that the simulation thread drains. |
 
 Ownership rule: **only the simulation thread mutates the scene registry**. Every other thread sees scene data only through snapshots or queued messages.
 

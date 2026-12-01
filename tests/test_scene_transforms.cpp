@@ -232,7 +232,7 @@ TEST_CASE("a Driver entity's node keeps unit scale", "[scene][unit]")
     scene::scene world{ assets };
 
     const entity car = create(world, 1042, entity_category::object);
-    world.registry().emplace<driver_entity>(car, driver_entity{ .category = entity_category::object });
+    world.registry().emplace<streamed_entity>(car, streamed_entity{ .category = entity_category::object });
     const entity helper = create(world, 0, entity_category::helper);
 
     transform scaled;

@@ -31,11 +31,16 @@ namespace avis::workbench::ui
         QStringList lines;
         lines << QStringLiteral("step %1").arg(statistics.step);
         lines << QStringLiteral("entities %1   nodes %2").arg(statistics.entities).arg(statistics.nodes);
-        lines << QStringLiteral("  vehicles %1  sensors %2  objects %3  geometry %4  groups %5  helpers %6")
+        lines << QStringLiteral(
+                     "  vehicles %1  actors %2  sensors %3  objects %4  geometry %5  routes %6  tiles %7  groups %8  "
+                     "helpers %9")
                      .arg(category(scene::entity_category::vehicle))
+                     .arg(category(scene::entity_category::actor))
                      .arg(category(scene::entity_category::sensor))
                      .arg(category(scene::entity_category::object))
                      .arg(category(scene::entity_category::geometry))
+                     .arg(category(scene::entity_category::route))
+                     .arg(category(scene::entity_category::world_tile))
                      .arg(category(scene::entity_category::group))
                      .arg(category(scene::entity_category::helper));
         lines << QStringLiteral("instances %1   lights %2").arg(statistics.instances).arg(statistics.lights);

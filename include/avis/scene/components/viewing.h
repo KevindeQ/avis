@@ -26,7 +26,7 @@ namespace avis::scene::components
         float maximum_view_distance = 80.0f; // metres; farther labels aren't drawn
     };
 
-    // A text above the entity, added by the representation from its configuration, never by the Driver
+    // A text above the entity, added by the representation from its configuration, never by a stream
     struct label
     {
         std::string text_template; // "{name} · {property:perception.speed:.1f}" (scene::format_label)
@@ -70,7 +70,7 @@ namespace avis::scene::components
         friend bool operator==(const update_time&, const update_time&) = default;
     };
 
-    // When the Driver last created or changed the entity, per kind of change. Written by the Workbench's scene_stream.
+    // When its source last created or changed the entity, per kind of change. Written by the Workbench's scene_stream.
     struct update_stamp
     {
         update_time created;

@@ -14,7 +14,7 @@ namespace avis::scene::components
     // Owned by scene: written only through scene calls (08 §9.2)
     struct identity
     {
-        object_id id = 0; // the Driver's entity_id, or one in the helper range (types.h)
+        object_id id = 0; // the streamed entity_id, or one in the helper range (types.h)
         std::string name;
         entity_category category = entity_category::helper; // set for every entity; helpers get helper
     };

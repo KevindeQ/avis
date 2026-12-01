@@ -4,6 +4,8 @@
 
 add_library(AVIS_WORKBENCH_SIMULATION STATIC
 	demo_scene.cpp
+	scene_applier.cpp
+	scene_stream.cpp
 	simulation_thread.cpp)
 
 target_compile_features(AVIS_WORKBENCH_SIMULATION

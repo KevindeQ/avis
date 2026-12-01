@@ -4,6 +4,7 @@
 
 #include "helpers/log_capture.h"
 #include "helpers/recorded_assertions.h"
+#include "helpers/runtime_fixture.h"
 #include "representation/presentation_state.h"
 #include "representation/representation_system.h"
 #include "representation/shared_assets.h"
@@ -20,6 +21,8 @@
 #include "avis/scene/components/viewing.h"
 #include "avis/scene/scene.h"
 #include "avis/scene/snapshot.h"
+#include "avis/simulation/run_file_hash.h"
+#include "avis/threading/parallel_helpers.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -28,10 +31,14 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 using avis::result;
@@ -94,7 +101,7 @@ namespace
                   .category = category,
                   .parent = parent });
             REQUIRE(created);
-            world.registry().emplace<driver_entity>(*created, driver_entity{ .category = category });
+            world.registry().emplace<streamed_entity>(*created, streamed_entity{ .category = category });
             world.registry().emplace<display_shape>(*created, shape);
             return *created;
         }
@@ -294,6 +301,190 @@ TEST_CASE("representation: vehicles, axes and frustums", "[workbench][unit]")
     }
 }
 
+namespace
+{
+    const std::filesystem::path source_root = std::filesystem::path{ __FILE__ }.parent_path() / ".." / "..";
+
+    std::uint64_t hash_of(const std::filesystem::path& path)
+    {
+        std::ifstream file{ path, std::ios::binary };
+        const std::string bytes{ std::istreambuf_iterator<char>{ file }, {} };
+        REQUIRE_FALSE(bytes.empty());
+        return avis::simulation::content_hash(bytes);
+    }
+
+    display_shape model_shape(const std::filesystem::path& path, const std::uint64_t hash)
+    {
+        display_shape shape;
+        shape.shape = shape_kind::mesh_asset;
+        shape.extent = { 4.2f, 1.8f, 1.5f };
+        shape.mesh_hash = hash;
+        shape.mesh_file = path;
+        return shape;
+    }
+
+    // With files to load, so on the runtime's IO context; `now` is what the representation sees
+    class model_fixture : public tests::runtime_fixture
+    {
+    protected:
+        model_fixture()
+        {
+            result<std::unique_ptr<representation::representation_system>> created =
+                representation::representation_system::create(assets_, { .clock = [this] { return now_; } });
+            REQUIRE(created);
+            system_ = std::move(*created);
+            state_.grid = false;
+            state_.axes_gizmo = false;
+            state_.trails.fill(false);
+        }
+
+        void update()
+        {
+            world_.update_world_transforms();
+            system_->update(world_, state_, {});
+            world_.update_world_transforms();
+        }
+
+        scene::entity add(const std::uint64_t index, const display_shape& shape)
+        {
+            const result<scene::entity> created = world_.create_entity(
+                { .id = driver_id(index), .name = "vehicle", .category = scene::entity_category::vehicle });
+            REQUIRE(created);
+            world_.registry().emplace<streamed_entity>(*created);
+            world_.registry().emplace<display_shape>(*created, shape);
+            return *created;
+        }
+
+        // Until nothing is loading, as the simulation loop's republishes would
+        void finish_loading()
+        {
+            for (int i = 0; i < 2000 && system_->next_due(); ++i)
+            {
+                CHECK(*system_->next_due() > now_);
+                now_ = *system_->next_due();
+                std::this_thread::sleep_for(5ms);
+                update();
+            }
+            REQUIRE_FALSE(system_->next_due());
+        }
+
+        scene::mesh_handle mesh_of(const scene::entity owner) const
+        {
+            const auto parts = system_->parts(owner);
+            REQUIRE(parts.size() == 1);
+            return world_.registry().get<mesh>(parts[0]).asset;
+        }
+
+        std::chrono::steady_clock::time_point now_{ 1h };
+        scene::asset_cache assets_{ avis::runtime::io_context() };
+        scene::scene world_{ assets_ };
+        std::unique_ptr<representation::representation_system> system_;
+        representation::presentation_state state_ = representation::presentation_state::from_settings({});
+    };
+} // namespace
+
+TEST_CASE_METHOD(model_fixture, "representation: a mesh asset is drawn from its glTF once loaded", "[workbench][unit]")
+{
+    const std::filesystem::path path = source_root / "data" / "vehicles" / "compact_car_contact.glb";
+    const std::uint64_t hash = hash_of(path);
+    const scene::entity vehicle_entity = add(1, model_shape(path, hash));
+    const scene::entity second = add(2, model_shape(path, hash));
+    update();
+    CHECK(mesh_of(vehicle_entity) == system_->shared().vehicle_proxy());
+    CHECK(system_->next_due());
+
+    finish_loading();
+    const scene::mesh_handle model = mesh_of(vehicle_entity);
+    CHECK(model != system_->shared().vehicle_proxy());
+    CHECK(mesh_of(second) == model); // loaded once
+    const scene::entity part = system_->parts(vehicle_entity)[0];
+    CHECK(world_.local(part).scale.isApprox(Eigen::Vector3f::Ones())); // not the extent's
+    CHECK(world_.local(part).position.isZero());
+    CHECK(world_.registry().get<render_options>(part).layer == scene::draw_layer::world);
+    CHECK(world_.registry().get<represents>(part).owner == vehicle_entity);
+    CHECK(world_.registry().get<material>(part).materials.size() == assets_.current(model).data->primitives.size());
+    const auto bounds = world_.world_bounds(vehicle_entity);
+    REQUIRE(bounds);
+    CHECK_THAT(bounds->maximum.x(), WithinAbs(3.5, 1e-3));
+
+    // Later entities get it at once
+    const scene::entity third = add(3, model_shape(path, hash));
+    update();
+    CHECK(mesh_of(third) == model);
+
+    // Another shape takes its place
+    world_.registry().patch<display_shape>(third, [](display_shape& shape) { shape.shape = shape_kind::box; });
+    update();
+    CHECK(system_->parts(third).size() == 2);
+}
+
+TEST_CASE_METHOD(model_fixture, "representation: a glTF's nodes keep their places", "[workbench][unit]")
+{
+    // A parent node that turns the mesh node under it
+    const std::filesystem::path path = source_root / "tests" / "data" / "gltf" / "Box" / "glTF" / "Box.gltf";
+    auto loaded = avis::threading::sync_wait_result(assets_.load_gltf(path));
+    REQUIRE(loaded);
+    Eigen::Affine3f expected = Eigen::Affine3f::Identity();
+    for (const scene::gltf_node& node : loaded->nodes) // a chain: the mesh is in the last
+    {
+        expected = expected * node.local.to_affine();
+    }
+    const scene::entity box = add(1, model_shape(path, loaded->file_hash));
+    update();
+    finish_loading();
+    REQUIRE(system_->parts(box).size() == 1);
+    CHECK(world_.world(system_->parts(box)[0]).isApprox(expected, 1e-5f));
+    assets_.release_all(*loaded);
+}
+
+TEST_CASE_METHOD(
+    model_fixture, "representation: the proxy stands in for a model that can't be loaded", "[workbench][unit]")
+{
+    const tests::log_capture log{ "workbench" };
+    const std::filesystem::path path = source_root / "data" / "vehicles" / "compact_car_contact.glb";
+    const std::uint64_t hash = hash_of(path);
+
+    SECTION("no host setup has it")
+    {
+        const scene::entity vehicle_entity = add(1, model_shape({}, hash));
+        update();
+        CHECK(mesh_of(vehicle_entity) == system_->shared().vehicle_proxy());
+        CHECK_FALSE(system_->next_due());
+    }
+
+    SECTION("the file changed")
+    {
+        const scene::entity vehicle_entity = add(1, model_shape(path, hash + 1));
+        update();
+        finish_loading();
+        update();
+        CHECK(mesh_of(vehicle_entity) == system_->shared().vehicle_proxy());
+        CHECK(log.contains("compact_car_contact.glb"));
+    }
+
+    SECTION("the file isn't there, and then another is named")
+    {
+        const scene::entity vehicle_entity = add(1, model_shape("missing.glb", hash));
+        update();
+        finish_loading();
+        CHECK(mesh_of(vehicle_entity) == system_->shared().vehicle_proxy());
+        CHECK(log.contains("missing.glb"));
+
+        world_.registry().patch<display_shape>(vehicle_entity, [&](display_shape& shape) { shape.mesh_file = path; });
+        update();
+        finish_loading();
+        CHECK(mesh_of(vehicle_entity) != system_->shared().vehicle_proxy());
+    }
+}
+
+TEST_CASE_METHOD(model_fixture, "representation: goes while a model loads", "[workbench][unit]")
+{
+    const std::filesystem::path path = source_root / "data" / "vehicles" / "compact_car_contact.glb";
+    add(1, model_shape(path, hash_of(path)));
+    update();
+    system_.reset(); // waits for the load; the cache checks that nothing is left
+}
+
 TEST_CASE("representation: destroying the entity destroys its helpers", "[workbench][unit]")
 {
     tests::recorded_assertions assertions;
@@ -436,7 +627,7 @@ TEST_CASE("representation: the loop's visibility and selection flags reach every
         const result<scene::entity> entity = world.create_entity(
             { .id = driver_id(index), .name = "entity", .category = scene::entity_category::object });
         REQUIRE(entity);
-        world.registry().emplace<driver_entity>(*entity);
+        world.registry().emplace<streamed_entity>(*entity);
         world.registry().emplace<display_shape>(*entity, shape);
         return *entity;
     };

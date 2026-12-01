@@ -12,12 +12,18 @@ namespace avis::scene
             return "group";
         case entity_category::vehicle:
             return "vehicle";
+        case entity_category::actor:
+            return "actor";
         case entity_category::sensor:
             return "sensor";
         case entity_category::object:
             return "object";
         case entity_category::geometry:
             return "geometry";
+        case entity_category::route:
+            return "route";
+        case entity_category::world_tile:
+            return "world_tile";
         case entity_category::helper:
             return "helper";
         }
@@ -79,6 +85,8 @@ namespace avis::scene::components
             return "box";
         case shape_kind::vehicle:
             return "vehicle";
+        case shape_kind::mesh_asset:
+            return "mesh_asset";
         case shape_kind::axes:
             return "axes";
         case shape_kind::frustum:

@@ -210,9 +210,9 @@ namespace
         std::optional<simulation_loop> loop;
     };
 
-    std::size_t driver_entities(scene::scene& target)
+    std::size_t streamed_entities(scene::scene& target)
     {
-        return target.registry().view<driver_entity>().size();
+        return target.registry().view<streamed_entity>().size();
     }
 } // namespace
 
@@ -323,7 +323,7 @@ TEST_CASE("simulation loop: Reset leaves only the helpers", "[workbench][unit]")
     loop_fixture fixture{ true };
     fixture.advance_to(start_time);
     scene::scene& world = fixture.loop->scene();
-    REQUIRE(driver_entities(world) >= 9);
+    REQUIRE(streamed_entities(world) >= 9);
 
     // A helper outside its owner's subtree, as trails are (08 §8.2)
     const std::optional<scene::entity> ego = world.find(demo_scene::ego_vehicle_id);
@@ -344,7 +344,7 @@ TEST_CASE("simulation loop: Reset leaves only the helpers", "[workbench][unit]")
     fixture.handle(simulation::reset_scene{});
     fixture.advance_to(start_time + simulation_loop::republish_interval);
 
-    CHECK(driver_entities(world) == 0);
+    CHECK(streamed_entities(world) == 0);
     CHECK_FALSE(world.alive(*trail));
     REQUIRE(world.alive(*helpers));
     for (const auto [entity, who] : world.registry().view<identity>().each())
@@ -601,7 +601,7 @@ TEST_CASE("demo scene: 1,000 ticks with no debug check, and a bounded entity cou
         {
             fixture.handle(simulation::select_entity{ .id = demo_scene::ego_vehicle_id });
         }
-        most_driver_entities = std::max(most_driver_entities, driver_entities(fixture.loop->scene()));
+        most_driver_entities = std::max(most_driver_entities, streamed_entities(fixture.loop->scene()));
         most_entities = std::max<std::size_t>(most_entities, fixture.loop->scene().statistics().entities);
     }
     CHECK(fixture.loop->step() == 1000);
@@ -626,7 +626,7 @@ TEST_CASE("demo scene: 1,000 ticks with no debug check, and a bounded entity cou
 
     // Ids use the Driver source byte 1, never the helper range
     for (const auto [entity, who, from_driver] :
-         fixture.loop->scene().registry().view<identity, driver_entity>().each())
+         fixture.loop->scene().registry().view<identity, streamed_entity>().each())
     {
         CHECK((who.id >> 56) == 1);
         CHECK_FALSE(scene::is_helper(who.id));

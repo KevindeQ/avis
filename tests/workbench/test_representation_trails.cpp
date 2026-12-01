@@ -91,7 +91,7 @@ namespace
             const result<scene::entity> created = world.create_entity(
                 { .id = driver_id(index), .name = "entity " + std::to_string(index), .category = category });
             REQUIRE(created);
-            world.registry().emplace<driver_entity>(*created, driver_entity{ .category = category });
+            world.registry().emplace<streamed_entity>(*created, streamed_entity{ .category = category });
             return *created;
         }
 

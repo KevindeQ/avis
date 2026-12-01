@@ -136,7 +136,7 @@ namespace avis::scene
 
         // Stores the local TRS; the world transform follows at the next update_world_transforms. A discontinuity
         // marks the node and its subtree as having jumped, so they don't interpolate (§4.1). Debug builds assert unit
-        // scale on entities with driver_entity (§4.3).
+        // scale on entities with streamed_entity (§4.3).
         void set_local(entity entity, const transform& local, bool discontinuity = false);
 
         // An entity without a node is a debug check and gives the identity. world() needs an update after the last

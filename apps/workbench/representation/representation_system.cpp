@@ -21,6 +21,9 @@ namespace avis::workbench::representation
         // At most one "budget full" warning this often
         constexpr std::chrono::seconds skip_warning_interval{ 5 };
 
+        // A model being loaded is looked for this often
+        constexpr std::chrono::milliseconds model_poll_interval{ 16 };
+
         template<typename Component, auto Handler, typename Owner>
         void connect(entt::registry& registry, Owner& owner)
         {
@@ -67,7 +70,8 @@ namespace avis::workbench::representation
         std::function<std::chrono::steady_clock::time_point()> clock) :
         shared_{ std::move(shared) },
         materials_{ assets },
-        shapes_{ *shared_, materials_ },
+        models_{ assets },
+        shapes_{ *shared_, materials_, models_ },
         geometry_{ materials_ },
         lidar_{ materials_ },
         helpers_{ *shared_ },
@@ -111,11 +115,23 @@ namespace avis::workbench::representation
 
         helpers_.update(scene, state);
 
+        if (models_.poll())
+        {
+            for (const auto [owner, shape] : scene.registry().view<display_shape>().each())
+            {
+                if (shape.shape == shape_kind::mesh_asset)
+                {
+                    shapes_changed_.push_back(owner);
+                }
+            }
+        }
+
         // Building parts creates entities, which raises none of these signals, so the lists are stable here
         for (const entity owner : take_unique(shapes_changed_))
         {
             shapes_.update(scene, owner, settings);
         }
+        models_due_ = models_.pending() != 0 ? std::optional{ clock_() + model_poll_interval } : std::nullopt;
 
         bool replan = budget_ != settings.geometry;
         budget_ = settings.geometry;

@@ -19,6 +19,8 @@
 // The selection and visibility flags are the simulation loop's: it applies them after this, to each entity and every
 // helper that represents it (task 12.6).
 //
+// A mesh_asset's glTF (gltf_models) is loaded elsewhere; while one is, next_due() says when to look for it again.
+//
 // Trails (trail_representation) draw the samples scene::update_trails takes; their blocks share the geometry budget.
 // Staleness (stale_representation) runs last, after every other part has written its materials, and swaps them for
 // dimmed variants on stale entities.
@@ -28,6 +30,7 @@
 #include "fonts/font_atlas.h"
 #include "representation/geometry_budget.h"
 #include "representation/geometry_representation.h"
+#include "representation/gltf_models.h"
 #include "representation/helper_geometry.h"
 #include "representation/label_representation.h"
 #include "representation/lidar_representation.h"
@@ -43,6 +46,7 @@
 #include "avis/scene/assets/asset_cache.h"
 #include "avis/scene/scene.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -93,9 +97,11 @@ namespace avis::workbench::representation
             return stale_.take_changes();
         }
 
+        // Labels, and the models being loaded
         std::optional<std::chrono::steady_clock::time_point> next_due() const noexcept override
         {
-            return labels_->next_due();
+            const auto labels = labels_->next_due();
+            return labels && models_due_ ? std::min(labels, models_due_) : (models_due_ ? models_due_ : labels);
         }
 
         const shared_assets& shared() const noexcept
@@ -188,6 +194,7 @@ namespace avis::workbench::representation
 
         std::unique_ptr<shared_assets> shared_;
         material_cache materials_;
+        gltf_models models_;
         shape_representation shapes_;
         geometry_representation geometry_;
         lidar_representation lidar_;
@@ -208,6 +215,8 @@ namespace avis::workbench::representation
         // The settings the helpers were built with
         std::optional<box_settings> boxes_;
         std::optional<geometry_settings> budget_;
+
+        std::optional<std::chrono::steady_clock::time_point> models_due_; // when to look for the models being loaded
 
         geometry_reduction reduction_;
         std::vector<budget_item> items_; // reused by every plan

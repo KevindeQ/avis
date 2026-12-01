@@ -31,10 +31,10 @@ namespace avis::scene
         overlay_on_top
     };
 
-    // entity_update's flags (02 §5.8.1)
-    enum class driver_entity_flags : std::uint16_t
+    // entity_update's flags (02 §6.2)
+    enum class streamed_entity_flags : std::uint16_t
     {
-        primary = 1 << 0, // the vehicle of the vehicle model, the follow camera's default target
+        primary = 1 << 0, // a hosted vehicle, a candidate for the follow camera
         pickable = 1 << 1,
         hidden_by_default = 1 << 2
     };
@@ -53,7 +53,7 @@ namespace avis::scene
 } // namespace avis::scene
 
 ALLOW_FLAGS_FOR_ENUM(avis::scene::instance_flags)
-ALLOW_FLAGS_FOR_ENUM(avis::scene::driver_entity_flags)
+ALLOW_FLAGS_FOR_ENUM(avis::scene::streamed_entity_flags)
 
 namespace avis::scene
 {

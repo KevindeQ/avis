@@ -2,6 +2,7 @@
 
 #include "representation/representation_system.h"
 #include "representation/scene_representation.h"
+#include "simulation/scene_applier.h"
 
 #include "avis/detail/check.h"
 #include "avis/log.h"
@@ -412,35 +413,7 @@ namespace avis::workbench::simulation
 
     void simulation_loop::reset()
     {
-        entt::registry& registry = scene_.registry();
-
-        // Destroying a parent destroys its subtree, so later entries may already be gone
-        const auto driver_entities = registry.view<driver_entity>();
-        std::vector<entity> doomed(driver_entities.begin(), driver_entities.end());
-        for (const entity target : doomed)
-        {
-            if (scene_.alive(target))
-            {
-                static_cast<void>(scene_.destroy_entity(target));
-            }
-        }
-
-        // Helpers outside their owner's subtree (trails live under `helpers`, 08 §8.2)
-        doomed.clear();
-        for (const auto [helper, owner] : registry.view<represents>().each())
-        {
-            if (!scene_.alive(owner.owner))
-            {
-                doomed.push_back(helper);
-            }
-        }
-        for (const entity target : doomed)
-        {
-            if (scene_.alive(target))
-            {
-                static_cast<void>(scene_.destroy_entity(target));
-            }
-        }
+        destroy_streamed_entities(scene_);
 
         // A new run starts with no per-entity toggles
         presentation_.entity_visible.clear();

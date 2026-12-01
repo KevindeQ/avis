@@ -1,11 +1,13 @@
 #ifndef AVIS_SCENE_COMPONENTS_DRIVER_H
 #define AVIS_SCENE_COMPONENTS_DRIVER_H
 
-// What the Driver's scene stream says about an entity (docs/design/08-scene-management.md §3, §3.1; 02 §5.8): its
-// marker and flags, how it's drawn, its properties, its belief geometry and its lidar sweeps. Semantic data: the
+// What the scene streams of the World and the hosts say about an entity (docs/design/08-scene-management.md §3, §3.1;
+// 02 §6): its marker and flags, how it's drawn, its properties, its geometry, its lidar sweeps, and the world's tiles.
+// Semantic data: the
 // Workbench's scene representation turns it into mesh and material components, and none of it reaches the snapshot.
 
 #include "avis/enum_flags.h"
+#include "avis/scene/bounds.h"
 #include "avis/scene/flags.h"
 #include "avis/scene/types.h"
 #include "avis/simulation/time.h"
@@ -16,6 +18,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -23,11 +26,12 @@
 
 namespace avis::scene::components
 {
-    // Marks an entity the Driver created. Read-only in the UI.
-    struct driver_entity
+    // Marks an entity a scene stream created. Read-only in the UI.
+    struct streamed_entity
     {
         entity_category category = entity_category::group;
-        avis::flags<driver_entity_flags> flags{ avis::empty };
+        avis::flags<streamed_entity_flags> flags{ avis::empty };
+        std::string layer; // the debug layer it belongs to (planner/candidates); empty for none
     };
 
     // ---- display_shape (entity_update.display, transform_update.extent) ----
@@ -37,6 +41,7 @@ namespace avis::scene::components
         none,
         box,
         vehicle,
+        mesh_asset,
         axes,
         frustum
     };
@@ -51,11 +56,13 @@ namespace avis::scene::components
         float horizontal_fov = 0.0f; // radians, frustum
         float vertical_fov = 0.0f; // radians, frustum
         float range = 0.0f; // metres, frustum
+        std::uint64_t mesh_hash = 0; // mesh_asset: the file's XXH3-64
+        std::filesystem::path mesh_file; // mesh_asset: the glTF with that hash, in the entity's frame; empty: unknown
     };
 
     // ---- properties (entity_properties) ----
 
-    // The five property types of 02 §5.7: boolean, integer, number, text, vector3
+    // The five property types of 02 §6.1: boolean, integer, number, text, vector3
     using property_value = std::variant<bool, std::int64_t, double, std::string, Eigen::Vector3d>;
 
     struct property_entry
@@ -131,6 +138,13 @@ namespace avis::scene::components
         draw_layer layer = draw_layer::world; // world or overlay
     };
 
+    // Text anchored in a chunk's frame
+    struct geometry_label
+    {
+        Eigen::Vector3f position = Eigen::Vector3f::Zero(); // relative to the chunk's origin
+        std::string text;
+    };
+
     // One chunk of an entity's geometry, in the entity's frame
     struct geometry_chunk
     {
@@ -142,6 +156,7 @@ namespace avis::scene::components
         std::vector<Eigen::Vector3f> normals; // empty or one per position
         std::vector<std::array<std::uint8_t, 4>> colors; // sRGB; empty or one per position
         geometry_style style;
+        std::vector<geometry_label> labels;
     };
 
     // The entity's chunks, sorted by id. Created on the first geometry_update (08 §3.1).
@@ -171,7 +186,26 @@ namespace avis::scene::components
         std::vector<geometry_chunk> chunks_;
     };
 
-    // ---- lidar_points (lidar_sweep) ----
+    // ---- world_tile (world_tiles) ----
+
+    struct tile_lod
+    {
+        std::uint8_t lod = 0;
+        std::uint64_t hash = 0; // the glTF's XXH3-64: its key in the tile cache
+
+        friend bool operator==(const tile_lod&, const tile_lod&) = default;
+    };
+
+    // One stored mesh of the world (02 §6.7). The entity's node is the tile's frame: its origin, in its anchor's axes.
+    struct world_tile
+    {
+        std::uint64_t tile_id = 0;
+        std::uint64_t anchor_cell = 0;
+        std::vector<tile_lod> lods;
+        aabb bounds; // in the tile's frame
+    };
+
+    // ---- lidar_points (a lidar's samples) ----
 
     // One decoded sweep, in the sensor's frame at capture
     struct lidar_sweep
