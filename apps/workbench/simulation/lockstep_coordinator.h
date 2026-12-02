@@ -25,6 +25,7 @@
 // the endpoints' use. The report_* calls are any thread's (the endpoints' completions, lockstep_watches' Zenoh
 // handlers): they queue and call `wake`. update() takes what's queued.
 
+#include "simulation/lockstep_status.h"
 #include "simulation/scene_stream.h"
 #include "simulation/simulation_endpoint.h"
 
@@ -52,51 +53,6 @@
 
 namespace avis::workbench::simulation
 {
-    // 02 §8's failures, as the banner names them (12.21)
-    enum class lockstep_failure : std::uint8_t
-    {
-        world_silent, // nothing from the World for communication_timeout
-        stream_incomplete, // the reply is in, messages are missing, and nothing for communication_timeout
-        host_unresponsive, // the World's verdict on a host
-        host_fault, // a model fault
-        host_lost, // a host's session token went
-        world_lost, // the World's liveliness went
-        protocol_error, // a reply that can't be read, or that doesn't fit the request
-        data_error,
-        world_fault,
-        request_failed, // the query itself failed: no queryable, an error reply
-        load_failed // the World or a host refused the load
-    };
-
-    std::string_view to_string(lockstep_failure failure) noexcept;
-
-    // Whether a retry can mend it (failure), or the run needs a new start (fault)
-    avis::simulation::step_failure_kind kind_of(lockstep_failure failure) noexcept;
-
-    // The status light of a process (12.21's simulation bar)
-    enum class process_status : std::uint8_t
-    {
-        connected, // bound and idle, or done with what was asked
-        loading,
-        busy, // the request in flight has taken longer than long_step_notice; detail says on what
-        waiting, // a host the World waits for; detail says on what
-        unresponsive,
-        faulted,
-        disconnected, // its liveliness went
-        suspended, // in debug mode, its liveliness went: probably a breakpoint (§8.1)
-        stale // it came back after it was lost: reconnect and restart the scenario (A-16)
-    };
-
-    std::string_view to_string(process_status status) noexcept;
-
-    struct process_state
-    {
-        std::string id; // the World's id, or the host's scenario id
-        process_status status = process_status::connected;
-        std::string detail; // "advance, 12 s", the fault's text
-        bool debug_mode = false;
-    };
-
     // The World and the scenario's hosts, in scenario order (host_index is the position)
     struct lockstep_peers
     {

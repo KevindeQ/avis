@@ -99,6 +99,10 @@ class workbench_root : public QObject
     Q_PROPERTY(QObject* renderOptions READ render_options CONSTANT)
     // File -> Screenshot (12 §6.3) and its toasts
     Q_PROPERTY(QObject* screenshots READ screenshots CONSTANT)
+    // Simulation → Pause On (03 §5.3): the marker kinds that can pause a run, and the ones that do (workbench.yaml's
+    // inspection.pause_on)
+    Q_PROPERTY(QStringList markerKinds READ marker_kinds CONSTANT)
+    Q_PROPERTY(QStringList pauseOn READ pause_on NOTIFY pause_on_changed)
 
 public:
     // `configuration_path` is where the configuration is written back, on change and on exit (12 §8). With
@@ -143,14 +147,40 @@ public:
     // Debug → Show Test Banner (debug builds): the banner Part B's lockstep failures use, with actions that log
     Q_INVOKABLE void showTestBanner();
 
+    // The banner for a failed run (12 §7), with the actions the failure allows; hidden without one
+    void show_failure(const std::optional<avis::workbench::simulation::run_failure>& failure);
+
     // Help → Open logs folder: the log file's folder in the file manager
     Q_INVOKABLE void openLogFolder() const;
+
+    // The simulation bar and the Simulation menu (12 §6, 03 §3): commands for the tick loop. One the clock's state
+    // refuses is logged by the simulation thread.
+    Q_INVOKABLE void startSimulation();
+    Q_INVOKABLE void pauseSimulation();
+    Q_INVOKABLE void resumeSimulation();
+    Q_INVOKABLE void stepSimulation();
+    Q_INVOKABLE void stopSimulation();
+    // "0.1x" to "10x", or "max"
+    Q_INVOKABLE void setSimulationSpeed(const QString& speed);
+    // The banner's actions (12 §7)
+    Q_INVOKABLE void retryStep();
+    Q_INVOKABLE void reloadRun();
+
+    // Simulation → Pause On: a marker kind on or off, kept in workbench.yaml and sent to the run
+    Q_INVOKABLE void setPauseOn(const QString& kind, bool paused);
+
+    static QStringList marker_kinds();
+    QStringList pause_on() const;
 
     // Starts graphics on Qt's adapter once the window's scene graph is initialised (12 §3.2 steps 2 and 3), and gives
     // the window's Viewport the shared frame rings then (step 4). Call once, on the GUI thread, right after the QML
     // engine created the window, before the event loop shows it.
     void watch_window(QQuickWindow& window);
 
+Q_SIGNALS:
+    void pause_on_changed();
+
+public:
     // Any thread: a command for the simulation thread (12 §4.1); dropped when the thread couldn't start
     void post(avis::workbench::simulation::simulation_command command);
 
@@ -326,6 +356,8 @@ private:
 
     // Owns the scene (12.6). Stopped first at shutdown (12 §3.4). Null when it couldn't start.
     std::unique_ptr<avis::workbench::simulation::simulation_thread> simulation_;
+    // The failure the banner shows (12 §7), as the status last gave it
+    std::optional<avis::workbench::simulation::run_failure> banner_failure_;
 
     // The World and the hosts (12.18): the Connect dialog's data, and the thread that talks to them. The thread is
     // stopped right after the simulation; null when it couldn't start.

@@ -7,6 +7,8 @@ add_library(AVIS_WORKBENCH_SIMULATION STATIC
 	demo_scene.cpp
 	discovery.cpp
 	lockstep_coordinator.cpp
+	lockstep_run.cpp
+	lockstep_status.cpp
 	lockstep_watches.cpp
 	scene_applier.cpp
 	scene_stream.cpp

@@ -27,14 +27,25 @@ namespace avis::workbench::simulation
             ready_.notify_one();
         }
 
-        // The consumer thread. Waits until there's a value, `deadline` passes or stop is requested, then moves every
-        // value into `out` (cleared first), oldest first. Returns false when stop was requested.
+        // Any thread: ends the consumer's wait without a value (the network side has news for it)
+        void wake()
+        {
+            {
+                const std::lock_guard lock{ mutex_ };
+                woken_ = true;
+            }
+            ready_.notify_one();
+        }
+
+        // The consumer thread. Waits until there's a value, a wake(), `deadline` passes or stop is requested, then
+        // moves every value into `out` (cleared first), oldest first. Returns false when stop was requested.
         bool wait_and_drain(
             std::vector<T>& out, const std::chrono::steady_clock::time_point deadline, const std::stop_token& stop)
         {
             out.clear();
             std::unique_lock lock{ mutex_ };
-            ready_.wait_until(lock, stop, deadline, [this] { return !values_.empty(); });
+            ready_.wait_until(lock, stop, deadline, [this] { return woken_ || !values_.empty(); });
+            woken_ = false;
             std::swap(out, values_);
             return !stop.stop_requested();
         }
@@ -43,6 +54,7 @@ namespace avis::workbench::simulation
         std::mutex mutex_;
         std::condition_variable_any ready_;
         std::vector<T> values_;
+        bool woken_ = false;
     };
 } // namespace avis::workbench::simulation
 

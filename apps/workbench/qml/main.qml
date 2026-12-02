@@ -186,10 +186,28 @@ ApplicationWindow {
                 onTriggered: connect_dialog.open()
             }
             MenuSeparator {}
-            PendingMenuItem { text: "&Start"; reason: root.partB }
-            PendingMenuItem { text: "&Pause"; reason: root.partB }
-            PendingMenuItem { text: "S&tep"; reason: root.partB }
-            PendingMenuItem { text: "St&op"; reason: root.partB }
+            // The clock's commands (03 §3); the bar has the same
+            Action {
+                text: "&Start"
+                enabled: WorkbenchRoot.simulationStatus.canStart
+                onTriggered: WorkbenchRoot.startSimulation()
+            }
+            Action {
+                text: WorkbenchRoot.simulationStatus.canResume ? "&Resume" : "&Pause"
+                enabled: WorkbenchRoot.simulationStatus.canPause || WorkbenchRoot.simulationStatus.canResume
+                onTriggered: WorkbenchRoot.simulationStatus.canPause ? WorkbenchRoot.pauseSimulation()
+                                                                     : WorkbenchRoot.resumeSimulation()
+            }
+            Action {
+                text: "S&tep"
+                enabled: WorkbenchRoot.simulationStatus.canStep
+                onTriggered: WorkbenchRoot.stepSimulation()
+            }
+            Action {
+                text: "St&op"
+                enabled: WorkbenchRoot.simulationStatus.canStop
+                onTriggered: WorkbenchRoot.stopSimulation()
+            }
             MenuSeparator {}
             Action {
                 // A presentation command (12 §4.1): every Driver entity goes, the helpers stay
@@ -201,13 +219,31 @@ ApplicationWindow {
                 title: "Spee&d"
                 Instantiator {
                     model: ["0.1x", "0.25x", "0.5x", "1x", "2x", "4x", "10x", "max"]
-                    delegate: PendingMenuItem {
+                    delegate: MenuItem {
                         required property string modelData
                         text: modelData
-                        reason: root.partB
+                        onTriggered: WorkbenchRoot.setSimulationSpeed(modelData)
                     }
                     onObjectAdded: (index, object) => speed_menu.insertItem(index, object)
                     onObjectRemoved: (index, object) => speed_menu.removeItem(object)
+                }
+            }
+            Menu {
+                // 03 §5.3: the marker kinds that pause a run when committed (workbench.yaml's inspection.pause_on;
+                // a scenario's visualization.pause_on replaces them for its run)
+                id: pause_on_menu
+                title: "Pause &On"
+                Instantiator {
+                    model: WorkbenchRoot.markerKinds
+                    delegate: MenuItem {
+                        required property string modelData
+                        text: modelData
+                        checkable: true
+                        checked: WorkbenchRoot.pauseOn.indexOf(modelData) >= 0
+                        onTriggered: WorkbenchRoot.setPauseOn(modelData, checked)
+                    }
+                    onObjectAdded: (index, object) => pause_on_menu.insertItem(index, object)
+                    onObjectRemoved: (index, object) => pause_on_menu.removeItem(object)
                 }
             }
         }

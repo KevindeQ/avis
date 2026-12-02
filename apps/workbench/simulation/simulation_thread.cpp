@@ -37,8 +37,57 @@ namespace avis::workbench::simulation
 
         const char* command_name(const simulation_command& command) noexcept
         {
-            constexpr const char* names[] = { "start", "pause", "resume", "single step", "stop", "set speed" };
+            constexpr const char* names[] = { "start",     "pause",      "resume",     "single step", "stop",
+                                              "set speed", "retry step", "reload run", "pause on" };
             return command.index() < std::size(names) ? names[command.index()] : "presentation";
+        }
+
+        // The timeline event kinds of 02 §6.8 are the marker kinds' first eleven, in the same order
+        avis::simulation::marker
+            marker_of(const network::protocol::timeline_event_entry& event, const avis::simulation::step_index step)
+        {
+            static_assert(
+                static_cast<std::size_t>(network::protocol::timeline_event_kind::model_event) ==
+                static_cast<std::size_t>(avis::simulation::marker_kind::model_event));
+            return { .kind = static_cast<avis::simulation::marker_kind>(event.kind),
+                     .host_id = event.host_id,
+                     .name = event.name,
+                     .message = event.message,
+                     .step = step };
+        }
+
+        clock_state gui_state(const avis::simulation::clock_state state) noexcept
+        {
+            switch (state)
+            {
+            case avis::simulation::clock_state::stopped:
+                return clock_state::stopped;
+            case avis::simulation::clock_state::loading:
+                return clock_state::loading;
+            case avis::simulation::clock_state::running:
+                return clock_state::running;
+            case avis::simulation::clock_state::paused:
+                return clock_state::paused;
+            }
+            return clock_state::stopped;
+        }
+
+        // The load's problems, a line each, after its message
+        std::string load_message(const load_finished& finished)
+        {
+            std::string text = finished.message;
+            for (const load_problem& problem : finished.problems)
+            {
+                if (problem.diagnostic.severity == network::protocol::severity::error)
+                {
+                    text += std::format(
+                        "\n{}: {}{}",
+                        problem.process,
+                        problem.diagnostic.path.empty() ? "" : problem.diagnostic.path + ": ",
+                        problem.diagnostic.message);
+                }
+            }
+            return text;
         }
     } // namespace
 
@@ -50,15 +99,21 @@ namespace avis::workbench::simulation
         gui_sink& sink,
         const simulation_settings& settings,
         const clock::time_point now,
-        representation::scene_representation* const representation) :
+        representation::scene_representation* const representation,
+        std::function<void()> wake) :
         snapshots_{ snapshots },
         sink_{ sink },
         representation_{ representation },
         owner_thread_{ std::this_thread::get_id() },
         scene_{ assets },
         presentation_{ representation::presentation_state::from_settings(
-            settings.representation, settings.environment) }
+            settings.representation, settings.environment) },
+        runs_{ settings.runs },
+        wake_{ std::move(wake) },
+        controller_{ settings.pause_on },
+        configured_pauses_{ settings.pause_on }
     {
+        avis::simulation::simulation_clock::bind_state(virtual_clock_);
         presentation_.lidar = settings.lidar;
         if (settings.view)
         {
@@ -79,6 +134,8 @@ namespace avis::workbench::simulation
 
     simulation_loop::~simulation_loop()
     {
+        avis::simulation::simulation_clock::unbind_state();
+        run_.reset(); // stops what's in flight before the scene goes
         if (representation_ != nullptr)
         {
             representation_->detach(scene_);
@@ -93,8 +150,8 @@ namespace avis::workbench::simulation
         }
         if (is_simulation_command(command))
         {
-            log::get(logger_name)
-                ->info("simulation: '{}' needs a connected Driver, which comes with Part B", command_name(command));
+            handle_simulation(command, now);
+            post_status();
             return;
         }
 
@@ -170,8 +227,19 @@ namespace avis::workbench::simulation
             return;
         }
 
+        if (run_)
+        {
+            for (lockstep_event& event : run_->update(now))
+            {
+                handle_event(event, now);
+            }
+            carry_out(controller_.update(now), now);
+            processes_ = run_->statuses(now);
+            long_step_ = run_->long_step_text(now);
+        }
+
         // One tick per call at most: a late loop skips ticks instead of catching up in a burst (03 §4.2)
-        if (demo_ && now >= next_tick_)
+        if (demo_ && !run_ && now >= next_tick_)
         {
             run_tick(now);
             next_tick_ += demo_scene::tick_interval;
@@ -195,14 +263,23 @@ namespace avis::workbench::simulation
         }
 
         post_gui_updates(now);
+        post_status();
     }
 
     simulation_loop::clock::time_point simulation_loop::next_due() const noexcept
     {
         clock::time_point due = next_statistics_;
-        if (demo_)
+        if (demo_ && !run_)
         {
             due = std::min(due, next_tick_);
+        }
+        if (wake_at_)
+        {
+            due = std::min(due, *wake_at_);
+        }
+        if (const auto run_due = run_ ? run_->next_due() : std::nullopt)
+        {
+            due = std::min(due, *run_due);
         }
         if (dirty_)
         {
@@ -360,20 +437,51 @@ namespace avis::workbench::simulation
                       pose ? scene_.relative_transform(*target, *pose) : Eigen::Affine3f::Identity() });
         }
 
-        if (const simulation_status current = status(); status_posted_ != current)
+        post_status();
+    }
+
+    void simulation_loop::post_status()
+    {
+        refresh_failure();
+        if (simulation_status current = status(); status_posted_ != current)
         {
             status_posted_ = current;
-            sink_.status_changed(current);
+            sink_.status_changed(std::move(current));
         }
     }
 
-    simulation_status simulation_loop::status() const noexcept
+    simulation_status simulation_loop::status() const
     {
-        return { .state = demo_ ? clock_state::running : clock_state::stopped,
-                 .local = true,
-                 .step = step_,
-                 .time = time_current_,
-                 .effective_speed = demo_ ? 1.0 : 0.0 };
+        if (!run_)
+        {
+            return { .state = demo_ ? clock_state::running : clock_state::stopped,
+                     .local = true,
+                     .step = step_,
+                     .time = time_current_,
+                     .effective_speed = demo_ ? 1.0 : 0.0,
+                     .failure = failure_ };
+        }
+        simulation_status current{ .state = gui_state(controller_.state()),
+                                   .local = false,
+                                   .step = controller_.committed_step().value_or(0),
+                                   .step_count = controller_.step_count(),
+                                   .time = controller_.committed_time(),
+                                   .effective_speed = controller_.state() == avis::simulation::clock_state::running ?
+                                                          controller_.effective_speed() :
+                                                          0.0,
+                                   .processes = processes_,
+                                   .long_step = long_step_,
+                                   .failure = failure_ };
+        if (const auto& reason = controller_.pause_reason();
+            reason && reason->cause == avis::simulation::pause_cause::marker)
+        {
+            current.paused_by = std::format("{} at step {}", reason->marker_kind, reason->step);
+            if (!reason->message.empty())
+            {
+                current.paused_by += std::format(": {}", reason->message);
+            }
+        }
+        return current;
     }
 
     void simulation_loop::post_gui_updates(const clock::time_point now)
@@ -551,6 +659,450 @@ namespace avis::workbench::simulation
         }
     }
 
+    // ---- The run ----
+
+    void simulation_loop::handle_simulation(const simulation_command& command, const clock::time_point now)
+    {
+        const auto refused_after_fault = [&](const char* what)
+        {
+            if (!faulted_between_steps_)
+            {
+                return false;
+            }
+            log::get(logger_name)->info("simulation: '{}' refused: the run faulted; reload or stop it", what);
+            return true;
+        };
+        std::visit(
+            [&]<typename Command>(const Command& value)
+            {
+                if constexpr (std::is_same_v<Command, start_simulation>)
+                {
+                    start(now, false);
+                }
+                else if constexpr (std::is_same_v<Command, reload_run>)
+                {
+                    start(now, true);
+                }
+                else if constexpr (std::is_same_v<Command, pause_simulation>)
+                {
+                    carry_out(controller_.pause(now), "pause", now);
+                }
+                else if constexpr (std::is_same_v<Command, resume_simulation>)
+                {
+                    if (!refused_after_fault("resume"))
+                    {
+                        carry_out(controller_.resume(now), "resume", now);
+                    }
+                }
+                else if constexpr (std::is_same_v<Command, single_step>)
+                {
+                    if (!refused_after_fault("single step"))
+                    {
+                        carry_out(controller_.single_step(now), "single step", now);
+                    }
+                }
+                else if constexpr (std::is_same_v<Command, retry_step>)
+                {
+                    if (!refused_after_fault("retry step"))
+                    {
+                        result<avis::simulation::tick_actions> retried = controller_.retry(now);
+                        if (retried)
+                        {
+                            failure_.reset();
+                        }
+                        carry_out(std::move(retried), "retry step", now);
+                    }
+                }
+                else if constexpr (std::is_same_v<Command, stop_simulation>)
+                {
+                    result<avis::simulation::tick_actions> stopped = controller_.stop(now);
+                    if (stopped)
+                    {
+                        failure_.reset();
+                        faulted_between_steps_ = false;
+                    }
+                    carry_out(std::move(stopped), "stop", now);
+                }
+                else if constexpr (std::is_same_v<Command, set_speed>)
+                {
+                    const result<avis::simulation::time_scale> scale =
+                        value.maximum ? result<avis::simulation::time_scale>{ avis::simulation::time_scale::max() } :
+                                        avis::simulation::time_scale::from_double(value.scale);
+                    if (!scale)
+                    {
+                        log::get(logger_name)->info("simulation: speed {} refused: {}", value.scale, scale.error());
+                        return;
+                    }
+                    carry_out(controller_.set_scale(*scale, now), now);
+                }
+                else if constexpr (std::is_same_v<Command, set_pause_on>)
+                {
+                    controller_.set_pause_set(value.pauses);
+                }
+            },
+            command);
+    }
+
+    void simulation_loop::start(const clock::time_point now, const bool reload)
+    {
+        const auto refuse = [&](std::string message)
+        {
+            log::get(logger_name)->info("simulation: {} refused: {}", reload ? "reload" : "start", message);
+            failure_ = run_failure{ .message = std::move(message) };
+        };
+
+        std::unique_ptr<lockstep_run> prepared;
+        if (reload)
+        {
+            if (!run_)
+            {
+                refuse("there's no run to reload");
+                return;
+            }
+            if (controller_.state() != avis::simulation::clock_state::stopped)
+            {
+                // Stop without the unload: the load that follows restarts the run at step 0 (02 §5.5)
+                result<avis::simulation::tick_actions> stopped = controller_.stop(now);
+                if (!stopped)
+                {
+                    refuse(stopped.error().message);
+                    return;
+                }
+                stopped->send_unload = false;
+                carry_out(*stopped, now);
+            }
+            prepared = std::move(run_);
+        }
+        else
+        {
+            if (controller_.state() != avis::simulation::clock_state::stopped)
+            {
+                log::get(logger_name)
+                    ->info(
+                        "simulation: start refused: the clock is {}", avis::simulation::to_string(controller_.state()));
+                return;
+            }
+            if (runs_ == nullptr)
+            {
+                refuse("open a run and bind its World and hosts first");
+                return;
+            }
+            result<std::unique_ptr<lockstep_run>> made = runs_->prepare(wake_);
+            if (!made)
+            {
+                refuse(made.error().message);
+                return;
+            }
+            prepared = std::move(*made);
+        }
+
+        result<avis::simulation::tick_actions> started = controller_.start({}, prepared->delta_time(), now);
+        if (!started)
+        {
+            refuse(started.error().message);
+            if (reload)
+            {
+                run_ = std::move(prepared);
+            }
+            return;
+        }
+
+        run_ = std::move(prepared);
+        demo_.reset();
+        failure_.reset();
+        faulted_between_steps_ = false;
+        markers_.clear();
+        processes_ = run_->statuses(now);
+        long_step_.clear();
+        controller_.set_pause_set(avis::simulation::pause_set::resolve(configured_pauses_, run_->pause_on()));
+        virtual_clock_.reset();
+
+        // The run starts from an empty scene at step 0; the tiles of the last run stay until the World's replace them
+        if (tick_open_)
+        {
+            scene_.end_tick();
+            tick_open_ = false;
+        }
+        reset();
+        step_ = 0;
+        time_previous_ = avis::simulation::simulation_duration{ 0 };
+        time_current_ = avis::simulation::simulation_duration{ 0 };
+        carry_out(*started, now);
+    }
+
+    void simulation_loop::carry_out(
+        result<avis::simulation::tick_actions> actions, const char* const what, const clock::time_point now)
+    {
+        if (!actions)
+        {
+            log::get(logger_name)->info("simulation: '{}' refused: {}", what, actions.error().message);
+            return;
+        }
+        carry_out(*actions, now);
+    }
+
+    void simulation_loop::carry_out(const avis::simulation::tick_actions& actions, const clock::time_point now)
+    {
+        if (actions.send_load && run_)
+        {
+            if (result<void> sent = run_->load(now); !sent)
+            {
+                failure_ = run_failure{ .failure = lockstep_failure::load_failed, .message = sent.error().message };
+                carry_out(controller_.load_completed(false, 0, now), "load completed", now);
+            }
+        }
+        if (actions.send_unload && run_)
+        {
+            run_->unload(now);
+        }
+        if (actions.publish_snapshot)
+        {
+            // A commit that also holds the clock (a pause on marker, end of data) publishes with the held anchor
+            publish_step(actions.publish_snapshot->step, actions.republish.value_or(actions.publish_snapshot->anchor));
+        }
+        else if (actions.republish)
+        {
+            anchor_ = *actions.republish;
+            republish();
+        }
+        if (actions.send_step && run_)
+        {
+            const avis::simulation::send_step_action& step = *actions.send_step;
+            const network::protocol::world::step_request request{ .step_index = step.step,
+                                                                  .simulation_time_ns = step.simulation_time.count(),
+                                                                  .delta_time_ns = step.delta_time.count() };
+            if (result<void> sent = run_->step(request, now); !sent)
+            {
+                failure_ = run_failure{ .failure = lockstep_failure::request_failed,
+                                        .message = sent.error().message,
+                                        .step = step.step };
+                carry_out(
+                    controller_.step_failed(avis::simulation::step_failure_kind::failure, sent.error().message, now),
+                    "step failed",
+                    now);
+            }
+        }
+        wake_at_ = actions.wake_at;
+    }
+
+    void simulation_loop::handle_event(lockstep_event& event, const clock::time_point now)
+    {
+        std::visit(
+            [&]<typename Event>(Event& value)
+            {
+                if constexpr (std::is_same_v<Event, load_finished>)
+                {
+                    loaded(value, now);
+                }
+                else if constexpr (std::is_same_v<Event, step_completed>)
+                {
+                    completed(value, now);
+                }
+                else if constexpr (std::is_same_v<Event, step_failed>)
+                {
+                    failed(value, now);
+                }
+                else
+                {
+                    for (const std::string& problem : value.problems)
+                    {
+                        log::get(logger_name)->warn("simulation: unload: {}", problem);
+                    }
+                }
+            },
+            event);
+    }
+
+    void simulation_loop::loaded(load_finished& finished, const clock::time_point now)
+    {
+        if (controller_.state() != avis::simulation::clock_state::loading)
+        {
+            log::get(logger_name)->debug("simulation: a load finished in {}", to_string(controller_.state()));
+            return;
+        }
+        for (const load_problem& problem : finished.problems)
+        {
+            log::get(logger_name)
+                ->info("load: {}: {} {}", problem.process, problem.diagnostic.path, problem.diagnostic.message);
+        }
+        if (!finished.ok)
+        {
+            failure_ = run_failure{ .failure = finished.failure.value_or(lockstep_failure::load_failed),
+                                    .message = load_message(finished) };
+            carry_out(controller_.load_completed(false, 0, now), "load completed", now);
+            return;
+        }
+
+        run_description description{ .mesh_files = run_->mesh_files() };
+        if (finished.world)
+        {
+            for (std::size_t index = 0; index < finished.world->hosts.size(); ++index)
+            {
+                description.hosts.push_back(
+                    { .id = finished.world->hosts[index].host_id,
+                      .index = static_cast<std::uint8_t>(index),
+                      .vehicle = finished.world->hosts[index].vehicle_entity });
+            }
+        }
+        applier_.begin_run(scene_, std::move(description));
+        if (sensor_observer* observer = run_->observer())
+        {
+            observer->begin_run(scene_);
+            for (std::size_t host = 0; host < finished.hosts.size() && host < observer->host_count(); ++host)
+            {
+                if (!finished.hosts[host])
+                {
+                    continue;
+                }
+                if (result<void> set = observer->set_sensors(host, finished.hosts[host]->sensors); !set)
+                {
+                    log::get(logger_name)
+                        ->warn("simulation: the sensors of host {} can't be shown: {}", host, set.error());
+                }
+            }
+        }
+        carry_out(controller_.load_completed(true, finished.step_count, now), "load completed", now);
+    }
+
+    void simulation_loop::completed(step_completed& completed, const clock::time_point now)
+    {
+        const avis::simulation::step_index k = completed.result.step_index;
+        const bool expected = controller_.state() != avis::simulation::clock_state::stopped &&
+                              (controller_.in_flight_step() == k || controller_.failed_step() == k);
+        if (!expected)
+        {
+            log::get(logger_name)->debug("simulation: step {} completed after the run went on; dropped", k);
+            static_cast<void>(run_->take(completed.result));
+            return;
+        }
+        const std::vector<avis::simulation::marker> markers = apply_result(completed.result);
+        if (completed.result.status == network::protocol::world::step_status::end_of_data)
+        {
+            carry_out(controller_.end_of_data(k, now, markers), "end of data", now);
+        }
+        else
+        {
+            carry_out(controller_.step_committed(k, now, markers), "step committed", now);
+        }
+    }
+
+    void simulation_loop::failed(const step_failed& failure, const clock::time_point now)
+    {
+        failure_ = run_failure{
+            .failure = failure.failure, .process = failure.process, .message = failure.message, .step = failure.step
+        };
+        if (failure.failure == lockstep_failure::host_fault)
+        {
+            markers_.push_back(
+                { .kind = avis::simulation::marker_kind::host_fault,
+                  .host_id = failure.process,
+                  .message = failure.message,
+                  .step = failure.step.value_or(controller_.committed_step().value_or(0)) });
+        }
+        const avis::simulation::step_failure_kind kind = kind_of(failure.failure);
+        if (failure.step && controller_.in_flight_step() == failure.step)
+        {
+            carry_out(controller_.step_failed(kind, describe(*failure_), now), "step failed", now);
+            return;
+        }
+        if (controller_.state() == avis::simulation::clock_state::loading)
+        {
+            carry_out(controller_.load_completed(false, 0, now), "load completed", now);
+            return;
+        }
+        // Between steps: a peer lost. The clock pauses; a fault leaves only Reload Run and Stop.
+        if (kind == avis::simulation::step_failure_kind::fault)
+        {
+            faulted_between_steps_ = true;
+        }
+        if (controller_.state() == avis::simulation::clock_state::running)
+        {
+            carry_out(controller_.pause(now), "pause", now);
+        }
+    }
+
+    std::vector<avis::simulation::marker>
+        simulation_loop::apply_result(const network::protocol::world::step_result& result)
+    {
+        const avis::simulation::step_index k = result.step_index;
+        const avis::simulation::simulation_duration time = avis::simulation::time_of_step(k, controller_.delta_time());
+
+        // Step 7 of the last tick (08 §9.6), deferred to here like the demo scene's
+        if (tick_open_)
+        {
+            scene_.end_tick();
+            tick_open_ = false;
+        }
+
+        // 1: the scene stream, source by source
+        avis::result<std::vector<stream_message>> messages = run_->take(result);
+        if (!messages)
+        {
+            log::get(logger_name)->warn("simulation: step {}: {}", k, messages.error());
+            messages = std::vector<stream_message>{};
+        }
+        applied_step applied = applier_.apply(scene_, std::move(*messages), k, time);
+        for (const error& problem : applied.problems)
+        {
+            log::get(logger_name)->warn("simulation: step {}: {}", k, problem.message);
+        }
+
+        // 2: the shown lidar samples, and the object boxes the World's records give
+        if (sensor_observer* observer = run_->observer())
+        {
+            for (const error& problem : observer->apply(scene_, result))
+            {
+                log::get(logger_name)->warn("simulation: {}", problem.message);
+            }
+            observer->apply_objects(scene_, applied.objects);
+        }
+
+        // 3: the markers (the signals go to the run history, 12.22)
+        std::vector<avis::simulation::marker> markers;
+        markers.reserve(applied.events.size());
+        for (const committed_event& event : applied.events)
+        {
+            markers.push_back(marker_of(event.event, k));
+        }
+        markers_.insert(markers_.end(), markers.begin(), markers.end());
+
+        scene_.update_world_transforms();
+        scene_.update_trails(time);
+        return markers;
+    }
+
+    void
+        simulation_loop::publish_step(const avis::simulation::step_index k, const avis::simulation::time_anchor& anchor)
+    {
+        const avis::simulation::simulation_duration delta_time = controller_.delta_time();
+        step_ = k;
+        time_current_ = avis::simulation::time_of_step(k, delta_time);
+        time_previous_ = k > 0 ? avis::simulation::time_of_step(k - 1, delta_time) : time_current_;
+        anchor_ = anchor;
+        virtual_clock_.set_committed(time_current_);
+
+        present(); // 4
+        scene_.update_world_transforms(); // 5
+        publish(); // 6
+        tick_open_ = true; // 7 runs before the next step is applied
+        after_publish();
+    }
+
+    void simulation_loop::refresh_failure()
+    {
+        if (!failure_)
+        {
+            return;
+        }
+        const avis::simulation::clock_state state = controller_.state();
+        const auto& reason = controller_.pause_reason();
+        failure_->can_retry = state == avis::simulation::clock_state::paused && reason &&
+                              reason->cause == avis::simulation::pause_cause::failure && !controller_.faulted() &&
+                              !faulted_between_steps_;
+        failure_->can_reload = run_ != nullptr;
+        failure_->can_stop = state != avis::simulation::clock_state::stopped;
+    }
+
     // ---- simulation_thread ----
 
     result<std::unique_ptr<simulation_thread>> simulation_thread::start(
@@ -587,9 +1139,13 @@ namespace avis::workbench::simulation
                 {
                     log::get(logger_name)->error("the scene representation could not be created: {}", created.error());
                 }
-                simulation_loop loop{
-                    assets, snapshots, sink, settings, simulation_loop::clock::now(), representation.get()
-                };
+                simulation_loop loop{ assets,
+                                      snapshots,
+                                      sink,
+                                      settings,
+                                      simulation_loop::clock::now(),
+                                      representation.get(),
+                                      [self] { self->commands_.wake(); } };
                 std::vector<simulation_command> commands;
                 for (;;)
                 {

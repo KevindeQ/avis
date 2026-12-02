@@ -44,6 +44,16 @@ namespace avis::workbench::configuration
         friend bool operator==(const screenshot_settings&, const screenshot_settings&) = default;
     };
 
+    // `inspection` (12 §8, §11.4): the defaults of what inspects a run
+    struct inspection_settings
+    {
+        // The marker kinds that pause a run (03 §5.3), and model events as "model_event:<name>"
+        // (pause_set::from_strings); a scenario's visualization.pause_on replaces them
+        std::vector<std::string> pause_on;
+
+        friend bool operator==(const inspection_settings&, const inspection_settings&) = default;
+    };
+
     // `ui`: what the Workbench remembers between runs (12 §6.2, §8). Window geometry and panel layout are per-user UI
     // state and live in QSettings instead. The Render menu's choices go back into `render` (ao, taa and shadows
     // `enabled`, the tonemapper, the exposure).
@@ -86,6 +96,7 @@ namespace avis::workbench::configuration
         rendering::render_settings render; // 11 §14
         representation::representation_settings representation; // 12 §9
         screenshot_settings screenshots; // 12 §6.3
+        inspection_settings inspection; // 12 §8
         raw_section lockstep; // 02 §6.2, parsed in Part B
         raw_section zenoh; // as written, and
         network::session_configuration network; // what it says (02 §2)

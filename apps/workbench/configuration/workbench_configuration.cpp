@@ -6,6 +6,7 @@
 #include "yaml_reading/yaml_reading.h"
 
 #include "avis/io/error.h"
+#include "avis/simulation/pause_on_marker.h"
 
 #include <algorithm>
 #include <array>
@@ -29,8 +30,8 @@ namespace avis::workbench::configuration
         constexpr std::string_view default_log_file_name = "workbench.log";
 
         // The sections this file reads; any other top-level key is kept as written
-        constexpr std::array<std::string_view, 8> known_sections{
-            "runtime", "logging", "render", "representation", "screenshots", "lockstep", "zenoh", "ui",
+        constexpr std::array<std::string_view, 9> known_sections{
+            "runtime", "logging", "render", "representation", "screenshots", "inspection", "lockstep", "zenoh", "ui",
         };
 
         constexpr std::array<std::pair<std::string_view, log_level>, 7> level_names{ {
@@ -142,6 +143,32 @@ namespace avis::workbench::configuration
                 settings.custom.height >= 1 && settings.custom.height <= rendering::maximum_screenshot_height,
                 std::format("expected 1 to {}, got {}", rendering::maximum_screenshot_height, settings.custom.height));
             if (auto failure = custom.take_failure())
+            {
+                return std::unexpected{ std::move(*failure) };
+            }
+            return settings;
+        }
+
+        result<inspection_settings> read_inspection(const yaml_reading::reader& reader, const YAML::Node& root)
+        {
+            inspection_settings settings;
+            section inspection{ reader, root["inspection"], "inspection" };
+            const YAML::Node pause_on = inspection.given("pause_on");
+            if (!inspection.failed() && is_given(pause_on))
+            {
+                const std::string path = inspection.path_of("pause_on");
+                auto entries = reader.text_sequence(pause_on, path);
+                if (!entries)
+                {
+                    return std::unexpected{ std::move(entries).error() };
+                }
+                if (auto checked = avis::simulation::pause_set::from_strings(*entries); !checked)
+                {
+                    return std::unexpected{ reader.error_at(pause_on, path, checked.error().message) };
+                }
+                settings.pause_on = std::move(*entries);
+            }
+            if (auto failure = inspection.take_failure())
             {
                 return std::unexpected{ std::move(*failure) };
             }
@@ -290,6 +317,19 @@ namespace avis::workbench::configuration
             return screenshots;
         }
 
+        YAML::Node inspection_to_yaml(const inspection_settings& settings)
+        {
+            YAML::Node inspection{ YAML::NodeType::Map };
+            YAML::Node pause_on{ YAML::NodeType::Sequence };
+            pause_on.SetStyle(YAML::EmitterStyle::Flow);
+            for (const std::string& entry : settings.pause_on)
+            {
+                pause_on.push_back(scalar(entry));
+            }
+            inspection["pause_on"] = pause_on;
+            return inspection;
+        }
+
         YAML::Node ui_to_yaml(const ui_settings& settings)
         {
             YAML::Node ui{ YAML::NodeType::Map };
@@ -367,8 +407,8 @@ namespace avis::workbench::configuration
     {
         return equal(left.runtime, right.runtime) && left.render == right.render &&
                left.representation == right.representation && left.screenshots == right.screenshots &&
-               left.lockstep == right.lockstep && left.zenoh == right.zenoh && left.ui == right.ui &&
-               left.unknown_sections == right.unknown_sections;
+               left.inspection == right.inspection && left.lockstep == right.lockstep && left.zenoh == right.zenoh &&
+               left.ui == right.ui && left.unknown_sections == right.unknown_sections;
     }
 
     result<workbench_configuration>
@@ -414,6 +454,13 @@ namespace avis::workbench::configuration
                 return std::unexpected{ with_source(std::move(screenshots).error(), source_name) };
             }
             configuration.screenshots = std::move(*screenshots);
+
+            auto inspection = read_inspection(reader, root);
+            if (!inspection)
+            {
+                return std::unexpected{ with_source(std::move(inspection).error(), source_name) };
+            }
+            configuration.inspection = std::move(*inspection);
 
             auto lockstep = read_raw_section(reader, root, "lockstep");
             if (!lockstep)
@@ -476,6 +523,7 @@ namespace avis::workbench::configuration
         root["render"] = to_yaml(configuration.render);
         root["representation"] = to_yaml(configuration.representation);
         root["screenshots"] = screenshots_to_yaml(configuration.screenshots);
+        root["inspection"] = inspection_to_yaml(configuration.inspection);
         if (is_given(configuration.lockstep.node))
         {
             root["lockstep"] = configuration.lockstep.node;

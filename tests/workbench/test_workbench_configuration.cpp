@@ -471,6 +471,18 @@ TEST_CASE("the View menu's toggles are kept in ui.view", "[workbench][unit]")
     }
 }
 
+TEST_CASE("inspection.pause_on lists marker kinds and model events", "[workbench][unit]")
+{
+    const auto configuration = parse("inspection: { pause_on: [contact_start, 'model_event:stuck'] }");
+    REQUIRE(configuration.has_value());
+    CHECK(configuration->inspection.pause_on == std::vector<std::string>{ "contact_start", "model_event:stuck" });
+    const auto again = parse(to_yaml_text(*configuration));
+    REQUIRE(again.has_value());
+    CHECK(again->inspection == configuration->inspection);
+    CHECK(parse("{}")->inspection.pause_on.empty());
+    check_rejected("inspection: { pause_on: [no_such_marker] }", "inspection.pause_on");
+}
+
 TEST_CASE("a missing configuration file is written with the defaults", "[workbench][unit]")
 {
     const avis::tests::temporary_directory directory;

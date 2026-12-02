@@ -47,6 +47,8 @@ representation:
     object: {duration_seconds: 0.0, minimum_spacing: 0.25}
     geometry: {duration_seconds: 0.0, minimum_spacing: 0.25}
   stale: {enabled: false, after_seconds: 2.0, categories: [object]}
+inspection:
+  pause_on: []
 screenshots:
   folder: ""
   custom: {width: 3840, height: 2160}

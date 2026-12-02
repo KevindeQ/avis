@@ -191,6 +191,7 @@ workbench_root::workbench_root(
         {
             simulation_status_.set_status(simulation_updates_.status());
             inspector_.set_time(simulation_updates_.status().time);
+            show_failure(simulation_updates_.status().failure);
         });
 
     // The scene tree and the inspector (12.14), and the statistics overlay
@@ -531,6 +532,140 @@ void workbench_root::showTestBanner()
           banner_action{ .id = QStringLiteral("stop"), .text = QStringLiteral("Stop"), .run = logged("Stop") } });
 }
 
+void workbench_root::startSimulation()
+{
+    post(avis::workbench::simulation::start_simulation{});
+}
+
+void workbench_root::pauseSimulation()
+{
+    post(avis::workbench::simulation::pause_simulation{});
+}
+
+void workbench_root::resumeSimulation()
+{
+    post(avis::workbench::simulation::resume_simulation{});
+}
+
+void workbench_root::stepSimulation()
+{
+    post(avis::workbench::simulation::single_step{});
+}
+
+void workbench_root::stopSimulation()
+{
+    post(avis::workbench::simulation::stop_simulation{});
+}
+
+void workbench_root::setSimulationSpeed(const QString& speed)
+{
+    if (speed == QStringLiteral("max"))
+    {
+        post(avis::workbench::simulation::set_speed{ .maximum = true });
+        return;
+    }
+    QString number = speed;
+    number.remove(QLatin1Char('x'));
+    bool parsed = false;
+    const double scale = number.toDouble(&parsed);
+    if (parsed)
+    {
+        post(avis::workbench::simulation::set_speed{ .scale = scale });
+    }
+}
+
+void workbench_root::retryStep()
+{
+    post(avis::workbench::simulation::retry_step{});
+}
+
+void workbench_root::reloadRun()
+{
+    post(avis::workbench::simulation::reload_run{});
+}
+
+QStringList workbench_root::marker_kinds()
+{
+    QStringList kinds;
+    for (std::size_t kind = 0; kind < avis::simulation::marker_kind_count; ++kind)
+    {
+        const std::string_view name = avis::simulation::to_string(static_cast<avis::simulation::marker_kind>(kind));
+        kinds.append(QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size())));
+    }
+    return kinds;
+}
+
+QStringList workbench_root::pause_on() const
+{
+    QStringList entries;
+    for (const std::string& entry : settings_.configuration().inspection.pause_on)
+    {
+        entries.append(QString::fromStdString(entry));
+    }
+    return entries;
+}
+
+void workbench_root::setPauseOn(const QString& kind, const bool paused)
+{
+    const std::string name = kind.toStdString();
+    std::vector<std::string> entries = settings_.configuration().inspection.pause_on;
+    const bool listed = std::ranges::contains(entries, name);
+    if (listed == paused)
+    {
+        return;
+    }
+    if (paused)
+    {
+        entries.push_back(name);
+    }
+    else
+    {
+        std::erase(entries, name);
+    }
+    auto pauses = avis::simulation::pause_set::from_strings(entries);
+    if (!pauses)
+    {
+        avis::log::get("ui")->warn("Pause On: {}", pauses.error());
+        return;
+    }
+    settings_.update([&](avis::workbench::configuration::workbench_configuration& configuration)
+                     { configuration.inspection.pause_on = entries; });
+    post(avis::workbench::simulation::set_pause_on{ .pauses = std::move(*pauses) });
+    Q_EMIT pause_on_changed();
+}
+
+void workbench_root::show_failure(const std::optional<avis::workbench::simulation::run_failure>& failure)
+{
+    if (failure == banner_failure_)
+    {
+        return;
+    }
+    banner_failure_ = failure;
+    if (!failure)
+    {
+        errors_.hide_banner();
+        return;
+    }
+    using banner_action = avis::workbench::ui::error_reporter::banner_action;
+    std::vector<banner_action> actions;
+    if (failure->can_retry)
+    {
+        actions.push_back(
+            { .id = QStringLiteral("retry"), .text = QStringLiteral("Retry Step"), .run = [this] { retryStep(); } });
+    }
+    if (failure->can_reload)
+    {
+        actions.push_back(
+            { .id = QStringLiteral("reload"), .text = QStringLiteral("Reload Run"), .run = [this] { reloadRun(); } });
+    }
+    if (failure->can_stop)
+    {
+        actions.push_back(
+            { .id = QStringLiteral("stop"), .text = QStringLiteral("Stop"), .run = [this] { stopSimulation(); } });
+    }
+    errors_.show_banner(QString::fromStdString(avis::workbench::simulation::describe(*failure)), std::move(actions));
+}
+
 void workbench_root::update_display()
 {
     if (frame_loop_ == nullptr || window_ == nullptr)
@@ -673,6 +808,11 @@ void workbench_root::start_simulation(const bool demo_scene)
         .demo_scene = demo_scene,
     };
     settings.view = configuration().ui.view;
+    // Checked when the configuration was read
+    settings.pause_on = avis::simulation::pause_set::from_strings(configuration().inspection.pause_on)
+                            .value_or(avis::simulation::pause_set{});
+    // The run comes from the run editor's open run and the bound processes (task 12.25): until then Start is refused
+    settings.runs = nullptr;
     auto started = avis::workbench::simulation::simulation_thread::start(
         avis::runtime::thread_pool(), assets_, snapshots_, simulation_updates_, std::move(settings));
     if (!started)

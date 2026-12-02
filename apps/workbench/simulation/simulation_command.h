@@ -4,8 +4,7 @@
 // What the GUI sends the simulation thread (docs/design/12-workbench.md §4, §4.1), through command_queue. Value
 // types, so a command can be built on any thread.
 //
-// - Simulation commands drive the clock (03 §3). They're placeholders until the tick loop (task 12.19): the simulation
-//   thread logs and ignores them.
+// - Simulation commands drive the clock (03 §3) through the tick controller (task 12.21).
 // - Presentation commands change only what's shown. They work in every clock state, and the simulation thread
 //   republishes the snapshot after them (03 §4.4).
 
@@ -14,6 +13,7 @@
 
 #include "avis/scene/snapshot.h"
 #include "avis/scene/types.h"
+#include "avis/simulation/pause_on_marker.h"
 
 #include <variant>
 
@@ -40,6 +40,20 @@ namespace avis::workbench::simulation
     {
         double scale = 1.0; // 0.1 to 10; ignored with maximum
         bool maximum = false; // as fast as the Driver allows
+    };
+
+    // The banner's Retry Step: re-sends the failed step (02 §7.2 rule 2)
+    struct retry_step
+    {};
+
+    // The banner's Reload Run: stop, then start again from step 0 with the same run
+    struct reload_run
+    {};
+
+    // Simulation → Pause On, and a new run's pause_on (03 §5.3)
+    struct set_pause_on
+    {
+        avis::simulation::pause_set pauses;
     };
 
     // ---- presentation commands (12 §4.1) ----
@@ -122,6 +136,9 @@ namespace avis::workbench::simulation
         single_step,
         stop_simulation,
         set_speed,
+        retry_step,
+        reload_run,
+        set_pause_on,
         select_entity,
         clear_selection,
         set_entity_visibility,
@@ -139,7 +156,7 @@ namespace avis::workbench::simulation
     // True for the commands that drive the clock
     constexpr bool is_simulation_command(const simulation_command& command) noexcept
     {
-        return command.index() <= 5;
+        return command.index() <= 8;
     }
 } // namespace avis::workbench::simulation
 

@@ -2,55 +2,44 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The simulation bar (12 §6): the clock's controls, the speed, the time, the step, the effective speed and the
-// Driver's status, from the simulation thread's status messages. The controls drive a Driver's run, so they wait for
-// Part B; in Part A the status reads "local scene".
+// The simulation bar (12 §6): the clock's controls, the speed, the time, the step, the effective speed, what a long
+// step waits for, and a status light per process (the World, then each host), from the simulation thread's status
+// messages. Without a run the status reads "local scene".
 ToolBar {
     id: bar
 
     readonly property QtObject status: WorkbenchRoot.simulationStatus
 
-    // A control that can't be used yet, with a tooltip saying why. The hover handler sits on an enabled wrapper:
-    // a disabled control gets no hover.
-    component PendingControl: Item {
-        id: pending
-
-        default property alias control: holder.data
-        property string reason: "Comes with Driver support (Part B)"
-
-        implicitWidth: holder.childrenRect.width
-        implicitHeight: holder.childrenRect.height
-
-        Item {
-            id: holder
-            anchors.fill: parent
-            enabled: false
-        }
-
-        HoverHandler {
-            id: hover
-        }
-
-        ToolTip.visible: hover.hovered
-        ToolTip.delay: 300
-        ToolTip.text: pending.reason
-    }
-
     RowLayout {
         anchors.fill: parent
         spacing: 6
 
-        PendingControl {
-            ToolButton { text: "▶"; Accessible.name: "Start" }
+        ToolButton {
+            text: "▶"
+            Accessible.name: "Start"
+            enabled: bar.status.canStart || bar.status.canResume
+            onClicked: bar.status.canStart ? WorkbenchRoot.startSimulation() : WorkbenchRoot.resumeSimulation()
+            ToolTip.visible: hovered
+            ToolTip.delay: 300
+            ToolTip.text: bar.status.canStart ? "Start" : "Resume"
         }
-        PendingControl {
-            ToolButton { text: "❚❚"; Accessible.name: "Pause" }
+        ToolButton {
+            text: "❚❚"
+            Accessible.name: "Pause"
+            enabled: bar.status.canPause
+            onClicked: WorkbenchRoot.pauseSimulation()
         }
-        PendingControl {
-            ToolButton { text: "⏭︎"; Accessible.name: "Step" } // U+FE0E: drawn as text, not an emoji
+        ToolButton {
+            text: "⏭︎" // U+FE0E: drawn as text, not an emoji
+            Accessible.name: "Step"
+            enabled: bar.status.canStep
+            onClicked: WorkbenchRoot.stepSimulation()
         }
-        PendingControl {
-            ToolButton { text: "■"; Accessible.name: "Stop" }
+        ToolButton {
+            text: "■"
+            Accessible.name: "Stop"
+            enabled: bar.status.canStop
+            onClicked: WorkbenchRoot.stopSimulation()
         }
 
         ToolSeparator {}
@@ -58,12 +47,11 @@ ToolBar {
         Label {
             text: "speed"
         }
-        PendingControl {
-            ComboBox {
-                model: ["0.1x", "0.25x", "0.5x", "1x", "2x", "4x", "10x", "max"]
-                currentIndex: 3
-                implicitWidth: 80
-            }
+        ComboBox {
+            model: ["0.1x", "0.25x", "0.5x", "1x", "2x", "4x", "10x", "max"]
+            currentIndex: 3
+            implicitWidth: 80
+            onActivated: (index) => WorkbenchRoot.setSimulationSpeed(model[index])
         }
 
         ToolSeparator {}
@@ -82,12 +70,48 @@ ToolBar {
             font.family: "Consolas"
         }
 
+        Label {
+            text: bar.status.pausedBy !== "" ? bar.status.pausedBy : bar.status.longStep
+            visible: text !== ""
+            elide: Text.ElideRight
+            Layout.maximumWidth: 360
+        }
+
         Item {
             Layout.fillWidth: true
         }
 
+        // A light per process, the World first (12 §6)
+        Repeater {
+            model: bar.status.processes
+            delegate: Row {
+                required property var modelData
+                spacing: 4
+
+                Rectangle {
+                    width: 10
+                    height: 10
+                    radius: 5
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: modelData.color
+                }
+                Label {
+                    text: modelData.id
+                }
+
+                HoverHandler {
+                    id: light_hover
+                }
+
+                ToolTip.visible: light_hover.hovered
+                ToolTip.delay: 300
+                ToolTip.text: modelData.tooltip
+            }
+        }
+
         Label {
             text: "Driver: " + bar.status.driver
+            visible: bar.status.local
             rightPadding: 8
 
             HoverHandler {

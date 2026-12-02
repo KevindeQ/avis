@@ -1,9 +1,20 @@
 #ifndef AVIS_WORKBENCH_SIMULATION_SIMULATION_THREAD_H
 #define AVIS_WORKBENCH_SIMULATION_SIMULATION_THREAD_H
 
-// The simulation thread (docs/design/12-workbench.md §4, 03 §4.2): it owns the scene and runs the presentation path
-// of the tick loop. Part A has no steps: a scene source (the demo scene) may tick, and the GUI's commands change what's
-// shown. Part B adds the step handling (task 12.19).
+// The simulation thread (docs/design/12-workbench.md §4, 03 §4.2): it owns the scene and runs the tick loop. The GUI's
+// presentation commands change what's shown in every clock state. Without a run, a scene source (the demo scene) may
+// tick. With one (task 12.21), the simulation commands drive avis::simulation::tick_controller, whose actions go to
+// the run's lockstep coordinator (lockstep_run.h), and each committed step is applied in 03 §4.3's order: the scene
+// stream source by source, the shown lidar samples and object boxes, the markers, the representation, the transforms,
+// the snapshot.
+//
+// - Start asks the run_provider for a run: its refusal is Start's, on the banner. Reload Run keeps the run: stop, then
+//   start again from step 0.
+// - Failures pause and fill the status's `failure` for the banner (12 §7): Retry Step after a failure, Reload Run and
+//   Stop. After a fault only Reload Run and Stop. A fault between steps (a peer lost) pauses the same way.
+// - Pause on marker: the committed timeline events become markers, checked against the pause set (the configured
+//   one, replaced by the scenario's pause_on, and Simulation → Pause On).
+// - The virtual clock (03 §2) is bound on this thread: set_committed(t_k) at each commit, reset at each start.
 //
 // Two parts:
 // - simulation_loop does the work, given the time. It's a plain object on the thread that constructed it, so tests
@@ -16,19 +27,25 @@
 #include "simulation/command_queue.h"
 #include "simulation/demo_scene.h"
 #include "simulation/gui_sink.h"
+#include "simulation/lockstep_run.h"
+#include "simulation/scene_applier.h"
 #include "simulation/simulation_command.h"
 
 #include "avis/error.h"
 #include "avis/scene/assets/asset_cache.h"
 #include "avis/scene/scene.h"
 #include "avis/scene/snapshot.h"
+#include "avis/simulation/pause_on_marker.h"
+#include "avis/simulation/tick_controller.h"
 #include "avis/simulation/time.h"
 #include "avis/threading/thread_handle.h"
+#include "avis/virtual_clock_state.h"
 
 #include <Eigen/Dense>
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -56,6 +73,8 @@ namespace avis::workbench::simulation
         std::optional<representation::view_toggles> view;
         std::shared_ptr<const fonts::font_atlas> label_font; // loaded at startup; null: no labels
         bool demo_scene = false; // --demo-scene: the demo scene ticks at 10 Hz
+        avis::simulation::pause_set pause_on; // workbench.yaml's inspection defaults, until a scenario replaces them
+        run_provider* runs = nullptr; // what Start asks for a run; none: Start is refused. Outlives the loop.
     };
 
     class simulation_loop
@@ -73,24 +92,27 @@ namespace avis::workbench::simulation
         static constexpr const char* helpers_name = representation::helpers_group_name;
 
         // Creates the scene with its helpers and publishes the first snapshot. Everything given must outlive the
-        // loop; `representation` may be null (no meshes for the semantic components).
+        // loop; `representation` may be null (no meshes for the semantic components). `wake` ends the thread's wait
+        // from any thread: a run calls it when the network has news.
         simulation_loop(
             scene::asset_cache& assets,
             scene::snapshot_buffer& snapshots,
             gui_sink& sink,
             const simulation_settings& settings,
             clock::time_point now,
-            representation::scene_representation* representation = nullptr);
+            representation::scene_representation* representation = nullptr,
+            std::function<void()> wake = {});
         ~simulation_loop(); // detaches the representation before the scene goes
 
         simulation_loop(const simulation_loop&) = delete;
         simulation_loop& operator=(const simulation_loop&) = delete;
 
-        // Applies a command (12 §4.1). A presentation command marks the snapshot dirty; simulation commands are
-        // logged and ignored until task 12.19.
+        // Applies a command (12 §4.1). A presentation command marks the snapshot dirty; a simulation command goes to
+        // the tick controller, and one the clock's state refuses is logged.
         void handle(const simulation_command& command, clock::time_point now);
 
-        // Does what's due at `now`: a demo tick, a coalesced republish, then the GUI's updates
+        // Does what's due at `now`: the run's events and a due step, or a demo tick; a coalesced republish; then the
+        // GUI's updates
         void update(clock::time_point now);
 
         // When update() has something to do next, at the latest the next statistics. Work the representation
@@ -119,6 +141,29 @@ namespace avis::workbench::simulation
             return step_;
         }
 
+        const avis::simulation::tick_controller& controller() const noexcept
+        {
+            return controller_;
+        }
+
+        // The run's markers so far, the Workbench's own host_fault included (the run history takes them, 12.22)
+        const std::vector<avis::simulation::marker>& markers() const noexcept
+        {
+            return markers_;
+        }
+
+        // What the banner shows; none without a failure
+        const std::optional<run_failure>& failure() const noexcept
+        {
+            return failure_;
+        }
+
+        // The run Start made, until the next Start; null without one
+        lockstep_run* run() noexcept
+        {
+            return run_.get();
+        }
+
     private:
         // The tick sequence of 08 §9.6 with a made-up step: the demo scene writes (1), then 2–6. Step 7 (end_tick)
         // runs at the start of the next tick, so republishes in between keep this tick's world_previous.
@@ -137,8 +182,34 @@ namespace avis::workbench::simulation
         // still exists
         void after_publish();
 
-        // The clock as the simulation bar shows it. Part A: the demo scene runs at 1×, otherwise the clock is stopped.
-        simulation_status status() const noexcept;
+        // The clock as the simulation bar shows it. Without a run: the demo scene runs at 1×, otherwise the clock is
+        // stopped.
+        simulation_status status() const;
+        void post_status();
+
+        // ---- The run (12.21)
+
+        void handle_simulation(const simulation_command& command, clock::time_point now);
+        void start(clock::time_point now, bool reload);
+
+        // Carries out the controller's actions: load or unload, a publish after a commit, a republish, a step, the
+        // next wake-up. A call the controller refused is logged.
+        void carry_out(result<avis::simulation::tick_actions> actions, const char* what, clock::time_point now);
+        void carry_out(const avis::simulation::tick_actions& actions, clock::time_point now);
+
+        void handle_event(lockstep_event& event, clock::time_point now);
+        void loaded(load_finished& finished, clock::time_point now);
+        void completed(step_completed& completed, clock::time_point now);
+        void failed(const step_failed& failure, clock::time_point now);
+
+        // 03 §4.3 steps 1–3 for a step, before the controller hears of the commit; its markers
+        std::vector<avis::simulation::marker> apply_result(const network::protocol::world::step_result& result);
+
+        // Steps 4–6 after the controller's commit: the step fields, the anchor, the publish
+        void publish_step(avis::simulation::step_index k, const avis::simulation::time_anchor& anchor);
+
+        // The banner's actions follow the clock's state
+        void refresh_failure();
 
         void post_gui_updates(clock::time_point now);
 
@@ -205,6 +276,21 @@ namespace avis::workbench::simulation
 
         // The status as last posted
         std::optional<simulation_status> status_posted_;
+
+        // The run (12.21)
+        run_provider* runs_ = nullptr;
+        std::function<void()> wake_;
+        avis::simulation::tick_controller controller_;
+        avis::simulation::pause_set configured_pauses_;
+        std::unique_ptr<lockstep_run> run_;
+        scene_applier applier_;
+        avis::virtual_clock_state virtual_clock_;
+        std::optional<clock::time_point> wake_at_; // the controller's next due step or republish
+        std::optional<run_failure> failure_;
+        bool faulted_between_steps_ = false; // a peer lost with no step in flight: only reload or stop
+        std::vector<avis::simulation::marker> markers_;
+        std::vector<process_state> processes_;
+        std::string long_step_;
     };
 
     // Runs a simulation_loop on a thread from a thread pool (an application thread, 01 §4.1). Commands from any thread

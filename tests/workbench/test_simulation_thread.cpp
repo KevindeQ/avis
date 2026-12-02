@@ -572,17 +572,19 @@ TEST_CASE("simulation loop: what the GUI gets, and how often", "[workbench][unit
     }
 }
 
-TEST_CASE("simulation loop: simulation commands wait for Part B", "[workbench][unit]")
+TEST_CASE("simulation loop: without a run source, Start is refused and nothing is published", "[workbench][unit]")
 {
     tests::log_capture log{ "workbench" };
     loop_fixture fixture{ false };
     const std::uint64_t publishes = fixture.loop->publishes();
     fixture.handle(simulation::start_simulation{});
     fixture.handle(simulation::set_speed{ .scale = 2.0 });
+    fixture.handle(simulation::pause_simulation{});
     fixture.advance_to(start_time + 100ms);
     CHECK(fixture.loop->publishes() == publishes);
-    CHECK(log.contains("'start' needs a connected Driver"));
-    CHECK(log.contains("'set speed' needs a connected Driver"));
+    CHECK(log.contains("start refused: open a run"));
+    CHECK(log.contains("'pause' refused"));
+    REQUIRE(fixture.sink.statuses.back().failure);
 }
 
 TEST_CASE("demo scene: 1,000 ticks with no debug check, and a bounded entity count", "[workbench][unit]")

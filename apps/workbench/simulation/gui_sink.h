@@ -6,6 +6,7 @@
 // Every call comes from the simulation thread and must not block.
 
 #include "representation/scene_representation.h"
+#include "simulation/lockstep_status.h"
 
 #include "avis/scene/bounds.h"
 #include "avis/scene/reflection.h"
@@ -18,6 +19,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace avis::workbench::simulation
@@ -63,6 +65,13 @@ namespace avis::workbench::simulation
         std::optional<avis::simulation::step_index> step_count; // from the Driver's load (Part B); none: open-ended
         avis::simulation::simulation_duration time{ 0 }; // t_k of the last committed step
         double effective_speed = 0.0; // s_effective (03 §5.1); 0 unless running
+
+        // Part B: the World first, then the hosts (the status lights), what a long step waits for ("Waiting for
+        // host-a: advance, 12 s"), why the clock is paused ("contact_start at step 42") and the banner's failure
+        std::vector<process_state> processes;
+        std::string long_step;
+        std::string paused_by;
+        std::optional<run_failure> failure;
 
         friend bool operator==(const simulation_status&, const simulation_status&) = default;
     };
