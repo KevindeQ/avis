@@ -115,6 +115,12 @@ namespace avis::scene
         // Follows `represents` to the owner. The entity itself when it has none or its owner is dead.
         entity selection_target(entity entity) const noexcept;
 
+        // The parent's id: 0 for a root, a non-spatial or a dead entity
+        object_id parent_id(const entity entity) const noexcept
+        {
+            return alive(entity) ? parent_id_of(entity) : 0;
+        }
+
         // The next unused id in the helper range (types.h)
         object_id allocate_helper_id() noexcept;
 

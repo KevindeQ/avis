@@ -6,6 +6,7 @@
 #include "avis/scene/assets/mesh_builder.h"
 #include "avis/scene/components/identity.h"
 #include "avis/scene/components/rendering.h"
+#include "avis/world_asset/class_table.h"
 
 #include <algorithm>
 #include <chrono>
@@ -51,6 +52,8 @@ namespace avis::workbench::representation
                 return sweep.intensity.size() == count;
             case lidar_color_mode::ring:
                 return sweep.ring.size() == count;
+            case lidar_color_mode::label:
+                return sweep.labels.size() == count;
             case lidar_color_mode::height:
                 return true;
             case lidar_color_mode::uniform:
@@ -58,7 +61,38 @@ namespace avis::workbench::representation
             }
             return false;
         }
+        // One per class group, in class_group's order: driving surface, other ground, structure, street furniture,
+        // vegetation, movable, fallback
+        constexpr std::array<std::array<float, 3>, 7> group_colors{ { { 150.0f, 80.0f, 160.0f },
+                                                                      { 200.0f, 170.0f, 120.0f },
+                                                                      { 90.0f, 130.0f, 210.0f },
+                                                                      { 250.0f, 170.0f, 30.0f },
+                                                                      { 110.0f, 170.0f, 50.0f },
+                                                                      { 230.0f, 40.0f, 60.0f },
+                                                                      { 150.0f, 150.0f, 150.0f } } };
     } // namespace
+
+    std::array<std::uint8_t, 4> lidar_label_color(const std::uint16_t label) noexcept
+    {
+        const world_asset::class_info* info =
+            label <= 0xFF ? world_asset::avis_class_table().find(static_cast<world_asset::class_id>(label)) : nullptr;
+        if (info == nullptr)
+        {
+            return { 110, 110, 110, 255 };
+        }
+        const std::array<float, 3>& base = group_colors[static_cast<std::size_t>(info->group)];
+        // Classes of one group: the base, lighter, darker, lighter still
+        constexpr std::array<float, 4> shades{ 0.0f, 0.35f, -0.3f, 0.6f };
+        const float shade = shades[info->id % shades.size()];
+        std::array<std::uint8_t, 4> rgba{ 0, 0, 0, 255 };
+        for (std::size_t channel = 0; channel < 3; ++channel)
+        {
+            const float value =
+                shade >= 0.0f ? base[channel] + (255.0f - base[channel]) * shade : base[channel] * (1.0f + shade);
+            rgba[channel] = static_cast<std::uint8_t>(std::lround(std::clamp(value, 0.0f, 255.0f)));
+        }
+        return rgba;
+    }
 
     std::array<std::uint8_t, 4> lidar_color_map(const float t) noexcept
     {
@@ -104,6 +138,9 @@ namespace avis::workbench::representation
                 break;
             case lidar_color_mode::ring:
                 builder.color(ring_palette[sweep.ring[index] % ring_palette.size()]);
+                break;
+            case lidar_color_mode::label:
+                builder.color(lidar_label_color(sweep.labels[index]));
                 break;
             case lidar_color_mode::uniform:
                 break;

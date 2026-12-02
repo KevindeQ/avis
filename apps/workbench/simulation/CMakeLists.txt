@@ -10,6 +10,7 @@ add_library(AVIS_WORKBENCH_SIMULATION STATIC
 	lockstep_watches.cpp
 	scene_applier.cpp
 	scene_stream.cpp
+	sensor_observer.cpp
 	session_binding.cpp
 	simulation_thread.cpp
 	zenoh_endpoints.cpp)

@@ -369,8 +369,12 @@ namespace avis::workbench::simulation
                 return invalid(std::move(message));
             }
         }
-        return now - std::max(reply_at, last_arrival()) >= options_.communication_timeout ? commit_state::incomplete :
-                                                                                            commit_state::waiting;
+        auto latest = std::max(reply_at, last_arrival());
+        if (options_.condition != nullptr)
+        {
+            latest = std::max(latest, options_.condition->last_arrival());
+        }
+        return now - latest >= options_.communication_timeout ? commit_state::incomplete : commit_state::waiting;
     }
 
     result<std::vector<stream_message>> scene_stream::take(const protocol::world::step_result& result)
@@ -431,7 +435,7 @@ namespace avis::workbench::simulation
         }
         if (options_.condition != nullptr && !options_.condition->complete(result))
         {
-            return "a sample the 3D view shows";
+            return options_.condition->describe_missing(result);
         }
         return {};
     }

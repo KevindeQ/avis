@@ -82,6 +82,19 @@ namespace avis::workbench::simulation
         virtual ~commit_condition() = default;
 
         virtual bool complete(const network::protocol::world::step_result& result) = 0;
+
+        // When something it waits for last arrived: the wait for what's missing restarts then too. The epoch before
+        // the first.
+        virtual std::chrono::steady_clock::time_point last_arrival() const noexcept
+        {
+            return {};
+        }
+
+        // What it waits for, for the banner and the log
+        virtual std::string describe_missing(const network::protocol::world::step_result&)
+        {
+            return "a sample the 3D view shows";
+        }
     };
 
     enum class commit_state : std::uint8_t

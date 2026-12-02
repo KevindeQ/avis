@@ -7,7 +7,8 @@
 //
 // - Points are lit, face the camera (no normals) and don't cast shadows, at visualization.lidar.point_size.
 // - Colours follow visualization.lidar.color_mode: intensity or height (world z) through one colour map, ring through
-//   a cyclic palette, or uniform. A sweep without the channel its mode needs is drawn uniform.
+//   a cyclic palette, label by the class table's group, or uniform. A sweep without the channel its mode needs is drawn
+//   uniform.
 // - representation.lidar.maximum_points_per_sweep keeps a random prefix: the shuffle comes first.
 // - A new colour mode (or maximum) rebuilds every kept sweep: new versions of the same meshes. A new point size only
 //   swaps the material.
@@ -47,6 +48,10 @@ namespace avis::workbench::representation
 
     // The colour of uniform points, sRGB
     inline constexpr std::array<std::uint8_t, 4> lidar_uniform_color{ 190, 200, 215, 255 };
+
+    // The label mode's colour of a class id: one hue per class group (04a §5), lighter or darker per class within it,
+    // and grey for an id the class table doesn't have. sRGB.
+    std::array<std::uint8_t, 4> lidar_label_color(std::uint16_t label) noexcept;
 
     // The sweep's mesh at full size: shuffled, then cut to `maximum_points`. Its colours follow the mode, or it has
     // none (uniform).

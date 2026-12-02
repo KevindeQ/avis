@@ -217,6 +217,7 @@ namespace avis::scene::components
         std::vector<std::uint8_t> intensity; // empty when the sweep has no intensity channel
         std::vector<std::uint8_t> ring; // empty when the sweep has no ring channel
         std::vector<std::array<std::uint8_t, 4>> colors; // sRGB; empty when the sweep has no colour channel
+        std::vector<std::uint16_t> labels; // ids of Avis's class table; empty when the sweep has no label channel
     };
 
     // The last `retention` sweeps of one lidar, oldest first

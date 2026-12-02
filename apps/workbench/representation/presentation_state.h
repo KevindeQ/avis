@@ -9,6 +9,7 @@
 
 #include "avis/scene/snapshot.h"
 #include "avis/scene/types.h"
+#include "avis/simulation/run_files.h"
 
 #include <unordered_map>
 
@@ -27,6 +28,7 @@ namespace avis::workbench::representation
         intensity,
         height, // world z
         ring,
+        label, // the class table's id, by class group
         uniform
     };
 
@@ -39,6 +41,9 @@ namespace avis::workbench::representation
 
         friend bool operator==(const lidar_view&, const lidar_view&) = default;
     };
+
+    // The scenario's section as the view takes it
+    lidar_view make_lidar_view(const avis::simulation::lidar_visualization& visualization) noexcept;
 
     // The View menu's toggles (12 §6), which workbench.yaml's ui.view keeps between runs (12 §8): the helpers, and
     // visibility, labels and trails per entity category. Per-entity choices aren't kept.

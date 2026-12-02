@@ -243,16 +243,20 @@ namespace avis::tests
         void shut_down()
         {
             stopping.store(true);
+            // The executor belongs to the service thread, whose on_step_done or finish_load would join it too: it's
+            // taken over there, then joined here
+            std::thread running;
             service.run(
-                [this]
+                [this, &running]
                 {
                     discovery.clear();
                     assets.clear();
                     presence.reset();
+                    running = std::move(executor);
                 });
-            if (executor.joinable())
+            if (running.joinable())
             {
-                executor.join();
+                running.join();
             }
             service.run(
                 [this]

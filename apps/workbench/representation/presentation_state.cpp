@@ -4,6 +4,30 @@
 
 namespace avis::workbench::representation
 {
+    lidar_view make_lidar_view(const avis::simulation::lidar_visualization& visualization) noexcept
+    {
+        lidar_view view{ .point_size = static_cast<float>(visualization.point_size) };
+        switch (visualization.color_mode)
+        {
+        case avis::simulation::lidar_color_mode::intensity:
+            view.color_mode = lidar_color_mode::intensity;
+            break;
+        case avis::simulation::lidar_color_mode::height:
+            view.color_mode = lidar_color_mode::height;
+            break;
+        case avis::simulation::lidar_color_mode::ring:
+            view.color_mode = lidar_color_mode::ring;
+            break;
+        case avis::simulation::lidar_color_mode::label:
+            view.color_mode = lidar_color_mode::label;
+            break;
+        case avis::simulation::lidar_color_mode::uniform:
+            view.color_mode = lidar_color_mode::uniform;
+            break;
+        }
+        return view;
+    }
+
     presentation_state presentation_state::from_settings(
         const representation_settings& settings, const scene::environment_settings& environment)
     {
