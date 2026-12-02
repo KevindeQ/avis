@@ -6,6 +6,8 @@ add_library(AVIS_WORKBENCH_SIMULATION STATIC
 	connection_thread.cpp
 	demo_scene.cpp
 	discovery.cpp
+	lockstep_coordinator.cpp
+	lockstep_watches.cpp
 	scene_applier.cpp
 	scene_stream.cpp
 	session_binding.cpp

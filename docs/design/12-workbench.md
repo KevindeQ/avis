@@ -57,7 +57,8 @@ apps/workbench/
     wait_for.h                     # blocking on a sender with a stop token, for that thread
     simulation_endpoint.h          # interfaces the coordinator depends on: world_endpoint, host_endpoint (§6.2)
     zenoh_endpoints.{h,cpp}        # their Zenoh implementations; fakes live in tests/
-    lockstep_coordinator.{h,cpp}   # load order, step, unload, retries (02 §7)
+    lockstep_coordinator.{h,cpp}   # load order, step, unload, retries, failures (02 §7, §8; §6.2)
+    lockstep_watches.{h,cpp}       # world_status, host_status and liveliness, for the coordinator
     scene_stream.{h,cpp}           # stage scene streams per source, commit a step (02 §7.3)
     scene_applier.{h,cpp}, streamed_entity_index.h  # a committed step's messages → the scene (08 §3.1)
     sensor_observer.{h,cpp}        # observed sensor keys: lidar into the 3D view, frames for camera panels (§11.1)
@@ -401,6 +402,7 @@ The camera is a **presentation concept**: it isn't part of the simulation state 
 - **A thread of its own.** Scouting, links and requests block, so the network session, discovery and binding run on the *connections* thread (`connection_thread`), which takes the dialog's commands in order and publishes a `connection_state`: the peers found, what's bound with its endpoints, and what couldn't be done. The session opens with the first command that needs it; without a last used World, and with `--demo-scene`, that's when *Connect* is opened. A network that can't be opened is a message in the dialog, not a fatal error. At exit everything is disconnected, within 2 s.
 - **A refresh and what's bound.** A bound process that answers without this session has restarted, and is dropped. One that doesn't answer stays bound: a process paused in a debugger is the coordinator's to judge ([02 §8.1](02-communication.md#81-with-a-process-in-debug-mode)). Binding a World of another World–host API major disconnects the hosts that don't match.
 - **Dependency direction**: the lockstep coordinator, the run-file validation and the panels depend on two small interfaces, `world_endpoint` (describe, connect, load, step, unload, asset) and `host_endpoint` (describe, connect, load, unload, layers), not on Zenoh. `zenoh_endpoints` implements them; tests use fakes (the fake World and fake host of [13 §6](13-build-and-quality.md#6-testing-strategy)). The coordinator holds one `world_endpoint` and a list of `host_endpoint`s, so a second host is a second list entry, not new code.
+- **The coordinator** is a plain object on the simulation thread. It carries out `tick_controller`'s `send_load`, `send_step` and `send_unload`, and reports what came of them as events, which the loop hands back to the controller: the load finished (with every diagnostic), the step completed (its messages are in the scene stream), the step failed (02 §8's failure, the process, whether a retry can mend it), the unload finished. Replies and heartbeats are queued by the threads that receive them. It owns the inactivity timer (02 §7.2 rule 5) and the per-process status the simulation bar shows.
 
 ### 6.3 Screenshots
 Available in every clock state, from *File → Screenshot* and a toolbar button over the viewport:

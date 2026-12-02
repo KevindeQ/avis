@@ -262,6 +262,7 @@ target_sources(AVIS_TESTS
 		workbench/rendering/test_view.cpp
 		workbench/test_camera_controller.cpp
 		workbench/test_discovery.cpp
+		workbench/test_lockstep_coordinator.cpp
 		workbench/test_representation_budget.cpp
 		workbench/test_representation_geometry.cpp
 		workbench/test_representation_labels.cpp

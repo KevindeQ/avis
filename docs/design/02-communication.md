@@ -568,7 +568,7 @@ The clock ([03](03-simulation-core.md)) tells the coordinator when a tick is *du
 | Peer reappears (new liveliness) | Liveliness watch | Status `available (stale)`. The user must **reconnect and restart the scenario**: mid-run re-synchronisation is out of scope (A-16). |
 | Workbench disappears | World and hosts watch the Workbench liveliness | Both unload and return to `unbound` |
 
-**Late results after a pause on silence:** when the Workbench pauses because the World went silent, it keeps staging the reply and stream messages of the in-flight step `k`. If step `k` completes before the user acts, *Retry* commits it without re-sending. A retry sent while the World is still executing `k` is held and answered once (§7.1), so a slow step never runs twice.
+**Late results after a pause on silence:** when the Workbench pauses because the World went silent, it keeps staging the reply and stream messages of the in-flight step `k`. If step `k` completes before the user acts, it's committed then, and the paused view shows it: *Retry* has nothing left to send and only resumes. A *Retry* before that sends the step again; a World still silent fails it again after `communication_timeout`. A retry sent while the World is still executing `k` is held and answered once (§7.1), so a slow step never runs twice.
 
 A paused simulation keeps rendering; the user can move the camera and inspect entities.
 
@@ -580,7 +580,7 @@ When a host's `describe` reports `debug_mode.enabled` ([05a §9](05a-driver-host
 | Host silent | `host_unresponsive` after `host_communication_timeout` | **No timeout.** `world_status.waiting_for` shows it with `debug_mode`, and the Workbench shows *"Waiting for host-a (debug mode), 42 s"*. The step completes on its own when the host continues. *Stop* is still available. |
 | Host liveliness lost | `host_lost`, pause | The World and the Workbench show *"host-a suspended?"* and keep waiting; if the token reappears, the pending phase completes normally. |
 
-A World in debug mode ([05 §10](05-world.md#10-debug-mode)) gets the same treatment from the Workbench. Debug mode changes only wall-clock limits, so determinism is unaffected.
+A World in debug mode ([05 §10](05-world.md#10-debug-mode)) gets the same treatment from the Workbench. Its `step` query may then reach Zenoh's 60 s backstop: the Workbench sends it again, and the World holds it (§7.1). Debug mode changes only wall-clock limits, so determinism is unaffected.
 
 ## 9. Security note
 Zenoh sessions are unauthenticated by default. Iteration 2 runs on a trusted lab LAN (D-302). The split adds a process that **accepts poses** from others: on a shared network, anyone on the session's key space could impersonate a host. Mitigations, none enforced in this iteration: session ids of 16 hex characters (§2), Zenoh access control per key prefix and TLS through the `zenoh` configuration block, without code changes.
