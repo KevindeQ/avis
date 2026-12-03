@@ -279,6 +279,25 @@ namespace avis::workbench::simulation
             { return arrival{ step_outcome{ generation, attempt, std::move(reply) } }; });
     }
 
+    result<void> lockstep_coordinator::set_layers(const std::size_t host, std::vector<std::string> enabled)
+    {
+        if (host >= hosts_.size())
+        {
+            return std::unexpected{ network::make_error(
+                network::protocol_error_kind::invalid_value,
+                std::format("the run has {} hosts; there's no host {}", hosts_.size(), host)) };
+        }
+        if (run_ && host < run_->hosts.size())
+        {
+            run_->hosts[host].enabled_layers = enabled;
+        }
+        start(
+            peers_.hosts[host]->layers({ .enabled_layers = std::move(enabled) }),
+            [host](result<network::protocol::host::layers_reply> reply)
+            { return arrival{ layers_outcome{ host, std::move(reply) } }; });
+        return {};
+    }
+
     void lockstep_coordinator::unload(const clock::time_point now)
     {
         restart(now);
@@ -419,6 +438,25 @@ namespace avis::workbench::simulation
                         events.emplace_back(unload_finished{ std::move(unload_problems_) });
                         unload_problems_.clear();
                     }
+                }
+                else if constexpr (std::same_as<Item, layers_outcome>)
+                {
+                    layers_answered answered{ .host = hosts_[outcome.host].id };
+                    if (!outcome.reply)
+                    {
+                        answered.message = outcome.reply.error().message;
+                    }
+                    else if (outcome.reply->status != network::protocol::reply_status::ok)
+                    {
+                        answered.message = "the host refused it";
+                        answered.known = std::move(outcome.reply->known_layers);
+                    }
+                    else
+                    {
+                        answered.ok = true;
+                        answered.known = std::move(outcome.reply->known_layers);
+                    }
+                    events.emplace_back(std::move(answered));
                 }
                 else
                 {

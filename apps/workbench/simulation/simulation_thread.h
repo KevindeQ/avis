@@ -52,7 +52,10 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace avis::threading
@@ -213,6 +216,13 @@ namespace avis::workbench::simulation
 
         // The run history's names: "world" or the host's id for a stream source, and a property's signal
         std::string source_name(std::size_t source) const;
+
+        // Debug layers (12.23): a set_debug_layers command; asking each host its known layers (a `layers` with the
+        // layers it has on), after step 0 and at each pause; posting the layers the GUI hasn't heard of
+        void set_layers(const set_debug_layers& command);
+        void show_objects(const set_objects_shown& command);
+        void ask_layers();
+        void report_layers(const std::string& host, const std::vector<std::string>& layers);
         std::string signal_of(const committed_signal& signal) const;
 
         // Steps 4–6 after the controller's commit: the step fields, the anchor, the publish
@@ -233,7 +243,7 @@ namespace avis::workbench::simulation
         // The selected flag on the selected entity and the helpers that represent it, cleared on the ones before
         void apply_selection_flags();
 
-        // visibility on every entity from its toggles and its ancestors; helpers follow their owner
+        // visibility on every entity from its toggles, its category and its debug layer; helpers follow their owner
         void apply_visibility();
 
         void mark_dirty(clock::time_point now) noexcept;
@@ -303,6 +313,8 @@ namespace avis::workbench::simulation
         std::optional<clock::time_point> step_sent_; // when the step in flight was sent: long steps
         std::vector<process_state> processes_;
         std::string long_step_;
+        // Each host's debug layers the GUI knows of this run (12.23)
+        std::unordered_map<std::string, std::unordered_set<std::string>> layers_reported_;
     };
 
     // Runs a simulation_loop on a thread from a thread pool (an application thread, 01 §4.1). Commands from any thread

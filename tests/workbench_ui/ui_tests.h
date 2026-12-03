@@ -41,6 +41,9 @@ namespace avis::workbench_ui_tests
 
     // 12.22: ui::timeline_model, ui::signal_plot_model and the log's step filter
     std::unique_ptr<QObject> make_run_history_models_test();
+
+    // 12.23: ui::layer_model
+    std::unique_ptr<QObject> make_layer_model_test();
 } // namespace avis::workbench_ui_tests
 
 #endif

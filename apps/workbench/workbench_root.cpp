@@ -114,6 +114,7 @@ workbench_root::workbench_root(
     history_{ static_cast<std::size_t>(settings_.configuration().inspection.signal_history_limit) },
     timeline_{ history_ },
     plots_{ history_ },
+    layers_{ [this](avis::workbench::simulation::simulation_command command) { post(std::move(command)); } },
     connections_{ { .refresh =
                         [this]()
                     {
@@ -255,6 +256,18 @@ workbench_root::workbench_root(
             }
             log_.append(std::move(records));
         });
+
+    // The debug layers (12.23): a run's start state, then the layers the hosts make known
+    QObject::connect(
+        &simulation_updates_,
+        &avis::workbench::ui::simulation_bridge::layers_start_received,
+        &layers_,
+        [this](const std::vector<avis::workbench::simulation::host_layers>& enabled) { layers_.started(enabled); });
+    QObject::connect(
+        &simulation_updates_,
+        &avis::workbench::ui::simulation_bridge::layers_known_received,
+        &layers_,
+        [this](const avis::workbench::simulation::host_layers& known) { layers_.known(known); });
 
     // A click on a marker (12 §11.4): its entity selected, the log filtered to its step
     timeline_.set_pause_on(pause_on());

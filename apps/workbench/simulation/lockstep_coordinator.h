@@ -109,7 +109,16 @@ namespace avis::workbench::simulation
         std::vector<std::string> problems; // the World's or a host's failure to unload
     };
 
-    using lockstep_event = std::variant<load_finished, step_completed, step_failed, unload_finished>;
+    // A host answered `layers` (02 §5.9)
+    struct layers_answered
+    {
+        std::string host;
+        bool ok = false;
+        std::vector<std::string> known; // every layer the model has used so far in this run
+        std::string message; // when not ok
+    };
+
+    using lockstep_event = std::variant<load_finished, step_completed, step_failed, unload_finished, layers_answered>;
 
     struct lockstep_options
     {
@@ -143,6 +152,11 @@ namespace avis::workbench::simulation
 
         // Unloads the World and every host; what's in flight is forgotten. unload_finished follows.
         void unload(clock::time_point now);
+
+        // Sends `layers` to host `host` (02 §5.9, allowed in every bound state; it takes effect from the host's next
+        // step). The reply comes as layers_answered. A later load sends `enabled` too. A host that isn't the run's is
+        // invalid_value, and nothing is sent.
+        result<void> set_layers(std::size_t host, std::vector<std::string> enabled);
 
         // Takes what has arrived, checks the step's stream and the timers, and returns what happened
         std::vector<lockstep_event> update(clock::time_point now);
@@ -196,14 +210,25 @@ namespace avis::workbench::simulation
             result<void> reply;
         };
 
+        struct layers_outcome
+        {
+            std::size_t host = 0;
+            result<network::protocol::host::layers_reply> reply;
+        };
+
         struct liveliness_change
         {
             std::optional<std::size_t> host; // none: the World
             bool alive = true;
         };
 
-        using arrival =
-            std::variant<world_load_outcome, host_load_outcome, step_outcome, unload_outcome, liveliness_change>;
+        using arrival = std::variant<
+            world_load_outcome,
+            host_load_outcome,
+            step_outcome,
+            unload_outcome,
+            layers_outcome,
+            liveliness_change>;
 
         enum class run_phase : std::uint8_t
         {

@@ -5,6 +5,7 @@ qt_add_executable(AVIS_WORKBENCH_UI_TESTS
 	ui_tests.h
 	test_connection_model.cpp
 	test_inspector_model.cpp
+	test_layer_model.cpp
 	test_log_model.cpp
 	test_scene_tree_model.cpp
 	test_qt_interop.cpp
@@ -39,6 +40,8 @@ qt_add_executable(AVIS_WORKBENCH_UI_TESTS
 	${AVIS_SRC_DIR}/apps/workbench/ui/fatal_error_dialog.h
 	${AVIS_SRC_DIR}/apps/workbench/ui/inspector_model.cpp
 	${AVIS_SRC_DIR}/apps/workbench/ui/inspector_model.h
+	${AVIS_SRC_DIR}/apps/workbench/ui/layer_model.cpp
+	${AVIS_SRC_DIR}/apps/workbench/ui/layer_model.h
 	${AVIS_SRC_DIR}/apps/workbench/ui/log_model.cpp
 	${AVIS_SRC_DIR}/apps/workbench/ui/log_model.h
 	${AVIS_SRC_DIR}/apps/workbench/ui/render_debug_model.cpp

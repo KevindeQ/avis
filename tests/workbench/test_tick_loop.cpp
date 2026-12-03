@@ -1,6 +1,6 @@
 // The simulation thread's tick loop (docs/tasks/12-workbench.md §12.21): tick_controller's actions carried out
 // through a scripted lockstep_run, with a made-up wall clock. The run answers each step after a latency of its own,
-// and can fail a step or report timeline events.
+// and can fail a step or report timeline events. Also the run history (12.22) and the debug layers (12.23).
 
 #include "simulation/gui_sink.h"
 #include "simulation/lockstep_run.h"
@@ -8,6 +8,7 @@
 #include "simulation/simulation_thread.h"
 
 #include "avis/scene/assets/asset_cache.h"
+#include "avis/scene/components/rendering.h"
 #include "avis/scene/snapshot.h"
 #include "avis/simulation/time.h"
 
@@ -87,12 +88,24 @@ namespace
             logs.insert(logs.end(), received.begin(), received.end());
         }
 
+        void layers_started(std::vector<simulation::host_layers> enabled) override
+        {
+            layer_starts.push_back(std::move(enabled));
+        }
+
+        void layers_known(simulation::host_layers known) override
+        {
+            known_layers.push_back(std::move(known));
+        }
+
         simulation::simulation_status last;
         // The run history as posted: starts, then the steps and the markers outside steps since the last start
         std::vector<simulation::history_start> starts;
         std::vector<simulation::history_step> steps;
         std::vector<simulation::history_marker> markers;
         std::vector<simulation::remote_log> logs;
+        std::vector<std::vector<simulation::host_layers>> layer_starts;
+        std::vector<simulation::host_layers> known_layers;
     };
 
     // What every run of a provider does
@@ -109,6 +122,11 @@ namespace
         bool timings = false; // each result carries the World's and host-a's timings
         std::vector<std::vector<std::string>> plots; // visualization.plots
         std::vector<simulation::remote_log> logs; // given by the first take_logs
+        // Debug layers: the scenario's (a run with them has host-a, index 0), what a `layers` reply knows, and the
+        // entities host-a creates in a step (local id, layer)
+        std::vector<simulation::host_layers> layers;
+        std::vector<std::string> known_layers;
+        std::map<step_index, std::vector<std::pair<std::uint64_t, std::string>>> created;
     };
 
     class fake_run final : public simulation::lockstep_run
@@ -141,6 +159,24 @@ namespace
             return std::exchange(logs_left_, {});
         }
 
+        std::vector<simulation::host_layers> layers() const override
+        {
+            return layers_;
+        }
+
+        avis::result<void> set_layers(const std::string_view host, std::vector<std::string> enabled) override
+        {
+            const auto found = std::ranges::find(layers_, host, &simulation::host_layers::host);
+            if (found == layers_.end())
+            {
+                return std::unexpected{ avis::error{ .message = "not a host of the run" } };
+            }
+            found->layers = enabled;
+            layer_sends.push_back({ .host = std::string{ host }, .layers = std::move(enabled) });
+            answers_.push_back({ .host = std::string{ host }, .ok = true, .known = plan_.known_layers });
+            return {};
+        }
+
         avis::result<void> load(const clock::time_point now) override
         {
             ++loads;
@@ -171,12 +207,20 @@ namespace
             {
                 load_due_.reset();
                 simulation::load_finished finished{ .ok = plan_.load_ok, .step_count = plan_.step_count };
+                if (!plan_.layers.empty())
+                {
+                    finished.world = world::load_reply{ .hosts = { { .host_id = "host-a" } } };
+                }
                 if (!plan_.load_ok)
                 {
                     finished.failure = lockstep_failure::load_failed;
                     finished.message = "world-0 refused the load: gpu_unsupported";
                 }
                 events.emplace_back(std::move(finished));
+            }
+            for (simulation::layers_answered& answer : std::exchange(answers_, {}))
+            {
+                events.emplace_back(std::move(answer));
             }
             if (flight_ && now >= flight_->second)
             {
@@ -237,6 +281,19 @@ namespace
                 }
                 messages.push_back({ .source = 0, .sequence = 0, .message = std::move(event) });
             }
+            if (const auto found = plan_.created.find(result.step_index); found != plan_.created.end())
+            {
+                protocol::entity_update update{ .step_index = result.step_index };
+                for (const auto& [local, layer] : found->second)
+                {
+                    update.operations.push_back(
+                        { .entity = protocol::make_entity_id(protocol::entity_source::host, 0, local),
+                          .name = layer,
+                          .category = protocol::entity_category::geometry,
+                          .layer = layer });
+                }
+                messages.push_back({ .source = 1, .sequence = 0, .message = std::move(update) });
+            }
             return messages;
         }
 
@@ -268,11 +325,14 @@ namespace
         std::vector<std::pair<step_index, clock::time_point>> sent;
         int loads = 0;
         int unloads = 0;
+        std::vector<simulation::host_layers> layer_sends; // the `layers` requests
 
     private:
         const script& plan_;
         std::map<step_index, lockstep_failure> failures_left_ = plan_.failures;
         std::vector<simulation::remote_log> logs_left_ = plan_.logs;
+        std::vector<simulation::host_layers> layers_ = plan_.layers;
+        std::vector<simulation::layers_answered> answers_; // given by the next update
         std::optional<clock::time_point> load_due_;
         std::optional<std::pair<step_index, clock::time_point>> flight_;
     };
@@ -672,4 +732,80 @@ TEST_CASE("tick loop: a long step pauses when long_step is in the pause set", "[
     CHECK(fixture.status().state == clock_state::paused);
     CHECK(fixture.status().step == 4);
     CHECK(fixture.status().paused_by.starts_with("long_step at step 4"));
+}
+
+TEST_CASE(
+    "tick loop: debug layers start as the scenario's, become known, and hide and send at once", "[workbench][unit]")
+{
+    loop_fixture fixture;
+    fixture.provider.plan.layers = { { .host = "host-a", .layers = { "planner/corridor" } } };
+    fixture.provider.plan.known_layers = { "planner/corridor", "planner/candidates", "perception/clusters" };
+    fixture.provider.plan.created = { { 1, { { 1, "planner/corridor" }, { 2, "planner/lookahead" } } } };
+    fixture.start();
+
+    // The start state goes to the GUI
+    REQUIRE(fixture.sink.layer_starts.size() == 1);
+    CHECK(fixture.sink.layer_starts[0] == fixture.provider.plan.layers);
+
+    // After step 0 each host is asked, with the layers it has on; its reply's new layers go to the GUI
+    REQUIRE(!fixture.run().layer_sends.empty());
+    CHECK(
+        fixture.run().layer_sends[0] == simulation::host_layers{ .host = "host-a", .layers = { "planner/corridor" } });
+    fixture.run_for(150ms); // step 1 commits
+    REQUIRE(fixture.sink.known_layers.size() == 2);
+    // A layer new in the stream (step 1), and the reply's, without the ones the GUI knows
+    std::set<std::string> known;
+    for (const simulation::host_layers& layers : fixture.sink.known_layers)
+    {
+        CHECK(layers.host == "host-a");
+        for (const std::string& layer : layers.layers)
+        {
+            CHECK(known.insert(layer).second);
+        }
+    }
+    CHECK(known == std::set<std::string>{ "planner/candidates", "perception/clusters", "planner/lookahead" });
+
+    // Turning planner/corridor off hides its entity at once and sends the rest; the other entity stays
+    const protocol::entity_id corridor = protocol::make_entity_id(protocol::entity_source::host, 0, 1);
+    const protocol::entity_id lookahead = protocol::make_entity_id(protocol::entity_source::host, 0, 2);
+    const auto visible = [&](const protocol::entity_id id)
+    {
+        const std::optional<scene::entity> found = fixture.loop->scene().find(id);
+        REQUIRE(found);
+        const auto* shown = fixture.loop->scene().registry().try_get<scene::components::visibility>(*found);
+        return shown == nullptr || shown->visible;
+    };
+    CHECK(visible(corridor));
+    const std::size_t sends = fixture.run().layer_sends.size();
+    fixture.handle(simulation::pause_simulation{});
+    fixture.run_for(1ms);
+    CHECK(fixture.run().layer_sends.size() == sends + 1); // asked again at the pause
+    fixture.handle(
+        simulation::set_debug_layers{
+            .host = "host-a", .enabled = { "planner/lookahead" }, .hidden = { "planner/corridor" } });
+    fixture.run_for(simulation_loop::republish_interval);
+    CHECK_FALSE(visible(corridor));
+    CHECK(visible(lookahead));
+    CHECK(
+        fixture.run().layer_sends.back() ==
+        simulation::host_layers{ .host = "host-a", .layers = { "planner/lookahead" } });
+    CHECK(fixture.loop->presentation().hidden_layers.at("host-a").contains("planner/corridor"));
+
+    // On again: shown; a reload starts from the layers turned on since, none hidden
+    fixture.handle(
+        simulation::set_debug_layers{ .host = "host-a", .enabled = { "planner/corridor", "planner/lookahead" } });
+    fixture.run_for(simulation_loop::republish_interval);
+    CHECK(visible(corridor));
+    fixture.handle(simulation::reload_run{});
+    fixture.run_for(10ms);
+    REQUIRE(fixture.sink.layer_starts.size() == 2);
+    CHECK(
+        fixture.sink.layer_starts[1] ==
+        std::vector<simulation::host_layers>{
+            { .host = "host-a", .layers = { "planner/corridor", "planner/lookahead" } } });
+    CHECK(fixture.loop->presentation().hidden_layers.empty());
+
+    // A host that isn't the run's is only hidden locally
+    fixture.handle(simulation::set_debug_layers{ .host = "host-z", .hidden = { "x" } });
+    CHECK(fixture.run().layer_sends.back().host == "host-a");
 }

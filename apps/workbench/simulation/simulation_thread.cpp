@@ -214,6 +214,14 @@ namespace avis::workbench::simulation
                 {
                     presentation_.lidar = value.view;
                 }
+                else if constexpr (std::is_same_v<Command, set_debug_layers>)
+                {
+                    set_layers(value);
+                }
+                else if constexpr (std::is_same_v<Command, set_objects_shown>)
+                {
+                    show_objects(value);
+                }
                 // The simulation commands returned above
             },
             command);
@@ -449,6 +457,12 @@ namespace avis::workbench::simulation
         refresh_failure();
         if (simulation_status current = status(); status_posted_ != current)
         {
+            // A pause is when the layers a model has only asked about are looked for (12.23)
+            if (run_ && current.state == clock_state::paused &&
+                (!status_posted_ || status_posted_->state != clock_state::paused))
+            {
+                ask_layers();
+            }
             status_posted_ = current;
             sink_.status_changed(std::move(current));
         }
@@ -618,12 +632,26 @@ namespace avis::workbench::simulation
         {
             // Helpers follow their owner
             const identity* decider = &who;
+            entity decider_entity = target;
             if (const represents* owner = registry.try_get<represents>(target);
                 owner != nullptr && scene_.alive(owner->owner))
             {
                 decider = &registry.get<identity>(owner->owner);
+                decider_entity = owner->owner;
             }
-            const bool visible = presentation_.visible(decider->id, decider->category);
+            bool visible = presentation_.visible(decider->id, decider->category);
+
+            // A host's entity in a layer turned off (12 §11.2)
+            if (visible && !presentation_.hidden_layers.empty() &&
+                network::protocol::source_of(decider->id) == network::protocol::entity_source::host)
+            {
+                if (const streamed_entity* streamed = registry.try_get<streamed_entity>(decider_entity);
+                    streamed != nullptr && !streamed->layer.empty())
+                {
+                    visible = presentation_.layer_visible(
+                        source_name(network::protocol::host_index_of(decider->id) + std::size_t{ 1 }), streamed->layer);
+                }
+            }
 
             const visibility* current = registry.try_get<visibility>(target);
             if (current == nullptr ? visible : current->visible == visible)
@@ -819,6 +847,24 @@ namespace avis::workbench::simulation
         hosts_.clear();
         step_sent_.reset();
         sink_.history_started({ .delta_time = run_->delta_time(), .plots = run_->plots() });
+
+        // The scenario's layers are on (a reload: the ones turned on since); none is hidden
+        std::vector<host_layers> layers = run_->layers();
+        layers_reported_.clear();
+        for (const host_layers& host : layers)
+        {
+            layers_reported_[host.host].insert(host.layers.begin(), host.layers.end());
+        }
+        presentation_.hidden_layers.clear();
+        visibility_dirty_ = true;
+        if (sensor_observer* observer = run_->observer())
+        {
+            for (std::size_t host = 0; host < observer->host_count(); ++host)
+            {
+                observer->show_objects(scene_, host, false); // a reload keeps its observer
+            }
+        }
+        sink_.layers_started(std::move(layers));
         processes_ = run_->statuses(now);
         long_step_.clear();
         controller_.set_pause_set(avis::simulation::pause_set::resolve(configured_pauses_, run_->pause_on()));
@@ -909,6 +955,15 @@ namespace avis::workbench::simulation
                 else if constexpr (std::is_same_v<Event, step_failed>)
                 {
                     failed(value, now);
+                }
+                else if constexpr (std::is_same_v<Event, layers_answered>)
+                {
+                    if (!value.ok)
+                    {
+                        log::get(logger_name)
+                            ->warn("simulation: {} didn't take its layers: {}", value.host, value.message);
+                    }
+                    report_layers(value.host, value.known);
                 }
                 else
                 {
@@ -1041,6 +1096,77 @@ namespace avis::workbench::simulation
         return source <= hosts_.size() ? hosts_[source - 1].id : std::format("host-{}", source - 1);
     }
 
+    void simulation_loop::set_layers(const set_debug_layers& command)
+    {
+        std::unordered_set<std::string> hidden{ command.hidden.begin(), command.hidden.end() };
+        if (hidden.empty())
+        {
+            presentation_.hidden_layers.erase(command.host);
+        }
+        else
+        {
+            presentation_.hidden_layers[command.host] = std::move(hidden);
+        }
+        visibility_dirty_ = true;
+
+        if (run_)
+        {
+            if (result<void> sent = run_->set_layers(command.host, command.enabled); !sent)
+            {
+                log::get(logger_name)
+                    ->warn("simulation: the layers of {} weren't sent: {}", command.host, sent.error());
+            }
+        }
+    }
+
+    void simulation_loop::show_objects(const set_objects_shown& command)
+    {
+        sensor_observer* const observer = run_ ? run_->observer() : nullptr;
+        if (observer == nullptr)
+        {
+            return;
+        }
+        // The observer's hosts are in scenario order, like the run's layers
+        const std::vector<host_layers> hosts = run_->layers();
+        const auto found = std::ranges::find(hosts, command.host, &host_layers::host);
+        const auto index = static_cast<std::size_t>(std::distance(hosts.begin(), found));
+        if (found == hosts.end() || index >= observer->host_count())
+        {
+            log::get(logger_name)
+                ->debug("simulation: '{}' isn't a host of the run: its objects aren't shown", command.host);
+            return;
+        }
+        observer->show_objects(scene_, index, command.shown);
+    }
+
+    void simulation_loop::ask_layers()
+    {
+        for (host_layers& host : run_->layers())
+        {
+            if (result<void> sent = run_->set_layers(host.host, std::move(host.layers)); !sent)
+            {
+                log::get(logger_name)->debug("simulation: {} wasn't asked its layers: {}", host.host, sent.error());
+            }
+        }
+    }
+
+    void simulation_loop::report_layers(const std::string& host, const std::vector<std::string>& layers)
+    {
+        std::unordered_set<std::string>& reported = layers_reported_[host];
+        host_layers fresh{ .host = host };
+        for (const std::string& layer : layers)
+        {
+            if (!layer.empty() && reported.insert(layer).second)
+            {
+                fresh.layers.push_back(layer);
+            }
+        }
+        if (!fresh.layers.empty())
+        {
+            sink_.layers_known(std::move(fresh));
+        }
+    }
+
     std::string simulation_loop::signal_of(const committed_signal& signal) const
     {
         // A host's own vehicle reads "host-a/control.steering"; another entity by its name, or its id without one
@@ -1080,6 +1206,17 @@ namespace avis::workbench::simulation
         for (const error& problem : applied.problems)
         {
             log::get(logger_name)->warn("simulation: step {}: {}", k, problem.message);
+        }
+        for (const committed_layer& layer : applied.layers)
+        {
+            if (layer.source > 0) // debug layers are the hosts'
+            {
+                report_layers(source_name(layer.source), { layer.layer });
+            }
+        }
+        if (k == 0)
+        {
+            ask_layers();
         }
 
         // 2: the shown lidar samples, and the object boxes the World's records give

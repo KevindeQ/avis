@@ -42,6 +42,8 @@ namespace avis::workbench::ui
         void history_appended(simulation::history_step step) override;
         void history_marker_added(simulation::history_marker marker) override;
         void logs_received(std::vector<simulation::remote_log> logs) override;
+        void layers_started(std::vector<simulation::host_layers> enabled) override;
+        void layers_known(simulation::host_layers known) override;
 
         // ---- GUI thread ----
 
@@ -94,6 +96,9 @@ namespace avis::workbench::ui
         void history_step_received(const avis::workbench::simulation::history_step& step);
         void history_marker_received(const avis::workbench::simulation::history_marker& marker);
         void remote_logs_received(const std::vector<avis::workbench::simulation::remote_log>& logs);
+        // The debug layers (12.23)
+        void layers_start_received(const std::vector<avis::workbench::simulation::host_layers>& enabled);
+        void layers_known_received(const avis::workbench::simulation::host_layers& known);
 
     private:
         std::optional<scene::reflected_entity> selected_;

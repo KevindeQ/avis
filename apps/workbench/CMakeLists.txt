@@ -33,6 +33,8 @@ qt_add_executable(AVIS_WORKBENCH
 	ui/fatal_error_dialog.h
 	ui/inspector_model.cpp
 	ui/inspector_model.h
+	ui/layer_model.cpp
+	ui/layer_model.h
 	ui/log_model.cpp
 	ui/log_model.h
 	ui/render_debug_model.cpp

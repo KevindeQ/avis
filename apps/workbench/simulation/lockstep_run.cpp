@@ -1,5 +1,8 @@
 #include "simulation/lockstep_run.h"
 
+#include "avis/network/error.h"
+
+#include <format>
 #include <utility>
 
 namespace avis::workbench::simulation
@@ -88,6 +91,32 @@ namespace avis::workbench::simulation
     void network_run::unload(const clock::time_point now)
     {
         coordinator_->unload(now);
+    }
+
+    std::vector<host_layers> network_run::layers() const
+    {
+        std::vector<host_layers> layers;
+        const run_request& request = settings_.request;
+        for (std::size_t i = 0; i < request.hosts.size() && i < request.world.hosts.size(); ++i)
+        {
+            layers.push_back({ .host = request.world.hosts[i].host_id, .layers = request.hosts[i].enabled_layers });
+        }
+        return layers;
+    }
+
+    result<void> network_run::set_layers(const std::string_view host, std::vector<std::string> enabled)
+    {
+        run_request& request = settings_.request;
+        for (std::size_t i = 0; i < request.hosts.size() && i < request.world.hosts.size(); ++i)
+        {
+            if (request.world.hosts[i].host_id == host)
+            {
+                request.hosts[i].enabled_layers = enabled; // a reload loads them
+                return coordinator_->set_layers(i, std::move(enabled));
+            }
+        }
+        return std::unexpected{ network::make_error(
+            network::protocol_error_kind::invalid_value, std::format("'{}' isn't one of the run's hosts", host)) };
     }
 
     std::vector<lockstep_event> network_run::update(const clock::time_point now)

@@ -11,7 +11,10 @@
 #include "avis/scene/types.h"
 #include "avis/simulation/run_files.h"
 
+#include <string>
+#include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace avis::workbench::representation
 {
@@ -80,6 +83,9 @@ namespace avis::workbench::representation
 
         bool stale = false; // staleness (08 §8.4)
 
+        // The debug layers turned off, per host id (12 §11.2): their entities are hidden. A run starts with none.
+        std::unordered_map<std::string, std::unordered_set<std::string>> hidden_layers;
+
         scene::environment_settings environment; // the scenario's `visualization` section (D-42)
         lidar_view lidar; // the scenario's visualization.lidar
 
@@ -94,6 +100,9 @@ namespace avis::workbench::representation
 
         // An entity's visibility from these toggles, without its ancestors
         bool visible(scene::object_id id, scene::entity_category category) const noexcept;
+
+        // Whether a host's layer is shown; an empty name is no layer, always shown
+        bool layer_visible(std::string_view host, std::string_view layer) const;
 
         // Whether the entity has a trail: its own entry, otherwise its category
         bool trail(scene::object_id id, scene::entity_category category) const noexcept;

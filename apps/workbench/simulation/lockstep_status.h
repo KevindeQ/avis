@@ -11,9 +11,19 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace avis::workbench::simulation
 {
+    // A host's debug layers (12 §11.2, 02 §5.9): those it publishes, or those it knows
+    struct host_layers
+    {
+        std::string host; // the scenario's host id
+        std::vector<std::string> layers;
+
+        friend bool operator==(const host_layers&, const host_layers&) = default;
+    };
+
     // 02 §8's failures, as the banner names them (12.21)
     enum class lockstep_failure : std::uint8_t
     {

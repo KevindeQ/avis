@@ -27,6 +27,7 @@ ApplicationWindow {
     readonly property QtObject screenshots: WorkbenchRoot.screenshots
     readonly property QtObject settings: WorkbenchRoot.settings
     readonly property QtObject errors: WorkbenchRoot.errors
+    readonly property QtObject layers: WorkbenchRoot.layers
 
     // What the menus' pending entries say (12.13: disabled, with a tooltip saying when they come)
     readonly property string partB: "Comes with Driver support (Part B)"
@@ -394,6 +395,42 @@ ApplicationWindow {
                 checkable: true
                 checked: root.view.staleness
                 onToggled: root.view.staleness = checked
+            }
+
+            // Each host's debug layers (12 §11.2), grouped by their prefix: a group or host row turns all its layers
+            // on or off, and one partly on reads "(some)"
+            Menu {
+                id: layers_menu
+                title: "Debug &Layers"
+                MenuItem {
+                    text: "No layers yet"
+                    enabled: false
+                    visible: root.layers.count === 0
+                    height: visible ? implicitHeight : 0
+                }
+                Instantiator {
+                    model: root.layers
+                    delegate: MenuItem {
+                        required property int index
+                        required property string name
+                        required property string path
+                        required property string kind
+                        required property int depth
+                        required property bool allOn
+                        required property bool someOn
+                        text: "    ".repeat(depth) + name + (someOn ? "  (some)" : "")
+                        font.bold: kind === "host"
+                        checkable: true
+                        // The row's state, not the click's: a group turned on shows on once its layers are
+                        Binding on checked { value: allOn }
+                        onToggled: root.layers.setChecked(index, checked)
+                        ToolTip.visible: hovered && path.length > 0
+                        ToolTip.delay: 500
+                        ToolTip.text: path
+                    }
+                    onObjectAdded: (index, object) => layers_menu.insertItem(index + 1, object)
+                    onObjectRemoved: (index, object) => layers_menu.removeItem(object)
+                }
             }
         }
 

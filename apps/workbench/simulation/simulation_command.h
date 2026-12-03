@@ -15,7 +15,9 @@
 #include "avis/scene/types.h"
 #include "avis/simulation/pause_on_marker.h"
 
+#include <string>
 #include <variant>
+#include <vector>
 
 namespace avis::workbench::simulation
 {
@@ -129,6 +131,23 @@ namespace avis::workbench::simulation
         representation::lidar_view view;
     };
 
+    // A host's debug layers (12 §11.2): `hidden`'s entities are hidden at once (kept in the scene), and `enabled` is
+    // sent to the host, which publishes those from its next step (02 §5.9)
+    struct set_debug_layers
+    {
+        std::string host;
+        std::vector<std::string> enabled;
+        std::vector<std::string> hidden;
+    };
+
+    // A host's ideal_objects boxes on or off (12 §11.1): the World publishes them, so it's the Workbench's own toggle,
+    // sent to no one. A run starts with them off.
+    struct set_objects_shown
+    {
+        std::string host;
+        bool shown = false;
+    };
+
     using simulation_command = std::variant<
         start_simulation,
         pause_simulation,
@@ -151,7 +170,9 @@ namespace avis::workbench::simulation
         set_staleness,
         set_visualization,
         reset_scene,
-        set_lidar_view>;
+        set_lidar_view,
+        set_debug_layers,
+        set_objects_shown>;
 
     // True for the commands that drive the clock
     constexpr bool is_simulation_command(const simulation_command& command) noexcept

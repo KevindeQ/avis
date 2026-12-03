@@ -1,6 +1,7 @@
 #include "representation/presentation_state.h"
 
 #include <cstddef>
+#include <string>
 
 namespace avis::workbench::representation
 {
@@ -51,6 +52,16 @@ namespace avis::workbench::representation
         }
         const auto found = entity_visible.find(id);
         return found == entity_visible.end() || found->second;
+    }
+
+    bool presentation_state::layer_visible(const std::string_view host, const std::string_view layer) const
+    {
+        if (layer.empty() || hidden_layers.empty())
+        {
+            return true;
+        }
+        const auto found = hidden_layers.find(std::string{ host });
+        return found == hidden_layers.end() || !found->second.contains(std::string{ layer });
     }
 
     view_toggles presentation_state::toggles() const noexcept

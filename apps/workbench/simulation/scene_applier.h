@@ -78,9 +78,19 @@ namespace avis::workbench::simulation
         network::protocol::world_host::ideal_objects_record record;
     };
 
+    // A debug layer an entity_update named (12 §11.2)
+    struct committed_layer
+    {
+        std::size_t source = 0;
+        std::string layer;
+
+        friend bool operator==(const committed_layer&, const committed_layer&) = default;
+    };
+
     struct applied_step
     {
         std::vector<committed_event> events; // in the messages' order
+        std::vector<committed_layer> layers; // the layers of the entities created, once each, in the messages' order
         std::vector<committed_signal> signals;
         std::vector<committed_objects> objects;
         std::optional<network::protocol::sun> sun; // with world_tiles

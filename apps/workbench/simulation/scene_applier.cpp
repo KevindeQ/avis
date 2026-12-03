@@ -351,6 +351,14 @@ namespace avis::workbench::simulation
 
         entt::registry& registry = step.scene.registry();
         const auto flags = flags_of(operation.flags);
+        if (!operation.layer.empty())
+        {
+            const committed_layer named{ .source = step.source, .layer = operation.layer };
+            if (std::ranges::find(step.applied.layers, named) == step.applied.layers.end())
+            {
+                step.applied.layers.push_back(named);
+            }
+        }
         registry.emplace<streamed_entity>(
             *created, streamed_entity{ .category = category, .flags = flags, .layer = std::move(operation.layer) });
         registry.emplace<update_stamp>(*created, step.now, step.now, step.now, step.now);

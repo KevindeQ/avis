@@ -113,6 +113,11 @@ namespace avis::workbench::simulation
         // The World's and hosts' log records since the last call (02 §5.12), oldest first. Never empty.
         virtual void logs_received(std::vector<remote_log> /*logs*/) {}
 
+        // Debug layers (12 §11.2): a run started with each host's layers on (the scenario's visualization.layers), and
+        // a host's layers became known (new in the stream, or a `layers` reply's known_layers)
+        virtual void layers_started(std::vector<host_layers> /*enabled*/) {}
+        virtual void layers_known(host_layers /*known*/) {}
+
     protected:
         gui_sink() = default;
         gui_sink(const gui_sink&) = default;

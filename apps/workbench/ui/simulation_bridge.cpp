@@ -111,4 +111,18 @@ namespace avis::workbench::ui
         QMetaObject::invokeMethod(
             this, [this, logs = std::move(logs)] { Q_EMIT remote_logs_received(logs); }, Qt::QueuedConnection);
     }
+
+    void simulation_bridge::layers_started(std::vector<simulation::host_layers> enabled)
+    {
+        QMetaObject::invokeMethod(
+            this,
+            [this, enabled = std::move(enabled)] { Q_EMIT layers_start_received(enabled); },
+            Qt::QueuedConnection);
+    }
+
+    void simulation_bridge::layers_known(simulation::host_layers known)
+    {
+        QMetaObject::invokeMethod(
+            this, [this, known = std::move(known)] { Q_EMIT layers_known_received(known); }, Qt::QueuedConnection);
+    }
 } // namespace avis::workbench::ui

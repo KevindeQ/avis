@@ -9,6 +9,7 @@
 #include "ui/connection_model.h"
 #include "ui/error_reporter.h"
 #include "ui/inspector_model.h"
+#include "ui/layer_model.h"
 #include "ui/log_model.h"
 #include "ui/render_debug_model.h"
 #include "ui/render_options_model.h"
@@ -108,6 +109,8 @@ class workbench_root : public QObject
     Q_PROPERTY(QObject* timeline READ timeline CONSTANT)
     Q_PROPERTY(QObject* plots READ plots CONSTANT)
     Q_PROPERTY(QStringList pauseOn READ pause_on NOTIFY pause_on_changed)
+    // Each host's debug layers (12 §11.2), as View → Debug Layers toggles them
+    Q_PROPERTY(QObject* layers READ layers CONSTANT)
 
 public:
     // `configuration_path` is where the configuration is written back, on change and on exit (12 §8). With
@@ -225,6 +228,11 @@ public:
     QObject* plots() noexcept
     {
         return &plots_;
+    }
+
+    QObject* layers() noexcept
+    {
+        return &layers_;
     }
 
     QObject* log_records() noexcept
@@ -373,6 +381,9 @@ private:
     avis::workbench::simulation::run_history history_;
     avis::workbench::ui::timeline_model timeline_;
     avis::workbench::ui::signal_plot_model plots_;
+
+    // The hosts' debug layers (12.23)
+    avis::workbench::ui::layer_model layers_;
 
     // Owns the scene (12.6). Stopped first at shutdown (12 §3.4). Null when it couldn't start.
     std::unique_ptr<avis::workbench::simulation::simulation_thread> simulation_;

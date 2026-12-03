@@ -34,6 +34,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -85,6 +86,20 @@ namespace avis::workbench::simulation
 
         // The World's and hosts' log records since the last call (02 §5.12)
         virtual std::vector<remote_log> take_logs()
+        {
+            return {};
+        }
+
+        // Each host's debug layers to publish (12 §11.2), in scenario order: the scenario's visualization.layers, then
+        // what set_layers changed. A load (a reload too) sends them.
+        virtual std::vector<host_layers> layers() const
+        {
+            return {};
+        }
+
+        // Sends `layers` to the host (02 §5.9); its reply comes from update() as layers_answered. Fails, sending
+        // nothing, for a host that isn't the run's.
+        virtual result<void> set_layers(std::string_view /*host*/, std::vector<std::string> /*enabled*/)
         {
             return {};
         }
@@ -172,6 +187,8 @@ namespace avis::workbench::simulation
         }
 
         std::vector<remote_log> take_logs() override;
+        std::vector<host_layers> layers() const override;
+        result<void> set_layers(std::string_view host, std::vector<std::string> enabled) override;
 
     private:
         explicit network_run(network_run_settings settings) : settings_{ std::move(settings) } {}

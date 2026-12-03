@@ -452,9 +452,13 @@ namespace
             {
                 text += std::format("[loaded {} {}]", loaded->ok, loaded->message);
             }
-            else
+            else if (std::holds_alternative<unload_finished>(event))
             {
                 text += "[unloaded]";
+            }
+            else
+            {
+                text += "[layers]";
             }
         }
         return text;
@@ -1043,12 +1047,22 @@ namespace
             return stdexec::just(host::unload_reply{});
         }
 
-        any_sender_of<host::layers_reply> layers(const host::layers_request&) override
+        // Knows what it's asked to turn on, and "planner/candidates", which it has only asked about
+        any_sender_of<host::layers_reply> layers(const host::layers_request& request) override
         {
-            return stdexec::just_stopped();
+            last_layers = request.enabled_layers;
+            if (layers_error)
+            {
+                return stdexec::just_error(*layers_error);
+            }
+            host::layers_reply reply{ .known_layers = request.enabled_layers };
+            reply.known_layers.emplace_back("planner/candidates");
+            return stdexec::just(std::move(reply));
         }
 
         std::optional<host::load_request> last_load;
+        std::optional<std::vector<std::string>> last_layers;
+        std::optional<avis::error> layers_error;
 
     private:
         std::string slot_;
@@ -1093,6 +1107,34 @@ TEST_CASE("lockstep: the coordinator's rules with scripted endpoints", "[workben
         CHECK_FALSE(coordinator.load(scripted_run({ "host-b" }), t0));
         CHECK_FALSE(coordinator.load(scripted_run({}), t0));
         CHECK(the_world->loads == 0);
+    }
+
+    SECTION("layers go to the host, its reply comes as layers_answered, and a load in progress takes them")
+    {
+        lockstep_coordinator coordinator{ peers, nullptr, { .communication_timeout = 5s } };
+        CHECK_FALSE(coordinator.set_layers(1, { "x" })); // no such host
+        REQUIRE(coordinator.set_layers(0, { "planner/corridor" }));
+        CHECK(the_host->last_layers == std::vector<std::string>{ "planner/corridor" });
+        auto answered = first_of<layers_answered>(coordinator.update(t0));
+        REQUIRE(answered);
+        CHECK(answered->host == "host-a");
+        CHECK(answered->ok);
+        CHECK(answered->known == std::vector<std::string>{ "planner/corridor", "planner/candidates" });
+
+        // Turned on while the World loads: the host's load sends them
+        REQUIRE(coordinator.load(scripted_run({ "host-a" }), t0));
+        REQUIRE(coordinator.set_layers(0, { "perception/clusters" }));
+        CHECK(first_of<load_finished>(coordinator.update(t0)));
+        REQUIRE(the_host->last_load);
+        CHECK(the_host->last_load->enabled_layers == std::vector<std::string>{ "perception/clusters" });
+
+        // A failed query
+        the_host->layers_error = avis::error{ .message = "no queryable" };
+        REQUIRE(coordinator.set_layers(0, {}));
+        answered = first_of<layers_answered>(coordinator.update(t0));
+        REQUIRE(answered);
+        CHECK_FALSE(answered->ok);
+        CHECK(answered->message == "no queryable");
     }
 
     SECTION("a load reply without a host's entry fails the load")
