@@ -8,8 +8,10 @@
 //   new ones arrive.
 // - log_filter_model filters it by level, logger and text for the panel.
 //
-// Faults (error and critical) are flagged for highlighting. The Driver's logs join in Part B (02 §5.9) through
-// append().
+// Faults (error and critical) are flagged for highlighting. The World's and hosts' records (02 §5.12) join through
+// append(), tagged by their source and step (12.22): the timeline's markers filter the panel to a step across sources.
+
+#include "simulation/remote_logs.h"
 
 #include "avis/log.h"
 
@@ -37,6 +39,8 @@ namespace avis::workbench::ui
         QString logger;
         QString thread; // the thread's name, or its id
         QString message;
+        QString source; // empty for the Workbench's own, else "world" or the host's id
+        qint64 step = -1; // the simulation step it was logged in; -1 for none
 
         // Highlighted in the panel
         bool fault() const noexcept
@@ -44,6 +48,9 @@ namespace avis::workbench::ui
             return level == log_level::error || level == log_level::critical;
         }
     };
+
+    // A World's or host's record as the panel shows it
+    log_record to_log_record(const simulation::remote_log& log);
 
     class log_sink final : public spdlog::sinks::base_sink<std::mutex>
     {
@@ -85,6 +92,8 @@ namespace avis::workbench::ui
             thread_role,
             message_role,
             fault_role, // error or critical
+            source_role, // "" for the Workbench's own, else "world" or the host's id
+            step_role, // the simulation step, -1 for none
         };
 
         static constexpr std::size_t default_capacity = 10'000;
@@ -153,6 +162,8 @@ namespace avis::workbench::ui
         Q_PROPERTY(QString logger READ logger WRITE set_logger NOTIFY filter_changed)
         // Records whose message contains it, ignoring case
         Q_PROPERTY(QString text READ text WRITE set_text NOTIFY filter_changed)
+        // The records of one simulation step, from every source (a timeline marker's); -1 for every record
+        Q_PROPERTY(qint64 step READ step WRITE set_step NOTIFY filter_changed)
 
     public:
         explicit log_filter_model(QObject* parent = nullptr);
@@ -178,6 +189,13 @@ namespace avis::workbench::ui
 
         void set_text(const QString& text);
 
+        qint64 step() const noexcept
+        {
+            return step_;
+        }
+
+        void set_step(qint64 step);
+
     Q_SIGNALS:
         void filter_changed();
 
@@ -188,6 +206,7 @@ namespace avis::workbench::ui
         int minimum_level_ = static_cast<int>(log_level::trace);
         QString logger_;
         QString text_;
+        qint64 step_ = -1;
     };
 } // namespace avis::workbench::ui
 

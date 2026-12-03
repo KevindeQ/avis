@@ -111,6 +111,9 @@ workbench_root::workbench_root(
     scene_tree_{ [this](avis::workbench::simulation::simulation_command command) { post(std::move(command)); },
                  [this](const avis::scene::entity_category category)
                  { return view_.trails(static_cast<int>(category)); } },
+    history_{ static_cast<std::size_t>(settings_.configuration().inspection.signal_history_limit) },
+    timeline_{ history_ },
+    plots_{ history_ },
     connections_{ { .refresh =
                         [this]()
                     {
@@ -189,9 +192,85 @@ workbench_root::workbench_root(
         &simulation_status_,
         [this]()
         {
-            simulation_status_.set_status(simulation_updates_.status());
-            inspector_.set_time(simulation_updates_.status().time);
-            show_failure(simulation_updates_.status().failure);
+            const avis::workbench::simulation::simulation_status& status = simulation_updates_.status();
+            simulation_status_.set_status(status);
+            inspector_.set_time(status.time);
+            show_failure(status.failure);
+            const qint64 current = status.local ? -1 : static_cast<qint64>(status.step);
+            timeline_.set_current_step(current);
+            plots_.set_current_step(current);
+        });
+
+    // The run history (12.22): the timeline and the plots read it, the logs get the World's and hosts' records
+    QObject::connect(
+        &simulation_updates_,
+        &avis::workbench::ui::simulation_bridge::history_start_received,
+        this,
+        [this](const avis::workbench::simulation::history_start& start)
+        {
+            history_.clear(start.delta_time);
+            timeline_.reset();
+            plots_.started(start.plots);
+            log_filter_.set_step(-1);
+        });
+    QObject::connect(
+        &simulation_updates_,
+        &avis::workbench::ui::simulation_bridge::history_step_received,
+        this,
+        [this](const avis::workbench::simulation::history_step& step)
+        {
+            history_.append(step);
+            timeline_.appended(step.markers.size());
+            plots_.appended();
+        });
+    QObject::connect(
+        &simulation_updates_,
+        &avis::workbench::ui::simulation_bridge::history_marker_received,
+        this,
+        [this](const avis::workbench::simulation::history_marker& marker)
+        {
+            const bool at_end =
+                history_.markers().empty() || history_.markers().back().marker.step <= marker.marker.step;
+            history_.add_marker(marker);
+            if (at_end)
+            {
+                timeline_.appended(1);
+            }
+            else
+            {
+                timeline_.reset();
+            }
+        });
+    QObject::connect(
+        &simulation_updates_,
+        &avis::workbench::ui::simulation_bridge::remote_logs_received,
+        &log_,
+        [this](const std::vector<avis::workbench::simulation::remote_log>& logs)
+        {
+            std::vector<avis::workbench::ui::log_record> records;
+            records.reserve(logs.size());
+            for (const avis::workbench::simulation::remote_log& log : logs)
+            {
+                records.push_back(avis::workbench::ui::to_log_record(log));
+            }
+            log_.append(std::move(records));
+        });
+
+    // A click on a marker (12 §11.4): its entity selected, the log filtered to its step
+    timeline_.set_pause_on(pause_on());
+    QObject::connect(
+        this, &workbench_root::pause_on_changed, &timeline_, [this]() { timeline_.set_pause_on(pause_on()); });
+    QObject::connect(
+        &timeline_,
+        &avis::workbench::ui::timeline_model::marker_activated,
+        this,
+        [this](const qint64 step, const quint64 entity)
+        {
+            log_filter_.set_step(step);
+            if (entity != 0)
+            {
+                selection_.select(entity);
+            }
         });
 
     // The scene tree and the inspector (12.14), and the statistics overlay

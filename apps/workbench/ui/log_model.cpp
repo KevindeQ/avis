@@ -2,6 +2,7 @@
 
 #include <QMetaObject>
 
+#include <algorithm>
 #include <chrono>
 #include <iterator>
 #include <string>
@@ -59,6 +60,21 @@ namespace avis::workbench::ui
             return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
         }
     } // namespace
+
+    log_record to_log_record(const simulation::remote_log& log)
+    {
+        // The protocol's levels are avis::log_level's without `off`, in the same order (02 §5.12)
+        const auto level =
+            static_cast<log_level>(std::min(static_cast<int>(log.record.level), static_cast<int>(log_level::critical)));
+        return {
+            .time = QDateTime::fromMSecsSinceEpoch(log.record.timestamp_ns / 1'000'000),
+            .level = level,
+            .logger = QString::fromStdString(log.record.logger),
+            .message = QString::fromStdString(log.record.message),
+            .source = QString::fromStdString(log.source),
+            .step = log.record.has_step() ? static_cast<qint64>(log.record.step_index) : -1,
+        };
+    }
 
     // ---- log_sink ----
 
@@ -229,6 +245,10 @@ namespace avis::workbench::ui
             return record.thread;
         case fault_role:
             return record.fault();
+        case source_role:
+            return record.source;
+        case step_role:
+            return record.step;
         default:
             return {};
         }
@@ -239,7 +259,7 @@ namespace avis::workbench::ui
         return {
             { time_role, "time" },     { level_role, "level" },   { level_name_role, "levelName" },
             { logger_role, "logger" }, { thread_role, "thread" }, { message_role, "message" },
-            { fault_role, "fault" },
+            { fault_role, "fault" },   { source_role, "source" }, { step_role, "step" },
         };
     }
 
@@ -283,10 +303,27 @@ namespace avis::workbench::ui
         Q_EMIT filter_changed();
     }
 
+    void log_filter_model::set_step(const qint64 step)
+    {
+        const qint64 next = std::max<qint64>(step, -1);
+        if (next == step_)
+        {
+            return;
+        }
+        beginFilterChange();
+        step_ = next;
+        endFilterChange(Direction::Rows);
+        Q_EMIT filter_changed();
+    }
+
     bool log_filter_model::filterAcceptsRow(const int source_row, const QModelIndex& source_parent) const
     {
         const QModelIndex index = sourceModel()->index(source_row, 0, source_parent);
         if (index.data(log_model::level_role).toInt() < minimum_level_)
+        {
+            return false;
+        }
+        if (step_ >= 0 && index.data(log_model::step_role).toLongLong() != step_)
         {
             return false;
         }

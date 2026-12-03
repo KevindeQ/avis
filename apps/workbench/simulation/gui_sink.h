@@ -7,6 +7,8 @@
 
 #include "representation/scene_representation.h"
 #include "simulation/lockstep_status.h"
+#include "simulation/remote_logs.h"
+#include "simulation/run_history.h"
 
 #include "avis/scene/bounds.h"
 #include "avis/scene/reflection.h"
@@ -101,6 +103,15 @@ namespace avis::workbench::simulation
 
         // The clock's status, at startup and whenever it changes (a step, a state change)
         virtual void status_changed(const simulation_status& status) = 0;
+
+        // The run history (12 §11.3, §11.4), which the GUI keeps: a run started (the history starts over), a step
+        // committed, a marker outside a step (a host_fault with its failure). Sinks that don't keep one ignore them.
+        virtual void history_started(const history_start& /*start*/) {}
+        virtual void history_appended(history_step /*step*/) {}
+        virtual void history_marker_added(history_marker /*marker*/) {}
+
+        // The World's and hosts' log records since the last call (02 §5.12), oldest first. Never empty.
+        virtual void logs_received(std::vector<remote_log> /*logs*/) {}
 
     protected:
         gui_sink() = default;

@@ -483,6 +483,16 @@ TEST_CASE("inspection.pause_on lists marker kinds and model events", "[workbench
     check_rejected("inspection: { pause_on: [no_such_marker] }", "inspection.pause_on");
 }
 
+TEST_CASE("inspection.signal_history_limit is at least 4", "[workbench][unit]")
+{
+    CHECK(parse("{}")->inspection.signal_history_limit == 1'000'000u);
+    const auto configuration = parse("inspection: { signal_history_limit: 5000 }");
+    REQUIRE(configuration.has_value());
+    CHECK(configuration->inspection.signal_history_limit == 5000u);
+    CHECK(parse(to_yaml_text(*configuration))->inspection == configuration->inspection);
+    check_rejected("inspection: { signal_history_limit: 3 }", "inspection.signal_history_limit");
+}
+
 TEST_CASE("a missing configuration file is written with the defaults", "[workbench][unit]")
 {
     const avis::tests::temporary_directory directory;

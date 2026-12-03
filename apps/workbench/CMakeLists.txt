@@ -47,12 +47,16 @@ qt_add_executable(AVIS_WORKBENCH
 	ui/screenshot_controller.h
 	ui/selection_model.cpp
 	ui/selection_model.h
+	ui/signal_plot_model.cpp
+	ui/signal_plot_model.h
 	ui/simulation_bridge.cpp
 	ui/simulation_bridge.h
 	ui/simulation_status_model.cpp
 	ui/simulation_status_model.h
 	ui/statistics_model.cpp
 	ui/statistics_model.h
+	ui/timeline_model.cpp
+	ui/timeline_model.h
 	ui/view_options.cpp
 	ui/view_options.h
 	ui/viewport_renderer.cpp
@@ -71,8 +75,10 @@ set(AVIS_WORKBENCH_QML_FILES
 	qml/RenderDebugPanel.qml
 	qml/SceneTree.qml
 	qml/ScreenshotDialog.qml
+	qml/SignalPlots.qml
 	qml/SimulationBar.qml
 	qml/StatisticsOverlay.qml
+	qml/Timeline.qml
 	qml/Toast.qml
 )
 foreach(qml_file IN LISTS AVIS_WORKBENCH_QML_FILES)

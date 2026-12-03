@@ -65,6 +65,7 @@ apps/workbench/
     scene_applier.{h,cpp}, streamed_entity_index.h  # a committed step's messages → the scene (08 §3.1)
     sensor_observer.{h,cpp}        # observed sensor keys: lidar into the 3D view, frames for camera panels; object boxes (§11.1)
     run_history.{h,cpp}            # signal values and markers of the run so far (§11.3, §11.4)
+    remote_logs.{h,cpp}            # the World's and hosts' log records, tagged by source (02 §5.12)
     run_file_model.{h,cpp}         # scenario, world setup and host setups: YAML load/save, validation, hashes (04)
     local_processes.{h,cpp}        # starting, watching and restarting a local World and Driver Host (§13)
   world_tiles/                     # tile cache and tile loading (§12)
@@ -670,11 +671,23 @@ Every entity a host creates may name a layer ([02 §6.2](02-communication.md#62-
 ### 11.3 Signal plots
 Every numeric property is a signal ([02 §6.5](02-communication.md#65-entity_properties)). The `run_history` keeps each signal's `(step, value)` pairs for the run so far, up to `inspection.signal_history_limit` values per signal (default 1 M, then the oldest half is decimated by 2). The Plots tab shows plots of chosen signals over simulation time, several per plot with their units, with the current step as a cursor; clicking a plot moves nothing (no rewinding) but shows the value at that step and its marker context. The World's and hosts' per-step timings are signals too (`timing.*`). The scenario's `visualization.plots` opens plots at start.
 
+> **As implemented** (task 12.22):
+> - **Where the history lives.** The simulation thread doesn't keep it. For each committed step it posts a `history_step` (the step's numeric properties and timings as samples, and its markers) to the GUI, which keeps the `run_history` that the timeline and the plots read. A start posts `history_start` (the timestep, the scenario's plots), and the history starts over.
+> - **Signal names.** A property of a host's own vehicle is `<host>/<key>` (`host-a/control.steering`, as `visualization.plots` writes it). Any other entity's is `<source>/<entity name>/<key>`, with the id when it has no name. A timing is `timing.<process>.<phase>` (`timing.world.advance_wait`), in milliseconds. The history also maps an entity's property to its signal, for the inspector's *Plot* button, which numeric property rows show.
+> - **Decimation.** When a signal reaches the limit, every other value of its oldest half is dropped, so it holds ¾ of the limit again. A plot draws at most two points per pixel (the minimum and maximum under it), so spikes stay visible. A click rounds to the nearest step and shows each signal's last value at or before it, with that step's markers.
+> - **Plots.** A scenario with `visualization.plots` replaces the open plots when its run starts. A scenario without them keeps the plots that are open, including names the new run hasn't sent yet.
+
 ### 11.4 Timeline
 - A strip under the viewport with the markers of the run so far, by kind (contacts, leaving and entering the drivable area, `no_ground`, host faults and warnings, long steps, sensor `degraded`/`no_data`, `privileged_use`, model events), coloured per kind and source.
 - Clicking a marker shows what happened, when and in which host, selects the entity it concerns and filters the log to that step.
 - **Pause on marker**: *Simulation → Pause On* chooses the marker kinds (and model-event names) that pause the run as soon as they're committed ([03 §5.3](03-simulation-core.md#53-pause-on-marker)); defaults from `workbench.yaml`, overridden by the scenario's `visualization.pause_on`.
 - The Workbench adds its own markers: `host_fault` from `step_result`, and long steps (a step over `long_step_notice`).
+
+> **As implemented** (task 12.22):
+> - **The strip.** It sits between the viewport and the simulation bar (*View → Panels → Timeline*). Each source gets a lane: the World first, then the hosts in the order their first marker came, and the Workbench's own markers last. The colour is the marker's kind. Kinds in *Pause On* are drawn taller. The current step is a line across the strip.
+> - **Clicking a marker.** The text under the strip shows what happened, the marker's entity (if any) is selected, and the Log tab comes forward, filtered to that step for every source. A *step N ✕* button clears the filter.
+> - **Long steps.** A step counts as long when the time from sending it to its commit is over the run's `long_step_notice`. Its `long_step` marker (source `workbench`) goes to the controller with the step's other markers, so *Pause On* can pause on it.
+> - **Logs.** The World's and hosts' `log_record`s come from a best-effort subscriber per process (`remote_logs`, part of the run). Each record shows in the Log panel tagged `<source @step>`.
 
 ### 11.5 Iterating on a model
 The loop the Workbench makes short: watch → the run pauses on a marker, or the developer pauses → inspect → change a parameter, or rebuild the Driver Host → *Start* again from step 0 → the same marker pauses at the same step, because the run is deterministic ([03 §6](03-simulation-core.md#6-determinism-rules)).

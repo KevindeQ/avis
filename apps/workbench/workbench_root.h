@@ -16,9 +16,11 @@
 #include "ui/scene_tree_model.h"
 #include "ui/screenshot_controller.h"
 #include "ui/selection_model.h"
+#include "ui/signal_plot_model.h"
 #include "ui/simulation_bridge.h"
 #include "ui/simulation_status_model.h"
 #include "ui/statistics_model.h"
+#include "ui/timeline_model.h"
 #include "ui/view_options.h"
 
 #include "avis/error.h"
@@ -102,6 +104,9 @@ class workbench_root : public QObject
     // Simulation → Pause On (03 §5.3): the marker kinds that can pause a run, and the ones that do (workbench.yaml's
     // inspection.pause_on)
     Q_PROPERTY(QStringList markerKinds READ marker_kinds CONSTANT)
+    // The run history (12 §11.3, §11.4): the timeline strip's markers, and the Plots tab
+    Q_PROPERTY(QObject* timeline READ timeline CONSTANT)
+    Q_PROPERTY(QObject* plots READ plots CONSTANT)
     Q_PROPERTY(QStringList pauseOn READ pause_on NOTIFY pause_on_changed)
 
 public:
@@ -210,6 +215,16 @@ public:
     QObject* view() noexcept
     {
         return &view_;
+    }
+
+    QObject* timeline() noexcept
+    {
+        return &timeline_;
+    }
+
+    QObject* plots() noexcept
+    {
+        return &plots_;
     }
 
     QObject* log_records() noexcept
@@ -353,6 +368,11 @@ private:
     avis::workbench::ui::scene_tree_filter_model scene_tree_filter_;
     avis::workbench::ui::inspector_model inspector_;
     avis::workbench::ui::statistics_model statistics_;
+
+    // The run so far (12.22): the simulation thread posts each committed step; the timeline and the plots read it
+    avis::workbench::simulation::run_history history_;
+    avis::workbench::ui::timeline_model timeline_;
+    avis::workbench::ui::signal_plot_model plots_;
 
     // Owns the scene (12.6). Stopped first at shutdown (12 §3.4). Null when it couldn't start.
     std::unique_ptr<avis::workbench::simulation::simulation_thread> simulation_;

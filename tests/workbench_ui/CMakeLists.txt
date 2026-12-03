@@ -10,6 +10,7 @@ qt_add_executable(AVIS_WORKBENCH_UI_TESTS
 	test_qt_interop.cpp
 	test_error_presentation.cpp
 	test_render_debug_model.cpp
+	test_run_history_models.cpp
 	test_screenshot_controller.cpp
 	test_selection_model.cpp
 	test_viewport_renderer.cpp
@@ -50,6 +51,10 @@ qt_add_executable(AVIS_WORKBENCH_UI_TESTS
 	${AVIS_SRC_DIR}/apps/workbench/ui/screenshot_controller.h
 	${AVIS_SRC_DIR}/apps/workbench/ui/selection_model.cpp
 	${AVIS_SRC_DIR}/apps/workbench/ui/selection_model.h
+	${AVIS_SRC_DIR}/apps/workbench/ui/signal_plot_model.cpp
+	${AVIS_SRC_DIR}/apps/workbench/ui/signal_plot_model.h
+	${AVIS_SRC_DIR}/apps/workbench/ui/timeline_model.cpp
+	${AVIS_SRC_DIR}/apps/workbench/ui/timeline_model.h
 )
 
 # The Workbench's readers (the configuration the store writes, the shader loading step the error reporter names) are

@@ -3,7 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // The Log panel (12 §6): the last 10,000 records of every logger, with a level filter, a logger filter and a text
-// search. Faults (error, critical) are highlighted. The list follows new records while it's scrolled to the end.
+// search. Faults (error, critical) are highlighted. The list follows new records while it's scrolled to the end. The
+// World's and hosts' records carry their source and step (12 §11.4); a timeline marker filters to its step.
 Pane {
     id: panel
 
@@ -43,6 +44,16 @@ Pane {
                 placeholderText: "Search the messages"
                 selectByMouse: true
                 onTextChanged: panel.filter.text = text
+            }
+
+            // The step a timeline marker chose, across sources
+            Button {
+                visible: panel.filter.step >= 0
+                text: "step " + panel.filter.step + " ✕"
+                onClicked: panel.filter.step = -1
+                ToolTip.visible: hovered
+                ToolTip.delay: 500
+                ToolTip.text: "Only the records of this step; click to show all"
             }
 
             Label {
@@ -100,6 +111,8 @@ Pane {
                 required property string thread
                 required property string message
                 required property bool fault
+                required property string source
+                required property real step
 
                 width: ListView.view.width
                 implicitHeight: line.implicitHeight + 2
@@ -116,7 +129,9 @@ Pane {
                     font.family: "Consolas"
                     textFormat: Text.PlainText
                     elide: Text.ElideRight
-                    text: row.time + "  " + row.levelName.padEnd(8) + " [" + row.logger + "] " + row.message
+                    text: row.time + "  " + row.levelName.padEnd(8)
+                          + (row.source !== "" ? " <" + row.source + (row.step >= 0 ? " @" + row.step : "") + ">" : "")
+                          + " [" + row.logger + "] " + row.message
                     font.bold: row.fault
 
                     HoverHandler {

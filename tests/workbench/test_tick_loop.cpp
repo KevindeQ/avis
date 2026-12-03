@@ -65,7 +65,34 @@ namespace
             last = status;
         }
 
+        void history_started(const simulation::history_start& start) override
+        {
+            starts.push_back(start);
+            steps.clear();
+            markers.clear();
+        }
+
+        void history_appended(simulation::history_step step) override
+        {
+            steps.push_back(std::move(step));
+        }
+
+        void history_marker_added(simulation::history_marker marker) override
+        {
+            markers.push_back(std::move(marker));
+        }
+
+        void logs_received(std::vector<simulation::remote_log> received) override
+        {
+            logs.insert(logs.end(), received.begin(), received.end());
+        }
+
         simulation::simulation_status last;
+        // The run history as posted: starts, then the steps and the markers outside steps since the last start
+        std::vector<simulation::history_start> starts;
+        std::vector<simulation::history_step> steps;
+        std::vector<simulation::history_marker> markers;
+        std::vector<simulation::remote_log> logs;
     };
 
     // What every run of a provider does
@@ -79,6 +106,9 @@ namespace
         std::map<step_index, lockstep_failure> failures; // the first send of the step fails
         std::map<step_index, std::vector<protocol::timeline_event_kind>> events;
         std::optional<avis::simulation::pause_set> pause_on;
+        bool timings = false; // each result carries the World's and host-a's timings
+        std::vector<std::vector<std::string>> plots; // visualization.plots
+        std::vector<simulation::remote_log> logs; // given by the first take_logs
     };
 
     class fake_run final : public simulation::lockstep_run
@@ -99,6 +129,16 @@ namespace
         std::unordered_map<std::uint64_t, std::filesystem::path> mesh_files() const override
         {
             return {};
+        }
+
+        std::vector<std::vector<std::string>> plots() const override
+        {
+            return plan_.plots;
+        }
+
+        std::vector<simulation::remote_log> take_logs() override
+        {
+            return std::exchange(logs_left_, {});
         }
 
         avis::result<void> load(const clock::time_point now) override
@@ -151,11 +191,15 @@ namespace
                 }
                 else
                 {
-                    events.emplace_back(
-                        simulation::step_completed{ .result = { .step_index = k,
-                                                                .status = k + 1 == plan_.step_count ?
-                                                                              world::step_status::end_of_data :
-                                                                              world::step_status::ok } });
+                    world::step_result result{ .step_index = k,
+                                               .status = k + 1 == plan_.step_count ? world::step_status::end_of_data :
+                                                                                     world::step_status::ok };
+                    if (plan_.timings)
+                    {
+                        result.timings = { { .process = "", .phases = { { "advance_wait", 1500 } } },
+                                           { .process = "host-a", .phases = { { "advance", 700 + k } } } };
+                    }
+                    events.emplace_back(simulation::step_completed{ .result = std::move(result) });
                 }
             }
             return events;
@@ -228,6 +272,7 @@ namespace
     private:
         const script& plan_;
         std::map<step_index, lockstep_failure> failures_left_ = plan_.failures;
+        std::vector<simulation::remote_log> logs_left_ = plan_.logs;
         std::optional<clock::time_point> load_due_;
         std::optional<std::pair<step_index, clock::time_point>> flight_;
     };
@@ -552,4 +597,79 @@ TEST_CASE("tick loop: Start without a run source is refused, on the banner", "[w
     REQUIRE(fixture.status().failure);
     CHECK_FALSE(fixture.status().failure->failure);
     CHECK(fixture.status().failure->message.contains("open a run"));
+}
+
+TEST_CASE("tick loop: each committed step goes to the run history with its timings and markers", "[workbench][unit]")
+{
+    loop_fixture fixture;
+    fixture.provider.plan.timings = true;
+    fixture.provider.plan.plots = { { "host-a/control.steering" } };
+    fixture.provider.plan.events = { { 3, { protocol::timeline_event_kind::contact_start } } };
+    fixture.provider.plan.slow = { { 5, 2500ms } }; // over the default long_step_notice of 2 s
+    fixture.provider.plan.failures = { { 8, lockstep_failure::host_fault } };
+    fixture.provider.plan.logs = { { .source = "host-a", .record = { .message = "hello", .step_index = 2 } } };
+    fixture.start();
+
+    // The start, with the timestep and the scenario's plots
+    REQUIRE(fixture.sink.starts.size() == 1);
+    CHECK(fixture.sink.starts[0].delta_time == delta_time);
+    CHECK(fixture.sink.starts[0].plots == std::vector<std::vector<std::string>>{ { "host-a/control.steering" } });
+
+    fixture.run_for(5s);
+    REQUIRE(fixture.status().state == clock_state::paused); // the fault at step 8
+    REQUIRE(fixture.sink.steps.size() == 8); // steps 0–7
+
+    // A step each, in order, with the timings as signals in milliseconds
+    for (std::size_t k = 0; k < fixture.sink.steps.size(); ++k)
+    {
+        const simulation::history_step& step = fixture.sink.steps[k];
+        CHECK(step.step == k);
+        REQUIRE(step.samples.size() == 2);
+        CHECK(step.samples[0].signal == "timing.world.advance_wait");
+        CHECK(step.samples[0].value == Catch::Approx(1.5));
+        CHECK(step.samples[0].unit == "ms");
+        CHECK(step.samples[1].signal == "timing.host-a.advance");
+        CHECK(step.samples[1].value == Catch::Approx((700.0 + static_cast<double>(k)) / 1000.0));
+    }
+
+    // The timeline event with its source, and the long step as the Workbench's own
+    REQUIRE(fixture.sink.steps[3].markers.size() == 1);
+    CHECK(fixture.sink.steps[3].markers[0].marker.kind == marker_kind::contact_start);
+    CHECK(fixture.sink.steps[3].markers[0].source == "world");
+    REQUIRE(fixture.sink.steps[5].markers.size() == 1);
+    CHECK(fixture.sink.steps[5].markers[0].marker.kind == marker_kind::long_step);
+    CHECK(fixture.sink.steps[5].markers[0].source == "workbench");
+    CHECK(fixture.sink.steps[5].markers[0].marker.message == "step 5 took 2.5 s");
+    CHECK(fixture.sink.steps[4].markers.empty());
+
+    // The fault's marker comes outside a step
+    REQUIRE(fixture.sink.markers.size() == 1);
+    CHECK(fixture.sink.markers[0].marker.kind == marker_kind::host_fault);
+    CHECK(fixture.sink.markers[0].marker.step == 8);
+    CHECK(fixture.sink.markers[0].source == "host-a");
+
+    // The logs as they came
+    REQUIRE(fixture.sink.logs.size() == 1);
+    CHECK(fixture.sink.logs[0].source == "host-a");
+    CHECK(fixture.sink.logs[0].record.step_index == 2);
+
+    // Reload: a new history
+    fixture.handle(simulation::reload_run{});
+    fixture.run_for(10ms);
+    CHECK(fixture.sink.starts.size() == 2);
+    CHECK(fixture.sink.markers.empty());
+    CHECK(fixture.sink.steps.size() <= 1);
+}
+
+TEST_CASE("tick loop: a long step pauses when long_step is in the pause set", "[workbench][unit]")
+{
+    avis::simulation::pause_set pauses;
+    pauses.add(marker_kind::long_step);
+    loop_fixture fixture{ pauses };
+    fixture.provider.plan.slow = { { 4, 2100ms } };
+    fixture.start();
+    fixture.run_for(4s);
+    CHECK(fixture.status().state == clock_state::paused);
+    CHECK(fixture.status().step == 4);
+    CHECK(fixture.status().paused_by.starts_with("long_step at step 4"));
 }

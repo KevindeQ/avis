@@ -93,6 +93,7 @@ Pane {
                 required property string value
                 required property string unit
                 required property bool group
+                required property string signal
 
                 // The names' column, at least 90 px
                 readonly property real nameWidth: Math.max(90, tree_view.width * 0.4)
@@ -152,6 +153,21 @@ Pane {
                         visible: entry.unit !== ""
                         text: entry.unit
                         opacity: 0.6
+                    }
+
+                    // A numeric property is a signal (12 §11.3): plot it over the run so far
+                    ToolButton {
+                        visible: entry.signal !== ""
+                        text: "Plot"
+                        font.pixelSize: 11
+                        implicitHeight: 20
+                        padding: 2
+                        enabled: WorkbenchRoot.plots.signalNames.length > 0
+                        onClicked: WorkbenchRoot.plots.plotProperty(WorkbenchRoot.inspector.entityId, entry.signal)
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 500
+                        ToolTip.text: enabled ? "Plot " + entry.signal + " in the Plots tab"
+                                              : "Plots come with a run"
                     }
                 }
             }

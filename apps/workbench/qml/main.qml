@@ -68,6 +68,7 @@ ApplicationWindow {
         property bool sceneTree: true
         property bool inspector: true
         property bool simulationBar: true
+        property bool timeline: true
         property bool bottomPanel: true
         property int bottomTab: 0
         property bool statisticsOverlay: false
@@ -272,6 +273,12 @@ ApplicationWindow {
                     onToggled: layout_settings.simulationBar = checked
                 }
                 Action {
+                    text: "Time&line"
+                    checkable: true
+                    checked: layout_settings.timeline
+                    onToggled: layout_settings.timeline = checked
+                }
+                Action {
                     text: "Bottom &Tabs"
                     checkable: true
                     checked: layout_settings.bottomPanel
@@ -404,7 +411,7 @@ ApplicationWindow {
                     } else {
                         checked = false
                         layout_settings.bottomPanel = true
-                        bottom_tabs.currentIndex = 1
+                        bottom_tabs.currentIndex = 2 // Render Debug
                     }
                 }
             }
@@ -619,6 +626,16 @@ ApplicationWindow {
                 }
             }
 
+            // The run's markers (12 §11.4); a click filters the Log tab to the marker's step
+            Timeline {
+                Layout.fillWidth: true
+                visible: layout_settings.timeline
+                onMarkerClicked: {
+                    layout_settings.bottomPanel = true
+                    bottom_tabs.currentIndex = 0
+                }
+            }
+
             SimulationBar {
                 Layout.fillWidth: true
                 visible: layout_settings.simulationBar
@@ -636,6 +653,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
 
                 TabButton { text: "Log" }
+                TabButton { text: "Plots" }
                 TabButton { text: "Render Debug" }
                 TabButton { text: "Driver" }
             }
@@ -647,12 +665,22 @@ ApplicationWindow {
 
                 LogPanel {}
 
+                SignalPlots {}
+
                 RenderDebugPanel {}
 
                 PanelPlaceholder {
                     text: "No Driver: the Workbench shows a local scene. The Driver's connection, plug-ins and timings come with Part B."
                 }
             }
+        }
+    }
+
+    Connections {
+        target: WorkbenchRoot.plots
+        function onPlot_requested(plot) {
+            layout_settings.bottomPanel = true
+            bottom_tabs.currentIndex = 1
         }
     }
 

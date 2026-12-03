@@ -236,6 +236,10 @@ namespace avis::workbench::simulation
             carry_out(controller_.update(now), now);
             processes_ = run_->statuses(now);
             long_step_ = run_->long_step_text(now);
+            if (std::vector<remote_log> logs = run_->take_logs(); !logs.empty())
+            {
+                sink_.logs_received(std::move(logs));
+            }
         }
 
         // One tick per call at most: a late loop skips ticks instead of catching up in a burst (03 §4.2)
@@ -812,6 +816,9 @@ namespace avis::workbench::simulation
         failure_.reset();
         faulted_between_steps_ = false;
         markers_.clear();
+        hosts_.clear();
+        step_sent_.reset();
+        sink_.history_started({ .delta_time = run_->delta_time(), .plots = run_->plots() });
         processes_ = run_->statuses(now);
         long_step_.clear();
         controller_.set_pause_set(avis::simulation::pause_set::resolve(configured_pauses_, run_->pause_on()));
@@ -871,6 +878,7 @@ namespace avis::workbench::simulation
             const network::protocol::world::step_request request{ .step_index = step.step,
                                                                   .simulation_time_ns = step.simulation_time.count(),
                                                                   .delta_time_ns = step.delta_time.count() };
+            step_sent_ = now;
             if (result<void> sent = run_->step(request, now); !sent)
             {
                 failure_ = run_failure{ .failure = lockstep_failure::request_failed,
@@ -944,6 +952,7 @@ namespace avis::workbench::simulation
                       .vehicle = finished.world->hosts[index].vehicle_entity });
             }
         }
+        hosts_ = description.hosts;
         applier_.begin_run(scene_, std::move(description));
         if (sensor_observer* observer = run_->observer())
         {
@@ -975,7 +984,7 @@ namespace avis::workbench::simulation
             static_cast<void>(run_->take(completed.result));
             return;
         }
-        const std::vector<avis::simulation::marker> markers = apply_result(completed.result);
+        const std::vector<avis::simulation::marker> markers = apply_result(completed.result, now);
         if (completed.result.status == network::protocol::world::step_status::end_of_data)
         {
             carry_out(controller_.end_of_data(k, now, markers), "end of data", now);
@@ -993,11 +1002,13 @@ namespace avis::workbench::simulation
         };
         if (failure.failure == lockstep_failure::host_fault)
         {
-            markers_.push_back(
-                { .kind = avis::simulation::marker_kind::host_fault,
-                  .host_id = failure.process,
-                  .message = failure.message,
-                  .step = failure.step.value_or(controller_.committed_step().value_or(0)) });
+            const avis::simulation::marker fault{ .kind = avis::simulation::marker_kind::host_fault,
+                                                  .host_id = failure.process,
+                                                  .message = failure.message,
+                                                  .step =
+                                                      failure.step.value_or(controller_.committed_step().value_or(0)) };
+            markers_.push_back(fault);
+            sink_.history_marker_added({ .marker = fault, .source = failure.process });
         }
         const avis::simulation::step_failure_kind kind = kind_of(failure.failure);
         if (failure.step && controller_.in_flight_step() == failure.step)
@@ -1021,8 +1032,32 @@ namespace avis::workbench::simulation
         }
     }
 
+    std::string simulation_loop::source_name(const std::size_t source) const
+    {
+        if (source == 0)
+        {
+            return "world";
+        }
+        return source <= hosts_.size() ? hosts_[source - 1].id : std::format("host-{}", source - 1);
+    }
+
+    std::string simulation_loop::signal_of(const committed_signal& signal) const
+    {
+        // A host's own vehicle reads "host-a/control.steering"; another entity by its name, or its id without one
+        const bool own_vehicle =
+            signal.source > 0 && signal.source <= hosts_.size() && hosts_[signal.source - 1].vehicle == signal.entity;
+        std::string entity_name;
+        if (!own_vehicle)
+        {
+            const std::optional<entity> found = applier_.index().find(scene_, signal.entity);
+            const identity* const named = found ? scene_.registry().try_get<identity>(*found) : nullptr;
+            entity_name = named != nullptr && !named->name.empty() ? named->name : std::to_string(signal.entity);
+        }
+        return signal_name(source_name(signal.source), entity_name, signal.key);
+    }
+
     std::vector<avis::simulation::marker>
-        simulation_loop::apply_result(const network::protocol::world::step_result& result)
+        simulation_loop::apply_result(const network::protocol::world::step_result& result, const clock::time_point now)
     {
         const avis::simulation::step_index k = result.step_index;
         const avis::simulation::simulation_duration time = avis::simulation::time_of_step(k, controller_.delta_time());
@@ -1057,14 +1092,55 @@ namespace avis::workbench::simulation
             observer->apply_objects(scene_, applied.objects);
         }
 
-        // 3: the markers (the signals go to the run history, 12.22)
+        // 3: the run history's signals and markers: the step's numeric properties, the timings, the timeline events
+        // and a long step
+        history_step history{ .step = k };
+        history.samples.reserve(applied.signals.size());
+        for (const committed_signal& signal : applied.signals)
+        {
+            history.samples.push_back(
+                { .signal = signal_of(signal),
+                  .value = signal.value,
+                  .unit = signal.unit,
+                  .entity = signal.entity,
+                  .key = signal.key });
+        }
+        for (const network::protocol::world::process_timings& process : result.timings)
+        {
+            for (const network::protocol::phase_timing& phase : process.phases)
+            {
+                history.samples.push_back(
+                    { .signal = timing_signal_name(process.process, phase.name),
+                      .value = static_cast<double>(phase.microseconds) / 1000.0,
+                      .unit = "ms" });
+            }
+        }
+
         std::vector<avis::simulation::marker> markers;
-        markers.reserve(applied.events.size());
+        markers.reserve(applied.events.size() + 1);
         for (const committed_event& event : applied.events)
         {
             markers.push_back(marker_of(event.event, k));
+            history.markers.push_back(
+                { .marker = markers.back(), .source = source_name(event.source), .entity = event.event.entity });
+        }
+        if (step_sent_ && controller_.in_flight_step() == k)
+        {
+            const clock::duration took = now - *step_sent_;
+            if (took > run_->long_step_notice())
+            {
+                markers.push_back(
+                    { .kind = avis::simulation::marker_kind::long_step,
+                      .message = std::format(
+                          "step {} took {:.1f} s",
+                          k,
+                          std::chrono::duration_cast<std::chrono::duration<double>>(took).count()),
+                      .step = k });
+                history.markers.push_back({ .marker = markers.back(), .source = "workbench" });
+            }
         }
         markers_.insert(markers_.end(), markers.begin(), markers.end());
+        sink_.history_appended(std::move(history));
 
         scene_.update_world_transforms();
         scene_.update_trails(time);

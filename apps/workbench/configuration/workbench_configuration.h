@@ -50,6 +50,8 @@ namespace avis::workbench::configuration
         // The marker kinds that pause a run (03 §5.3), and model events as "model_event:<name>"
         // (pause_set::from_strings); a scenario's visualization.pause_on replaces them
         std::vector<std::string> pause_on;
+        // The values the run history keeps per signal before decimating its oldest half (12 §11.3); at least 4
+        std::uint64_t signal_history_limit = 1'000'000;
 
         friend bool operator==(const inspection_settings&, const inspection_settings&) = default;
     };

@@ -44,7 +44,8 @@ namespace avis::workbench::simulation
             run->stream_.get(),
             lockstep_options{ .communication_timeout = run->settings_.communication_timeout,
                               .long_step_notice = run->settings_.long_step_notice,
-                              .wake = std::move(wake) });
+                              .wake = wake });
+        run->wake_ = std::move(wake);
         run->activity_.store(run->coordinator_.get(), std::memory_order_release);
 
         auto watches =
@@ -54,12 +55,20 @@ namespace avis::workbench::simulation
             return std::unexpected{ std::move(watches).error() };
         }
         run->watches_ = std::move(*watches);
+
+        auto logs = remote_logs::subscribe(session, run->settings_.session_id, world_id, host_ids, run->wake_);
+        if (!logs)
+        {
+            return std::unexpected{ std::move(logs).error() };
+        }
+        run->logs_ = std::move(*logs);
         return run;
     }
 
     network_run::~network_run()
     {
         // The handlers that reach the coordinator go before it does
+        logs_.reset();
         watches_.reset();
         activity_.store(nullptr, std::memory_order_release);
         stream_.reset();
@@ -104,5 +113,10 @@ namespace avis::workbench::simulation
     result<std::vector<stream_message>> network_run::take(const network::protocol::world::step_result& result)
     {
         return stream_->take(result);
+    }
+
+    std::vector<remote_log> network_run::take_logs()
+    {
+        return logs_ ? logs_->take() : std::vector<remote_log>{};
     }
 } // namespace avis::workbench::simulation

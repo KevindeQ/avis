@@ -38,6 +38,10 @@ namespace avis::workbench::ui
         void follow_target_changed(const simulation::follow_target& target) override;
         void stale_changed(std::vector<representation::stale_change> changes) override;
         void status_changed(const simulation::simulation_status& status) override;
+        void history_started(const simulation::history_start& start) override;
+        void history_appended(simulation::history_step step) override;
+        void history_marker_added(simulation::history_marker marker) override;
+        void logs_received(std::vector<simulation::remote_log> logs) override;
 
         // ---- GUI thread ----
 
@@ -85,6 +89,11 @@ namespace avis::workbench::ui
         void stale_changes_received(const std::vector<avis::workbench::representation::stale_change>& changes);
         void stale_updated();
         void status_updated();
+        // The run history and the World's and hosts' logs, as posted (12.22)
+        void history_start_received(const avis::workbench::simulation::history_start& start);
+        void history_step_received(const avis::workbench::simulation::history_step& step);
+        void history_marker_received(const avis::workbench::simulation::history_marker& marker);
+        void remote_logs_received(const std::vector<avis::workbench::simulation::remote_log>& logs);
 
     private:
         std::optional<scene::reflected_entity> selected_;

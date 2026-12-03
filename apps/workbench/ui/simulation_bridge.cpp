@@ -88,4 +88,27 @@ namespace avis::workbench::ui
             },
             Qt::QueuedConnection);
     }
+
+    void simulation_bridge::history_started(const simulation::history_start& start)
+    {
+        QMetaObject::invokeMethod(this, [this, start] { Q_EMIT history_start_received(start); }, Qt::QueuedConnection);
+    }
+
+    void simulation_bridge::history_appended(simulation::history_step step)
+    {
+        QMetaObject::invokeMethod(
+            this, [this, step = std::move(step)] { Q_EMIT history_step_received(step); }, Qt::QueuedConnection);
+    }
+
+    void simulation_bridge::history_marker_added(simulation::history_marker marker)
+    {
+        QMetaObject::invokeMethod(
+            this, [this, marker = std::move(marker)] { Q_EMIT history_marker_received(marker); }, Qt::QueuedConnection);
+    }
+
+    void simulation_bridge::logs_received(std::vector<simulation::remote_log> logs)
+    {
+        QMetaObject::invokeMethod(
+            this, [this, logs = std::move(logs)] { Q_EMIT remote_logs_received(logs); }, Qt::QueuedConnection);
+    }
 } // namespace avis::workbench::ui

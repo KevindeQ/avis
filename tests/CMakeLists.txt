@@ -270,6 +270,7 @@ target_sources(AVIS_TESTS
 		workbench/test_representation_shapes.cpp
 		workbench/test_scene_stream.cpp
 		workbench/test_sensor_observer.cpp
+		workbench/test_run_history.cpp
 		workbench/test_tick_loop.cpp
 		workbench/test_simulation_thread.cpp
 		workbench/test_workbench_configuration.cpp

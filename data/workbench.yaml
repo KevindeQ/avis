@@ -49,6 +49,7 @@ representation:
   stale: {enabled: false, after_seconds: 2.0, categories: [object]}
 inspection:
   pause_on: []
+  signal_history_limit: 1000000
 screenshots:
   folder: ""
   custom: {width: 3840, height: 2160}

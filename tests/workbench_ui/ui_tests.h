@@ -38,6 +38,9 @@ namespace avis::workbench_ui_tests
 
     // 12.18: ui::connection_model
     std::unique_ptr<QObject> make_connection_model_test();
+
+    // 12.22: ui::timeline_model, ui::signal_plot_model and the log's step filter
+    std::unique_ptr<QObject> make_run_history_models_test();
 } // namespace avis::workbench_ui_tests
 
 #endif

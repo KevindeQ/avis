@@ -10,6 +10,8 @@ add_library(AVIS_WORKBENCH_SIMULATION STATIC
 	lockstep_run.cpp
 	lockstep_status.cpp
 	lockstep_watches.cpp
+	remote_logs.cpp
+	run_history.cpp
 	scene_applier.cpp
 	scene_stream.cpp
 	sensor_observer.cpp

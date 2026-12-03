@@ -13,7 +13,11 @@
 // - Failures pause and fill the status's `failure` for the banner (12 §7): Retry Step after a failure, Reload Run and
 //   Stop. After a fault only Reload Run and Stop. A fault between steps (a peer lost) pauses the same way.
 // - Pause on marker: the committed timeline events become markers, checked against the pause set (the configured
-//   one, replaced by the scenario's pause_on, and Simulation → Pause On).
+//   one, replaced by the scenario's pause_on, and Simulation → Pause On). A step that took longer than the run's
+//   long_step_notice from send to commit adds a long_step marker.
+// - The run history (12.22): each committed step's signals (numeric properties, timings) and markers go to the GUI
+//   (gui_sink::history_appended), which keeps the history; a start begins a new one. The World's and hosts' log records
+//   go to the GUI as they come.
 // - The virtual clock (03 §2) is bound on this thread: set_committed(t_k) at each commit, reset at each start.
 //
 // Two parts:
@@ -146,7 +150,8 @@ namespace avis::workbench::simulation
             return controller_;
         }
 
-        // The run's markers so far, the Workbench's own host_fault included (the run history takes them, 12.22)
+        // The run's markers so far, the Workbench's own host_fault and long_step included (also posted to the run
+        // history)
         const std::vector<avis::simulation::marker>& markers() const noexcept
         {
             return markers_;
@@ -202,8 +207,13 @@ namespace avis::workbench::simulation
         void completed(step_completed& completed, clock::time_point now);
         void failed(const step_failed& failure, clock::time_point now);
 
-        // 03 §4.3 steps 1–3 for a step, before the controller hears of the commit; its markers
-        std::vector<avis::simulation::marker> apply_result(const network::protocol::world::step_result& result);
+        // 03 §4.3 steps 1–3 for a step, before the controller hears of the commit, and its run history; its markers
+        std::vector<avis::simulation::marker>
+            apply_result(const network::protocol::world::step_result& result, clock::time_point now);
+
+        // The run history's names: "world" or the host's id for a stream source, and a property's signal
+        std::string source_name(std::size_t source) const;
+        std::string signal_of(const committed_signal& signal) const;
 
         // Steps 4–6 after the controller's commit: the step fields, the anchor, the publish
         void publish_step(avis::simulation::step_index k, const avis::simulation::time_anchor& anchor);
@@ -289,6 +299,8 @@ namespace avis::workbench::simulation
         std::optional<run_failure> failure_;
         bool faulted_between_steps_ = false; // a peer lost with no step in flight: only reload or stop
         std::vector<avis::simulation::marker> markers_;
+        std::vector<run_host> hosts_; // from the World's load reply
+        std::optional<clock::time_point> step_sent_; // when the step in flight was sent: long steps
         std::vector<process_state> processes_;
         std::string long_step_;
     };

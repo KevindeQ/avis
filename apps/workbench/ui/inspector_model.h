@@ -51,7 +51,8 @@ namespace avis::workbench::ui
             name_role = Qt::UserRole + 1,
             value_role, // empty for a group
             unit_role,
-            group_role // true for a section or a property group, which has rows under it
+            group_role, // true for a section or a property group, which has rows under it
+            signal_role // a numeric property's full key ("control.steering"), which can be plotted; empty otherwise
         };
 
         explicit inspector_model(QObject* parent = nullptr);
@@ -109,6 +110,7 @@ namespace avis::workbench::ui
             QString name;
             QString value;
             QString unit;
+            QString signal; // a numeric property's key
             bool group = false;
             std::optional<scene::components::update_time> stamp; // an update row: its value follows the time
             bool stamp_row = false;

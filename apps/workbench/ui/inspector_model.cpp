@@ -233,6 +233,8 @@ namespace avis::workbench::ui
             return entry->unit;
         case group_role:
             return entry->group;
+        case signal_role:
+            return entry->signal;
         default:
             return {};
         }
@@ -242,7 +244,7 @@ namespace avis::workbench::ui
     {
         return {
             { Qt::DisplayRole, "display" }, { name_role, "name" },   { value_role, "value" },
-            { unit_role, "unit" },          { group_role, "group" },
+            { unit_role, "unit" },          { group_role, "group" }, { signal_role, "signal" },
         };
     }
 
@@ -334,6 +336,9 @@ namespace avis::workbench::ui
                 item& row = found != parent->children.end() ? **found : add_value(*parent, parts.back(), {}, {});
                 row.value = format_field(as_field(entry.value)); // a repeated key: the last one
                 row.unit = QString::fromStdString(entry.unit);
+                const bool numeric =
+                    std::holds_alternative<std::int64_t>(entry.value) || std::holds_alternative<double>(entry.value);
+                row.signal = numeric ? QString::fromStdString(entry.key) : QString{};
             }
         }
 
@@ -405,12 +410,15 @@ namespace avis::workbench::ui
             {
                 item& kept = *current.children[row];
                 const QModelIndex kept_index = createIndex(static_cast<int>(row), 0, &kept);
-                if (kept.name != incoming.name || kept.value != incoming.value || kept.unit != incoming.unit)
+                if (kept.name != incoming.name || kept.value != incoming.value || kept.unit != incoming.unit ||
+                    kept.signal != incoming.signal)
                 {
                     kept.name = incoming.name;
                     kept.value = incoming.value;
                     kept.unit = incoming.unit;
-                    Q_EMIT dataChanged(kept_index, kept_index, { Qt::DisplayRole, name_role, value_role, unit_role });
+                    kept.signal = incoming.signal;
+                    Q_EMIT dataChanged(
+                        kept_index, kept_index, { Qt::DisplayRole, name_role, value_role, unit_role, signal_role });
                 }
                 kept.stamp = incoming.stamp;
                 merge(kept, incoming, kept_index);

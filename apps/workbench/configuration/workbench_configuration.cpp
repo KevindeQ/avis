@@ -168,6 +168,11 @@ namespace avis::workbench::configuration
                 }
                 settings.pause_on = std::move(*entries);
             }
+            inspection.read("signal_history_limit", settings.signal_history_limit);
+            inspection.check(
+                "signal_history_limit",
+                settings.signal_history_limit >= 4,
+                std::format("expected at least 4, got {}", settings.signal_history_limit));
             if (auto failure = inspection.take_failure())
             {
                 return std::unexpected{ std::move(*failure) };
@@ -327,6 +332,7 @@ namespace avis::workbench::configuration
                 pause_on.push_back(scalar(entry));
             }
             inspection["pause_on"] = pause_on;
+            inspection["signal_history_limit"] = scalar(settings.signal_history_limit);
             return inspection;
         }
 

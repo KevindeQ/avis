@@ -15,6 +15,7 @@
 
 #include "simulation/lockstep_coordinator.h"
 #include "simulation/lockstep_watches.h"
+#include "simulation/remote_logs.h"
 #include "simulation/scene_applier.h"
 #include "simulation/scene_stream.h"
 #include "simulation/sensor_observer.h"
@@ -70,6 +71,24 @@ namespace avis::workbench::simulation
         // The lidars and objects the 3D view shows (12.20); null when there's nothing to observe
         virtual sensor_observer* observer() noexcept = 0;
 
+        // The plots the scenario opens at start (visualization.plots, 12 §11.3): signal names per plot
+        virtual std::vector<std::vector<std::string>> plots() const
+        {
+            return {};
+        }
+
+        // A step taking longer than this gets a long_step marker (12 §11.4)
+        virtual std::chrono::milliseconds long_step_notice() const
+        {
+            return std::chrono::milliseconds{ 2000 };
+        }
+
+        // The World's and hosts' log records since the last call (02 §5.12)
+        virtual std::vector<remote_log> take_logs()
+        {
+            return {};
+        }
+
     protected:
         lockstep_run() = default;
         lockstep_run(const lockstep_run&) = default;
@@ -98,6 +117,7 @@ namespace avis::workbench::simulation
         run_request request; // what the scenario loads
         avis::simulation::simulation_duration delta_time = avis::simulation::default_delta_time;
         std::optional<avis::simulation::pause_set> pause_on;
+        std::vector<std::vector<std::string>> plots; // visualization.plots
         std::unordered_map<std::uint64_t, std::filesystem::path> mesh_files;
         std::chrono::milliseconds communication_timeout{ 5000 }; // workbench.yaml → lockstep
         std::chrono::milliseconds long_step_notice{ 2000 };
@@ -141,10 +161,23 @@ namespace avis::workbench::simulation
             return observer_.get();
         }
 
+        std::vector<std::vector<std::string>> plots() const override
+        {
+            return settings_.plots;
+        }
+
+        std::chrono::milliseconds long_step_notice() const override
+        {
+            return settings_.long_step_notice;
+        }
+
+        std::vector<remote_log> take_logs() override;
+
     private:
         explicit network_run(network_run_settings settings) : settings_{ std::move(settings) } {}
 
         network_run_settings settings_;
+        std::function<void()> wake_;
         // The subscribers' activity goes to the coordinator once it's there
         std::atomic<lockstep_coordinator*> activity_{ nullptr };
         // Destroyed bottom up: the watches and the subscribers call the coordinator, so they go first; the stream holds
@@ -153,6 +186,7 @@ namespace avis::workbench::simulation
         std::unique_ptr<sensor_observer> observer_;
         std::unique_ptr<scene_stream> stream_;
         std::unique_ptr<lockstep_watches> watches_;
+        std::unique_ptr<remote_logs> logs_;
     };
 } // namespace avis::workbench::simulation
 
