@@ -155,6 +155,12 @@ flowchart LR
   - **The stepper's own share is about 13 s of the 50 s.** That is the time between a commit and the next request, about 2 ms per step: applying the commit and decoding the lidar sample.
   - On the synthetic run (601 steps, VLP-16), Release gives 190–260 steps/s, with the same 16 ms stalls.
 
+  *As implemented — the stalls (after the baseline):* they were Zenoh's message batching. A message that doesn't fill a batch waits up to Zenoh's batching time limit (1 ms) for more. On Windows that wait rounds up to the timer tick, about 15.6 ms. The lockstep has one small message in flight at a time (a step request, a reply, a step result), so roughly one step in six waited a whole tick. The network library now turns batching off in every session (`transport/link/tx/queue/batching/enabled: false`, in `zenoh_configuration.cpp`); `zenoh.extra_json5` can turn it back on. Large samples are cut into full fragments either way. With batching off:
+  - KITTI-360 in Release: 196 steps/s with shared memory on and 185 with it off, against about 120 before. The drive takes about 32 s instead of 50 s. Per step, the stepper's request to commit takes 1.25 ms median, 4.3 ms p95 (17.2 ms before). The World's advance wait is 0.32 ms p95 (8.2 ms before), and its observe wait 1.8 ms p95 (12.8 ms before) and 8 ms at most (75 ms before).
+  - Synthetic in Release, shared memory off: 1181 steps/s against 278 measured the same day; p95 step 1.5 ms against 15.7 ms.
+
+  What is left of the drive's 32 s: about 7 s of synchronous tile loads, about 13 s of the stepper's own work between a commit and the next request, and about 12 s in the processes' phases and the messages between them. The determinism tests' runs still hash identically.
+
 *As implemented — tests:* `system_determinism_synthetic` with its shared-memory run, `system_performance_synthetic` and `system_performance_kitti360`, in Debug and Release (the KITTI-360 ones in Release). In `AVIS_TESTS`: `--record-timings` on the command line, and a stepper run's timings file, with each step's time and each source's stream bytes and messages. The configuration tests now expect shared memory on in the checked-in `world.yaml` and `driver_host.yaml`.
 
 ## 21.6 The milestone-1 run in the Workbench

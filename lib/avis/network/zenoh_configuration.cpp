@@ -72,6 +72,11 @@ namespace avis::network::detail
             {
                 settings.emplace_back("transport/link/tx/lease", std::to_string(configuration.lease->count()));
             }
+            // Every message leaves at once rather than waiting up to Zenoh's 1 ms batching time limit for more: on
+            // Windows that wait rounds up to the 15.6 ms timer tick, and the lockstep (02 §5) has one small message in
+            // flight at a time, so it stalled about one step in six (task 21.5's baseline). Large samples are cut into
+            // full fragments either way. extra_json5 can turn it back on.
+            settings.emplace_back("transport/link/tx/queue/batching/enabled", "false");
 
             for (const auto& setting : configuration.extra_json5)
             {

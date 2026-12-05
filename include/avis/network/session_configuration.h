@@ -74,7 +74,8 @@ namespace avis::network
         std::optional<std::chrono::milliseconds> lease;
 
         // Further Zenoh settings as (key, JSON5 value) pairs, applied last and in order, for example
-        // { "transport/link/tls/root_ca_certificate", "\"ca.pem\"" }. Keys use Zenoh's '/' separated paths.
+        // { "transport/link/tls/root_ca_certificate", "\"ca.pem\"" }. Keys use Zenoh's '/' separated paths. The session
+        // turns Zenoh's message batching off (transport/link/tx/queue/batching/enabled: false); a setting here wins.
         std::vector<std::pair<std::string, std::string>> extra_json5;
 
         friend bool operator==(const session_configuration&, const session_configuration&) = default;
