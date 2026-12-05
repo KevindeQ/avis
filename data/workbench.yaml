@@ -29,6 +29,7 @@ representation:
   boxes: {edge_width: 2.0}
   lidar: {maximum_points_per_sweep: 200000}
   geometry: {budget_mib: 512}
+  world_tiles: {lod_bias: 0, budget_mib: 1024}
   labels:
     enabled: true
     maximum_count: 200
@@ -50,6 +51,7 @@ representation:
 inspection:
   pause_on: []
   signal_history_limit: 1000000
+tile_cache: {path: "", size_limit_gib: 8.0}
 screenshots:
   folder: ""
   custom: {width: 3840, height: 2160}

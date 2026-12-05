@@ -2,6 +2,7 @@
 
 #include "avis/scene/types.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <utility>
 
@@ -55,6 +56,25 @@ namespace avis::workbench::ui
         {
             state_.stale = enabled;
             send(simulation::set_staleness{ .enabled = enabled });
+        }
+    }
+
+    void view_options::set_tile_lod_bias(const int bias)
+    {
+        const int clamped = std::clamp(bias, -3, 3);
+        if (clamped != state_.world_tiles.lod_bias)
+        {
+            state_.world_tiles.lod_bias = clamped;
+            send(simulation::set_world_tile_view{ .view = state_.world_tiles });
+        }
+    }
+
+    void view_options::set_tile_debug_colouring(const bool enabled)
+    {
+        if (enabled != state_.world_tiles.debug_colouring)
+        {
+            state_.world_tiles.debug_colouring = enabled;
+            send(simulation::set_world_tile_view{ .view = state_.world_tiles });
         }
     }
 

@@ -20,7 +20,9 @@
 #include "simulation/scene_stream.h"
 #include "simulation/sensor_observer.h"
 
+#include "avis/any_sender_of.h"
 #include "avis/error.h"
+#include "avis/network/protocol/world/asset.h"
 #include "avis/network/protocol/world/control.h"
 #include "avis/network/session.h"
 #include "avis/simulation/pause_on_marker.h"
@@ -102,6 +104,19 @@ namespace avis::workbench::simulation
         virtual result<void> set_layers(std::string_view /*host*/, std::vector<std::string> /*enabled*/)
         {
             return {};
+        }
+
+        // A world tile's glTF from the run's World (`asset`, 02 §5.10; 12.24). By default, none.
+        virtual any_sender_of<network::protocol::world::asset_reply>
+            fetch_tile(std::uint64_t /*tile_id*/, std::uint8_t /*lod*/, std::uint64_t /*hash*/)
+        {
+            return stdexec::just_error(make_error(generic_error_kind::logic_error, "this run has no World to ask"));
+        }
+
+        // The scenario's visualization.environment.sun when it isn't the world's (12 §12)
+        virtual std::optional<network::protocol::world::sun_override> sun_override() const
+        {
+            return std::nullopt;
         }
 
     protected:
@@ -189,6 +204,17 @@ namespace avis::workbench::simulation
         std::vector<remote_log> take_logs() override;
         std::vector<host_layers> layers() const override;
         result<void> set_layers(std::string_view host, std::vector<std::string> enabled) override;
+
+        any_sender_of<network::protocol::world::asset_reply>
+            fetch_tile(const std::uint64_t tile_id, const std::uint8_t lod, const std::uint64_t hash) override
+        {
+            return settings_.peers.world->asset(tile_id, lod, hash);
+        }
+
+        std::optional<network::protocol::world::sun_override> sun_override() const override
+        {
+            return settings_.request.world.sun_override;
+        }
 
     private:
         explicit network_run(network_run_settings settings) : settings_{ std::move(settings) } {}

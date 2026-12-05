@@ -2,9 +2,9 @@
 #define AVIS_WORKBENCH_UI_VIEW_OPTIONS_H
 
 // The View menu's toggles (docs/design/12-workbench.md §6): helpers, visibility, labels and trails per entity
-// category, and stale entities. Each change is a presentation command for the simulation thread (12 §4.1); the menu
-// reads the values back from here, starting from what the simulation thread starts with
-// (representation::presentation_state::from_settings).
+// category, stale entities, and the world tiles' LOD bias and debug colouring (12 §12). Each change is a presentation
+// command for the simulation thread (12 §4.1); the menu reads the values back from here, starting from what the
+// simulation thread starts with (representation::presentation_state::from_settings).
 //
 // Categories are scene::entity_category as an int. GUI thread only.
 
@@ -23,6 +23,8 @@ namespace avis::workbench::ui
         Q_PROPERTY(bool grid READ grid WRITE set_grid NOTIFY changed)
         Q_PROPERTY(bool axes READ axes WRITE set_axes NOTIFY changed)
         Q_PROPERTY(bool staleness READ staleness WRITE set_staleness NOTIFY changed)
+        Q_PROPERTY(int tileLodBias READ tile_lod_bias WRITE set_tile_lod_bias NOTIFY changed)
+        Q_PROPERTY(bool tileDebugColouring READ tile_debug_colouring WRITE set_tile_debug_colouring NOTIFY changed)
 
     public:
         // `initial` is the simulation thread's state at startup; `post` sends a command to it
@@ -51,6 +53,21 @@ namespace avis::workbench::ui
         }
 
         void set_staleness(bool enabled);
+
+        // View → World tiles: −3 (coarser) to 3 (finer), clamped
+        int tile_lod_bias() const noexcept
+        {
+            return state_.world_tiles.lod_bias;
+        }
+
+        void set_tile_lod_bias(int bias);
+
+        bool tile_debug_colouring() const noexcept
+        {
+            return state_.world_tiles.debug_colouring;
+        }
+
+        void set_tile_debug_colouring(bool enabled);
 
         Q_INVOKABLE bool categoryVisible(int category) const;
         Q_INVOKABLE void setCategoryVisible(int category, bool visible);

@@ -17,11 +17,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <set>
 #include <string>
@@ -127,6 +129,9 @@ namespace
         std::vector<simulation::host_layers> layers;
         std::vector<std::string> known_layers;
         std::map<step_index, std::vector<std::pair<std::uint64_t, std::string>>> created;
+        // The World's world_tiles at step 0 (12.24), and the scenario's sun override
+        std::optional<protocol::world_tiles> tiles;
+        std::optional<world::sun_override> sun_override;
     };
 
     class fake_run final : public simulation::lockstep_run
@@ -157,6 +162,11 @@ namespace
         std::vector<simulation::remote_log> take_logs() override
         {
             return std::exchange(logs_left_, {});
+        }
+
+        std::optional<world::sun_override> sun_override() const override
+        {
+            return plan_.sun_override;
         }
 
         std::vector<simulation::host_layers> layers() const override
@@ -272,6 +282,10 @@ namespace
         avis::result<std::vector<simulation::stream_message>> take(const world::step_result& result) override
         {
             std::vector<simulation::stream_message> messages;
+            if (plan_.tiles && result.step_index == 0)
+            {
+                messages.push_back({ .source = 0, .sequence = 0, .message = *plan_.tiles });
+            }
             if (const auto found = plan_.events.find(result.step_index); found != plan_.events.end())
             {
                 protocol::timeline_event event{ .step_index = result.step_index };
@@ -808,4 +822,53 @@ TEST_CASE(
     // A host that isn't the run's is only hidden locally
     fixture.handle(simulation::set_debug_layers{ .host = "host-z", .hidden = { "x" } });
     CHECK(fixture.run().layer_sends.back().host == "host-a");
+}
+
+TEST_CASE(
+    "tick loop: the run's sun comes from world_tiles unless the scenario overrides it; tiles outlast a stop",
+    "[workbench][unit]")
+{
+    loop_fixture fixture;
+    protocol::world_tiles tiles{ .step_index = 0 };
+    tiles.anchors.push_back({ .anchor_cell = 16 });
+    tiles.tiles.push_back(
+        { .tile_id = 0xabc,
+          .anchor_cell = 16,
+          .lods = { { .lod = 20, .hash = 77 } },
+          .bounds_min = { -10.0f, -10.0f, 0.0f },
+          .bounds_max = { 10.0f, 10.0f, 1.0f } });
+    tiles.sun.direction = { 0.0f, 0.6f, 0.8f };
+    fixture.provider.plan.tiles = tiles;
+    const auto tile_count = [&]
+    { return fixture.loop->scene().registry().view<scene::components::world_tile>().size(); };
+
+    SECTION("the world's sun; the tiles stay while stopped")
+    {
+        fixture.start();
+        CHECK(tile_count() == 1);
+        CHECK(fixture.loop->scene().environment().sun_direction.isApprox(Eigen::Vector3f{ 0.0f, -0.6f, -0.8f }));
+        CHECK(fixture.loop->presentation().environment.sun_direction.isApprox(Eigen::Vector3f{ 0.0f, -0.6f, -0.8f }));
+
+        fixture.handle(simulation::stop_simulation{});
+        fixture.run_for(10ms);
+        CHECK(fixture.status().state == clock_state::stopped);
+        CHECK(tile_count() == 1); // for spawn picking (12 §6.1)
+
+        // A scenario's visualization keeps the run's sun
+        fixture.handle(simulation::set_visualization{ .environment = { .sky_turbidity = 4.0f } });
+        CHECK(fixture.loop->scene().environment().sun_direction.isApprox(Eigen::Vector3f{ 0.0f, -0.6f, -0.8f }));
+        CHECK(fixture.loop->scene().environment().sky_turbidity == 4.0f);
+    }
+
+    SECTION("the scenario's override, as the World computes it")
+    {
+        fixture.provider.plan.sun_override = world::sun_override{ .azimuth = std::numbers::pi_v<float> / 2.0f,
+                                                                  .elevation = std::numbers::pi_v<float> / 6.0f,
+                                                                  .illuminance = 50'000.0f };
+        fixture.start();
+        // East, 30° up; the light travels away from it
+        CHECK(fixture.loop->scene().environment().sun_direction.isApprox(
+            Eigen::Vector3f{ -std::sqrt(3.0f) / 2.0f, 0.0f, -0.5f }, 1e-5f));
+        CHECK(fixture.loop->scene().environment().sun_illuminance == 50'000.0f);
+    }
 }

@@ -544,7 +544,8 @@ void workbench_root::start_frame_loop()
         [this](const QString& message)
         { errors_.report_fatal(avis::workbench::ui::fatal_error_kind::device_lost, message.toStdString()); });
 
-    rendering::frame_loop_settings settings{ .maximum_fps = configuration().render.maximum_fps };
+    rendering::frame_loop_settings settings{ .maximum_fps = configuration().render.maximum_fps,
+                                             .camera_feedback = view_feedback_ };
     frame_loop_ = std::make_unique<rendering::frame_loop>(
         *graphics_,
         *frame_rings_,
@@ -900,6 +901,12 @@ void workbench_root::start_simulation(const bool demo_scene)
         .demo_scene = demo_scene,
     };
     settings.view = configuration().ui.view;
+    settings.view_feedback = view_feedback_;
+    settings.tile_cache = avis::workbench::world_tiles::tile_cache_settings{
+        .path = avis::workbench::configuration::resolve_tile_cache(configuration(), executable_directory()),
+        .size_limit = static_cast<std::uint64_t>(
+            static_cast<double>(configuration().tile_cache.size_limit_gib) * double{ 1u << 30 }),
+    };
     // Checked when the configuration was read
     settings.pause_on = avis::simulation::pause_set::from_strings(configuration().inspection.pause_on)
                             .value_or(avis::simulation::pause_set{});

@@ -189,6 +189,17 @@ namespace avis::workbench::configuration
             return std::unexpected{ std::move(*failure) };
         }
 
+        section world_tiles = representation.child("world_tiles");
+        world_tiles.read("lod_bias", settings.world_tiles.lod_bias);
+        world_tiles.check(
+            "lod_bias", settings.world_tiles.lod_bias >= -3 && settings.world_tiles.lod_bias <= 3, "expected -3 to 3");
+        world_tiles.read("budget_mib", settings.world_tiles.budget_mib);
+        world_tiles.check("budget_mib", settings.world_tiles.budget_mib >= 1, "expected at least 1");
+        if (auto failure = world_tiles.take_failure())
+        {
+            return std::unexpected{ std::move(*failure) };
+        }
+
         section labels = representation.child("labels");
         labels.read("enabled", settings.labels.enabled);
         labels.read("maximum_count", settings.labels.maximum_count);
@@ -283,6 +294,11 @@ namespace avis::workbench::configuration
         YAML::Node geometry = yaml_reading::flow_map();
         geometry["budget_mib"] = scalar(settings.geometry.budget_mib);
         representation["geometry"] = geometry;
+
+        YAML::Node world_tiles = yaml_reading::flow_map();
+        world_tiles["lod_bias"] = scalar(settings.world_tiles.lod_bias);
+        world_tiles["budget_mib"] = scalar(settings.world_tiles.budget_mib);
+        representation["world_tiles"] = world_tiles;
 
         YAML::Node labels{ YAML::NodeType::Map };
         labels["enabled"] = scalar(settings.labels.enabled);

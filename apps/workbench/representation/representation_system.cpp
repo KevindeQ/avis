@@ -60,14 +60,15 @@ namespace avis::workbench::representation
             options.clock = [] { return std::chrono::steady_clock::now(); };
         }
         return std::unique_ptr<representation_system>{ new representation_system{
-            assets, std::move(*shared), std::move(*labels), std::move(options.clock) } };
+            assets, std::move(*shared), std::move(*labels), std::move(options.clock), options.tile_cache } };
     }
 
     representation_system::representation_system(
         scene::asset_cache& assets,
         std::unique_ptr<shared_assets> shared,
         std::unique_ptr<label_representation> labels,
-        std::function<std::chrono::steady_clock::time_point()> clock) :
+        std::function<std::chrono::steady_clock::time_point()> clock,
+        world_tiles::tile_cache* const tile_cache) :
         shared_{ std::move(shared) },
         materials_{ assets },
         models_{ assets },
@@ -78,6 +79,7 @@ namespace avis::workbench::representation
         labels_{ std::move(labels) },
         trails_{ materials_ },
         stale_{ assets },
+        world_tiles_{ assets, materials_, *shared_, tile_cache },
         clock_{ std::move(clock) }
     {}
 
@@ -131,7 +133,11 @@ namespace avis::workbench::representation
         {
             shapes_.update(scene, owner, settings);
         }
-        models_due_ = models_.pending() != 0 ? std::optional{ clock_() + model_poll_interval } : std::nullopt;
+
+        // The world mesh, and the actors' height markers on their boxes
+        world_tiles_.update(scene, state);
+        models_due_ = models_.pending() != 0 || world_tiles_.busy() ? std::optional{ clock_() + model_poll_interval } :
+                                                                      std::nullopt;
 
         bool replan = budget_ != settings.geometry;
         budget_ = settings.geometry;
@@ -170,6 +176,7 @@ namespace avis::workbench::representation
         labels_->clear();
         trails_.clear();
         stale_.clear();
+        world_tiles_.clear();
         helpers_.clear();
         shapes_changed_.clear();
         geometry_changed_.clear();

@@ -366,6 +366,10 @@ private:
     // Where the simulation thread's updates arrive on the GUI thread; outlives the thread
     avis::workbench::ui::simulation_bridge simulation_updates_;
 
+    // The main view's camera, from the frame loop to the simulation thread (the world tiles' LODs, 12 §12)
+    std::shared_ptr<avis::workbench::rendering::view_feedback> view_feedback_ =
+        std::make_shared<avis::workbench::rendering::view_feedback>();
+
     // The GUI's side of the presentation state (12 §6): the selection, the View menu, the simulation bar, the scene
     // tree (after the View menu, whose category trails it reads), the inspector and the statistics overlay. They post
     // to the simulation thread, which drops what arrives once it's gone.

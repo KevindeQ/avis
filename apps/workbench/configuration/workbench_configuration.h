@@ -56,6 +56,15 @@ namespace avis::workbench::configuration
         friend bool operator==(const inspection_settings&, const inspection_settings&) = default;
     };
 
+    // `tile_cache` (12 §12): where the world tiles' files are kept, and how much they may take
+    struct tile_cache_configuration
+    {
+        std::filesystem::path path; // relative to the executable's directory; empty: tile_cache next to it
+        float size_limit_gib = 8.0f;
+
+        friend bool operator==(const tile_cache_configuration&, const tile_cache_configuration&) = default;
+    };
+
     // `ui`: what the Workbench remembers between runs (12 §6.2, §8). Window geometry and panel layout are per-user UI
     // state and live in QSettings instead. The Render menu's choices go back into `render` (ao, taa and shadows
     // `enabled`, the tonemapper, the exposure).
@@ -99,6 +108,7 @@ namespace avis::workbench::configuration
         representation::representation_settings representation; // 12 §9
         screenshot_settings screenshots; // 12 §6.3
         inspection_settings inspection; // 12 §8
+        tile_cache_configuration tile_cache; // 12 §12
         raw_section lockstep; // 02 §6.2, parsed in Part B
         raw_section zenoh; // as written, and
         network::session_configuration network; // what it says (02 §2)
@@ -146,6 +156,10 @@ namespace avis::workbench::configuration
     // The log file: logging.file, relative to the executable's directory, or workbench.log next to the executable
     // when the configuration doesn't name one
     std::filesystem::path resolve_log_file(
+        const workbench_configuration& configuration, const std::filesystem::path& executable_directory);
+
+    // The tile cache's folder: tile_cache.path, relative to the executable's directory, or tile_cache next to it
+    std::filesystem::path resolve_tile_cache(
         const workbench_configuration& configuration, const std::filesystem::path& executable_directory);
 } // namespace avis::workbench::configuration
 

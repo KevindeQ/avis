@@ -314,6 +314,28 @@ namespace avis::yaml_reading
             [&](const YAML::Node& node, const std::string& path) { return reader_->unsigned_integer_32(node, path); });
     }
 
+    void section::read(const std::string_view key, std::int32_t& target)
+    {
+        assign(
+            key,
+            target,
+            [&](const YAML::Node& node, const std::string& path) -> result<std::int32_t>
+            {
+                auto value = reader_->number(node, path);
+                if (!value)
+                {
+                    return std::unexpected{ std::move(value).error() };
+                }
+                if (*value != std::trunc(*value) || *value < std::numeric_limits<std::int32_t>::min() ||
+                    *value > std::numeric_limits<std::int32_t>::max())
+                {
+                    return std::unexpected{ reader_->error_at(
+                        node, path, std::format("expected a whole number, got {}", *value)) };
+                }
+                return static_cast<std::int32_t>(*value);
+            });
+    }
+
     void section::read(const std::string_view key, std::uint64_t& target)
     {
         assign(
@@ -450,6 +472,11 @@ namespace avis::yaml_reading
     }
 
     YAML::Node scalar(const std::uint32_t value)
+    {
+        return YAML::Node{ std::format("{}", value) };
+    }
+
+    YAML::Node scalar(const std::int32_t value)
     {
         return YAML::Node{ std::format("{}", value) };
     }

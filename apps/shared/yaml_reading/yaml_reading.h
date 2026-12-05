@@ -87,6 +87,7 @@ namespace avis::yaml_reading
 
         void read(std::string_view key, bool& target);
         void read(std::string_view key, std::uint32_t& target);
+        void read(std::string_view key, std::int32_t& target); // a whole number, negative or not
         void read(std::string_view key, std::uint64_t& target);
         void read(std::string_view key, float& target);
         void read(std::string_view key, std::string& target);
@@ -187,6 +188,7 @@ namespace avis::yaml_reading
     YAML::Node scalar(bool value);
     YAML::Node scalar(std::uint64_t value);
     YAML::Node scalar(std::uint32_t value);
+    YAML::Node scalar(std::int32_t value);
     YAML::Node scalar(float value);
     YAML::Node scalar(std::string_view value);
     YAML::Node scalar(const char* value) = delete; // would pick the bool overload; pass a std::string_view

@@ -115,6 +115,22 @@ namespace avis::workbench::simulation
     {
         avis::simulation::simulation_clock::bind_state(virtual_clock_);
         presentation_.lidar = settings.lidar;
+        view_feedback_ = settings.view_feedback;
+        if (representation_ != nullptr)
+        {
+            // Missing world tiles come from the run's World; while stopped, from the last run's (12 §12)
+            representation_->set_tile_fetch(
+                [this](const std::uint64_t tile_id, const std::uint8_t lod, const std::uint64_t hash)
+                    -> any_sender_of<network::protocol::world::asset_reply>
+                {
+                    if (!run_)
+                    {
+                        return stdexec::just_error(
+                            make_error(generic_error_kind::logic_error, "there's no run to ask for world tiles"));
+                    }
+                    return run_->fetch_tile(tile_id, lod, hash);
+                });
+        }
         if (settings.view)
         {
             presentation_.apply(*settings.view);
@@ -135,6 +151,10 @@ namespace avis::workbench::simulation
     simulation_loop::~simulation_loop()
     {
         avis::simulation::simulation_clock::unbind_state();
+        if (representation_ != nullptr)
+        {
+            representation_->set_tile_fetch({}); // it called this loop's run
+        }
         run_.reset(); // stops what's in flight before the scene goes
         if (representation_ != nullptr)
         {
@@ -204,7 +224,7 @@ namespace avis::workbench::simulation
                 else if constexpr (std::is_same_v<Command, set_visualization>)
                 {
                     presentation_.environment = value.environment;
-                    scene_.set_environment(value.environment);
+                    apply_sun(); // the run's sun, when it has one
                 }
                 else if constexpr (std::is_same_v<Command, reset_scene>)
                 {
@@ -221,6 +241,10 @@ namespace avis::workbench::simulation
                 else if constexpr (std::is_same_v<Command, set_objects_shown>)
                 {
                     show_objects(value);
+                }
+                else if constexpr (std::is_same_v<Command, set_world_tile_view>)
+                {
+                    presentation_.world_tiles = value.view;
                 }
                 // The simulation commands returned above
             },
@@ -258,6 +282,20 @@ namespace avis::workbench::simulation
             if (next_tick_ <= now)
             {
                 next_tick_ = now + demo_scene::tick_interval;
+            }
+        }
+
+        // The camera moved: a republish when a world tile wants another LOD
+        if (view_feedback_ && now >= next_view_check_)
+        {
+            next_view_check_ = now + view_interval;
+            if (const std::optional<rendering::view_point> view = view_feedback_->take_if_changed(view_seen_))
+            {
+                presentation_.view = *view;
+                if (representation_ != nullptr && representation_->view_changed(scene_, presentation_))
+                {
+                    mark_dirty(now);
+                }
             }
         }
 
@@ -300,6 +338,10 @@ namespace avis::workbench::simulation
         if (selected_pending_)
         {
             due = std::min(due, last_selected_post_ + selected_interval);
+        }
+        if (view_feedback_)
+        {
+            due = std::min(due, next_view_check_);
         }
         if (const auto deferred = representation_ != nullptr ? representation_->next_due() : std::nullopt)
         {
@@ -1139,6 +1181,33 @@ namespace avis::workbench::simulation
         observer->show_objects(scene_, index, command.shown);
     }
 
+    void simulation_loop::apply_sun()
+    {
+        if (run_sun_)
+        {
+            // The override's sun as the World computes it (04a §8): azimuth clockwise from north (+y), towards +x
+            Eigen::Vector3f towards = run_sun_->direction;
+            const std::optional<network::protocol::world::sun_override> override =
+                run_ ? run_->sun_override() : std::nullopt;
+            if (override)
+            {
+                const float horizontal = std::cos(override->elevation);
+                towards = { horizontal * std::sin(override->azimuth),
+                            horizontal * std::cos(override->azimuth),
+                            std::sin(override->elevation) };
+                if (override->illuminance > 0.0f)
+                {
+                    presentation_.environment.sun_illuminance = override->illuminance;
+                }
+            }
+            if (towards.squaredNorm() > 0.0f)
+            {
+                presentation_.environment.sun_direction = -towards.normalized(); // the light travels away from it
+            }
+        }
+        scene_.set_environment(presentation_.environment);
+    }
+
     void simulation_loop::ask_layers()
     {
         for (host_layers& host : run_->layers())
@@ -1206,6 +1275,11 @@ namespace avis::workbench::simulation
         for (const error& problem : applied.problems)
         {
             log::get(logger_name)->warn("simulation: step {}: {}", k, problem.message);
+        }
+        if (applied.sun)
+        {
+            run_sun_ = applied.sun;
+            apply_sun();
         }
         for (const committed_layer& layer : applied.layers)
         {
@@ -1341,10 +1415,36 @@ namespace avis::workbench::simulation
             "simulation",
             [self, &assets, &snapshots, &sink, settings = std::move(settings)](const std::stop_token& stop)
             {
+                // The world tiles' cache, before the representation that loads from it (12 §12)
+                std::unique_ptr<world_tiles::tile_cache> tiles;
+                if (settings.tile_cache && assets.io() != nullptr)
+                {
+                    if (result<std::unique_ptr<world_tiles::tile_cache>> opened =
+                            world_tiles::tile_cache::open(*assets.io(), *settings.tile_cache))
+                    {
+                        tiles = std::move(*opened);
+                        const std::u8string path = settings.tile_cache->path.u8string();
+                        log::get(logger_name)
+                            ->info(
+                                "the tile cache at '{}' holds {} tile(s), {} MiB",
+                                std::string{ path.begin(), path.end() },
+                                tiles->count(),
+                                tiles->size_bytes() >> 20);
+                    }
+                    else
+                    {
+                        log::get(logger_name)
+                            ->error(
+                                "the tile cache can't be opened, so world tiles are drawn as boxes: {}",
+                                opened.error());
+                    }
+                }
+
                 // Before the loop, which detaches it when it goes. Without one, nothing semantic is drawn.
                 std::unique_ptr<representation::representation_system> representation;
                 if (result<std::unique_ptr<representation::representation_system>> created =
-                        representation::representation_system::create(assets, { .font = settings.label_font }))
+                        representation::representation_system::create(
+                            assets, { .font = settings.label_font, .tile_cache = tiles.get() }))
                 {
                     representation = std::move(*created);
                 }

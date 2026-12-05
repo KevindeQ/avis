@@ -25,6 +25,10 @@
 // Staleness (stale_representation) runs last, after every other part has written its materials, and swaps them for
 // dimmed variants on stale entities.
 //
+// The world tiles (world_tile_representation) load from the tile cache the options name, and are fetched through what
+// set_tile_fetch gives; while loads or fetches run, next_due() says when to look again. view_changed() tells the
+// simulation loop when the camera moved enough to change a tile's LOD.
+//
 // Owned by the simulation thread: the one that first calls update(), checked in debug builds.
 
 #include "fonts/font_atlas.h"
@@ -41,6 +45,8 @@
 #include "representation/shared_assets.h"
 #include "representation/stale_representation.h"
 #include "representation/trail_representation.h"
+#include "representation/world_tile_representation.h"
+#include "world_tiles/tile_cache.h"
 
 #include "avis/error.h"
 #include "avis/scene/assets/asset_cache.h"
@@ -65,6 +71,9 @@ namespace avis::workbench::representation
 
         // The time for label throttling; the steady clock when empty. Tests make it up.
         std::function<std::chrono::steady_clock::time_point()> clock;
+
+        // The world tiles' cache, which outlives the system; null: the tiles are drawn as their bounds
+        world_tiles::tile_cache* tile_cache = nullptr;
     };
 
     class representation_system final : public scene_representation
@@ -97,11 +106,26 @@ namespace avis::workbench::representation
             return stale_.take_changes();
         }
 
-        // Labels, and the models being loaded
+        // Labels, and the models and tiles being loaded
         std::optional<std::chrono::steady_clock::time_point> next_due() const noexcept override
         {
             const auto labels = labels_->next_due();
             return labels && models_due_ ? std::min(labels, models_due_) : (models_due_ ? models_due_ : labels);
+        }
+
+        void set_tile_fetch(world_tiles::tile_fetch fetch) override
+        {
+            world_tiles_.set_fetch(std::move(fetch));
+        }
+
+        bool view_changed(const scene::scene& scene, const presentation_state& state) override
+        {
+            return world_tiles_.view_changed(scene, state);
+        }
+
+        const world_tile_representation& world_tiles() const noexcept
+        {
+            return world_tiles_;
         }
 
         const shared_assets& shared() const noexcept
@@ -173,7 +197,8 @@ namespace avis::workbench::representation
             scene::asset_cache& assets,
             std::unique_ptr<shared_assets> shared,
             std::unique_ptr<label_representation> labels,
-            std::function<std::chrono::steady_clock::time_point()> clock);
+            std::function<std::chrono::steady_clock::time_point()> clock,
+            world_tiles::tile_cache* tile_cache);
 
         void attach(scene::scene& scene);
         void disconnect() noexcept;
@@ -202,6 +227,7 @@ namespace avis::workbench::representation
         std::unique_ptr<label_representation> labels_;
         trail_representation trails_;
         stale_representation stale_;
+        world_tile_representation world_tiles_;
         std::function<std::chrono::steady_clock::time_point()> clock_;
 
         scene::scene* scene_ = nullptr; // the attached scene
@@ -216,7 +242,7 @@ namespace avis::workbench::representation
         std::optional<box_settings> boxes_;
         std::optional<geometry_settings> budget_;
 
-        std::optional<std::chrono::steady_clock::time_point> models_due_; // when to look for the models being loaded
+        std::optional<std::chrono::steady_clock::time_point> models_due_; // when to look for the models and tiles
 
         geometry_reduction reduction_;
         std::vector<budget_item> items_; // reused by every plan

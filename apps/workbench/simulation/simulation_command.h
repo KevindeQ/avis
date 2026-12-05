@@ -148,6 +148,12 @@ namespace avis::workbench::simulation
         bool shown = false;
     };
 
+    // View → World tiles (12 §12): the LOD bias and the debug colouring. A presentation setting, in any clock state.
+    struct set_world_tile_view
+    {
+        representation::world_tile_view view;
+    };
+
     using simulation_command = std::variant<
         start_simulation,
         pause_simulation,
@@ -172,7 +178,8 @@ namespace avis::workbench::simulation
         reset_scene,
         set_lidar_view,
         set_debug_layers,
-        set_objects_shown>;
+        set_objects_shown,
+        set_world_tile_view>;
 
     // True for the commands that drive the clock
     constexpr bool is_simulation_command(const simulation_command& command) noexcept

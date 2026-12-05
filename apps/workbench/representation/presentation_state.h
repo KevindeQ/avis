@@ -5,12 +5,14 @@
 // (12 §9) draws the scene with. The simulation thread owns it and changes it only between ticks; the representation
 // reads it at step 4 of the tick sequence (08 §9.6).
 
+#include "rendering/view_feedback.h"
 #include "representation/representation_settings.h"
 
 #include "avis/scene/snapshot.h"
 #include "avis/scene/types.h"
 #include "avis/simulation/run_files.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -62,6 +64,15 @@ namespace avis::workbench::representation
         friend bool operator==(const view_toggles&, const view_toggles&) = default;
     };
 
+    // View → World tiles (12 §12): a presentation setting, in any clock state (set_world_tile_view)
+    struct world_tile_view
+    {
+        int lod_bias = 0; // −3 to 3
+        bool debug_colouring = false; // filled and changed faces, and the actors' height offsets
+
+        friend bool operator==(const world_tile_view&, const world_tile_view&) = default;
+    };
+
     struct presentation_state
     {
         scene::object_id selected = 0; // 0 = nothing selected
@@ -88,6 +99,10 @@ namespace avis::workbench::representation
 
         scene::environment_settings environment; // the scenario's `visualization` section (D-42)
         lidar_view lidar; // the scenario's visualization.lidar
+        world_tile_view world_tiles; // its bias starts as representation.world_tiles.lod_bias
+
+        // The main view's camera as the frames report it (rendering::view_feedback); none until the first frame
+        std::optional<rendering::view_point> view;
 
         // The state at startup: labels where they're enabled and have a template, trails where they have a duration,
         // staleness as configured

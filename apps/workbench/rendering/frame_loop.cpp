@@ -358,6 +358,14 @@ namespace avis::workbench::rendering
                 view.name = settings_.view_name;
                 view.camera = taken.rig.camera();
                 view.size = size;
+                if (settings_.camera_feedback)
+                {
+                    settings_.camera_feedback->publish(
+                        { .eye = view.camera.world_from_view.translation(),
+                          .forward = -view.camera.world_from_view.linear().col(2).normalized(),
+                          .vertical_field_of_view = view.camera.vertical_field_of_view,
+                          .viewport_height = static_cast<float>(size.height) });
+                }
                 view.device_pixel_ratio = taken.device_pixel_ratio;
                 view.output = ring->output(slot);
                 view.options.taa = taken.options.taa;

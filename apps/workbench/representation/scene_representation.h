@@ -6,6 +6,7 @@
 // Task 12.8's representation_system implements it; tests use fakes.
 
 #include "representation/geometry_budget.h"
+#include "world_tiles/tile_fetcher.h"
 
 #include "avis/scene/scene.h"
 #include "avis/scene/types.h"
@@ -78,6 +79,22 @@ namespace avis::workbench::representation
         {
             static_cast<void>(owner);
             return std::nullopt;
+        }
+
+        // What fetches the world tiles the tile cache lacks (12 §12): the run's World, set by the simulation loop when
+        // a run starts. Empty: only cached tiles load.
+        virtual void set_tile_fetch(world_tiles::tile_fetch fetch)
+        {
+            static_cast<void>(fetch);
+        }
+
+        // The view moved (state.view): whether drawing it would change the scene (a world tile's LOD), so that the
+        // simulation loop republishes. Doesn't change the scene.
+        virtual bool view_changed(const scene::scene& scene, const presentation_state& state)
+        {
+            static_cast<void>(scene);
+            static_cast<void>(state);
+            return false;
         }
 
         // When update() has deferred work that is due without a tick (a label's throttled text, 08 §8.1), on the

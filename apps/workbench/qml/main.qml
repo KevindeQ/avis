@@ -397,6 +397,34 @@ ApplicationWindow {
                 onToggled: root.view.staleness = checked
             }
 
+            // The world mesh (12 §12): its LOD bias, and what was invented or differs (filled and changed faces, the
+            // actors' height offsets)
+            Menu {
+                id: tiles_menu
+                title: "&World Tiles"
+                Action {
+                    text: "&Debug Colouring"
+                    checkable: true
+                    checked: root.view.tileDebugColouring
+                    onToggled: root.view.tileDebugColouring = checked
+                }
+                MenuSeparator {}
+                Instantiator {
+                    model: [{ name: "Finest (+3)", bias: 3 }, { name: "Finer (+2)", bias: 2 }, { name: "Fine (+1)", bias: 1 },
+                        { name: "By Screen Size", bias: 0 }, { name: "Coarse (−1)", bias: -1 },
+                        { name: "Coarser (−2)", bias: -2 }, { name: "Coarsest (−3)", bias: -3 }]
+                    delegate: MenuItem {
+                        required property var modelData
+                        text: "LOD: " + modelData.name
+                        checkable: true
+                        checked: root.view.tileLodBias === modelData.bias
+                        onTriggered: root.view.tileLodBias = modelData.bias
+                    }
+                    onObjectAdded: (index, object) => tiles_menu.insertItem(index + 2, object)
+                    onObjectRemoved: (index, object) => tiles_menu.removeItem(object)
+                }
+            }
+
             // Each host's debug layers (12 §11.2), grouped by their prefix: a group or host row turns all its layers
             // on or off, and one partly on reads "(some)"
             Menu {

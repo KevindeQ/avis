@@ -272,6 +272,8 @@ target_sources(AVIS_TESTS
 		workbench/test_sensor_observer.cpp
 		workbench/test_run_history.cpp
 		workbench/test_tick_loop.cpp
+		workbench/test_tile_cache.cpp
+		workbench/test_world_tile_representation.cpp
 		workbench/test_simulation_thread.cpp
 		workbench/test_workbench_configuration.cpp
 		world_asset/test_world_asset_actors_routes.cpp

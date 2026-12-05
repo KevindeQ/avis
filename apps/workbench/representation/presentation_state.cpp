@@ -36,6 +36,7 @@ namespace avis::workbench::representation
         state.representation = settings;
         state.environment = environment;
         state.stale = settings.stale.enabled;
+        state.world_tiles.lod_bias = settings.world_tiles.lod_bias;
         for (std::size_t category = 0; category < scene::entity_category_count; ++category)
         {
             state.labels[category] = settings.labels.enabled && !settings.labels.templates[category].empty();

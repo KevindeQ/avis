@@ -26,6 +26,7 @@
 // - simulation_thread runs a simulation_loop on a thread from a thread pool, fed by a command_queue.
 
 #include "fonts/font_atlas.h"
+#include "rendering/view_feedback.h"
 #include "representation/presentation_state.h"
 #include "representation/scene_representation.h"
 #include "simulation/command_queue.h"
@@ -34,6 +35,7 @@
 #include "simulation/lockstep_run.h"
 #include "simulation/scene_applier.h"
 #include "simulation/simulation_command.h"
+#include "world_tiles/tile_cache.h"
 
 #include "avis/error.h"
 #include "avis/scene/assets/asset_cache.h"
@@ -82,6 +84,10 @@ namespace avis::workbench::simulation
         bool demo_scene = false; // --demo-scene: the demo scene ticks at 10 Hz
         avis::simulation::pause_set pause_on; // workbench.yaml's inspection defaults, until a scenario replaces them
         run_provider* runs = nullptr; // what Start asks for a run; none: Start is refused. Outlives the loop.
+        // The main view's camera as the frames draw it, for the world tiles' LODs (12 §12); null: none
+        std::shared_ptr<rendering::view_feedback> view_feedback;
+        // workbench.yaml's tile_cache (12 §12); none: the world tiles are drawn as their bounds
+        std::optional<world_tiles::tile_cache_settings> tile_cache;
     };
 
     class simulation_loop
@@ -94,6 +100,7 @@ namespace avis::workbench::simulation
         static constexpr std::chrono::milliseconds republish_interval{ 16 };
         static constexpr std::chrono::milliseconds selected_interval{ 50 }; // the selected entity at up to 20 Hz
         static constexpr std::chrono::milliseconds statistics_interval{ 500 }; // 2 Hz
+        static constexpr std::chrono::milliseconds view_interval{ 100 }; // the camera, for the tiles' LODs, at 10 Hz
 
         // The name of the group the Workbench's helpers live under (08 §4.2)
         static constexpr const char* helpers_name = representation::helpers_group_name;
@@ -221,6 +228,9 @@ namespace avis::workbench::simulation
         // layers it has on), after step 0 and at each pause; posting the layers the GUI hasn't heard of
         void set_layers(const set_debug_layers& command);
         void show_objects(const set_objects_shown& command);
+
+        // The run's sun from world_tiles, or the scenario's override of it, into the environment (12 §12)
+        void apply_sun();
         void ask_layers();
         void report_layers(const std::string& host, const std::vector<std::string>& layers);
         std::string signal_of(const committed_signal& signal) const;
@@ -315,6 +325,12 @@ namespace avis::workbench::simulation
         std::string long_step_;
         // Each host's debug layers the GUI knows of this run (12.23)
         std::unordered_map<std::string, std::unordered_set<std::string>> layers_reported_;
+
+        // The camera the world tiles' LODs follow (12.24)
+        std::shared_ptr<rendering::view_feedback> view_feedback_;
+        std::uint64_t view_seen_ = 0;
+        clock::time_point next_view_check_{};
+        std::optional<network::protocol::sun> run_sun_; // the last world_tiles'
     };
 
     // Runs a simulation_loop on a thread from a thread pool (an application thread, 01 §4.1). Commands from any thread

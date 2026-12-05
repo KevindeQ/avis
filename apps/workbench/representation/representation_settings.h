@@ -43,6 +43,16 @@ namespace avis::workbench::representation
         friend bool operator==(const geometry_settings&, const geometry_settings&) = default;
     };
 
+    // The world tiles (12 §12): their LOD bias at startup (View → World tiles changes it), and their meshes' CPU-side
+    // budget, apart from the dynamic geometry's
+    struct world_tile_settings
+    {
+        int lod_bias = 0; // levels finer (positive) or coarser (negative) than screen size gives, −3 to 3
+        std::uint32_t budget_mib = 1024;
+
+        friend bool operator==(const world_tile_settings&, const world_tile_settings&) = default;
+    };
+
     struct label_style_settings
     {
         float pixel_height = 14.0f;
@@ -88,6 +98,7 @@ namespace avis::workbench::representation
         box_settings boxes;
         lidar_settings lidar;
         geometry_settings geometry;
+        world_tile_settings world_tiles;
         label_settings labels;
         per_category<trail_category_settings> trails = make_default_trails(); // per entity category
         stale_settings stale;

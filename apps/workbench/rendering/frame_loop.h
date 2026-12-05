@@ -24,6 +24,7 @@
 #include "rendering/scene_renderer.h"
 #include "rendering/screenshot_capture.h"
 #include "rendering/view.h"
+#include "rendering/view_feedback.h"
 
 #include "avis/error.h"
 #include "avis/graphics/graph_debug_information.h"
@@ -38,6 +39,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -84,6 +86,8 @@ namespace avis::workbench::rendering
         std::chrono::milliseconds debug_interval{ 250 }; // the debug information's period (about 4 Hz)
         // How the main view is named in the graph (its qualified resource names, "main/ldr_color")
         std::string view_name = "main";
+        // Where each frame publishes the main view's camera (the world tiles' LODs, 12 §12); null: nowhere
+        std::shared_ptr<view_feedback> camera_feedback;
     };
 
     // Counters, for the statistics overlay and tests

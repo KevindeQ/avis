@@ -30,8 +30,9 @@ namespace avis::workbench::configuration
         constexpr std::string_view default_log_file_name = "workbench.log";
 
         // The sections this file reads; any other top-level key is kept as written
-        constexpr std::array<std::string_view, 9> known_sections{
-            "runtime", "logging", "render", "representation", "screenshots", "inspection", "lockstep", "zenoh", "ui",
+        constexpr std::array<std::string_view, 10> known_sections{
+            "runtime",    "logging",    "render",   "representation", "screenshots",
+            "inspection", "tile_cache", "lockstep", "zenoh",          "ui",
         };
 
         constexpr std::array<std::pair<std::string_view, log_level>, 7> level_names{ {
@@ -174,6 +175,23 @@ namespace avis::workbench::configuration
                 settings.signal_history_limit >= 4,
                 std::format("expected at least 4, got {}", settings.signal_history_limit));
             if (auto failure = inspection.take_failure())
+            {
+                return std::unexpected{ std::move(*failure) };
+            }
+            return settings;
+        }
+
+        result<tile_cache_configuration> read_tile_cache(const yaml_reading::reader& reader, const YAML::Node& root)
+        {
+            tile_cache_configuration settings;
+            section tile_cache{ reader, root["tile_cache"], "tile_cache" };
+            tile_cache.read("path", settings.path);
+            tile_cache.read("size_limit_gib", settings.size_limit_gib);
+            tile_cache.check(
+                "size_limit_gib",
+                settings.size_limit_gib > 0.0f,
+                std::format("expected a positive size, got {}", settings.size_limit_gib));
+            if (auto failure = tile_cache.take_failure())
             {
                 return std::unexpected{ std::move(*failure) };
             }
@@ -336,6 +354,14 @@ namespace avis::workbench::configuration
             return inspection;
         }
 
+        YAML::Node tile_cache_to_yaml(const tile_cache_configuration& settings)
+        {
+            YAML::Node tile_cache = yaml_reading::flow_map();
+            tile_cache["path"] = yaml_reading::path_scalar(settings.path);
+            tile_cache["size_limit_gib"] = scalar(settings.size_limit_gib);
+            return tile_cache;
+        }
+
         YAML::Node ui_to_yaml(const ui_settings& settings)
         {
             YAML::Node ui{ YAML::NodeType::Map };
@@ -413,8 +439,9 @@ namespace avis::workbench::configuration
     {
         return equal(left.runtime, right.runtime) && left.render == right.render &&
                left.representation == right.representation && left.screenshots == right.screenshots &&
-               left.inspection == right.inspection && left.lockstep == right.lockstep && left.zenoh == right.zenoh &&
-               left.ui == right.ui && left.unknown_sections == right.unknown_sections;
+               left.inspection == right.inspection && left.tile_cache == right.tile_cache &&
+               left.lockstep == right.lockstep && left.zenoh == right.zenoh && left.ui == right.ui &&
+               left.unknown_sections == right.unknown_sections;
     }
 
     result<workbench_configuration>
@@ -467,6 +494,13 @@ namespace avis::workbench::configuration
                 return std::unexpected{ with_source(std::move(inspection).error(), source_name) };
             }
             configuration.inspection = std::move(*inspection);
+
+            auto tile_cache = read_tile_cache(reader, root);
+            if (!tile_cache)
+            {
+                return std::unexpected{ with_source(std::move(tile_cache).error(), source_name) };
+            }
+            configuration.tile_cache = std::move(*tile_cache);
 
             auto lockstep = read_raw_section(reader, root, "lockstep");
             if (!lockstep)
@@ -530,6 +564,7 @@ namespace avis::workbench::configuration
         root["representation"] = to_yaml(configuration.representation);
         root["screenshots"] = screenshots_to_yaml(configuration.screenshots);
         root["inspection"] = inspection_to_yaml(configuration.inspection);
+        root["tile_cache"] = tile_cache_to_yaml(configuration.tile_cache);
         if (is_given(configuration.lockstep.node))
         {
             root["lockstep"] = configuration.lockstep.node;
@@ -660,5 +695,16 @@ namespace avis::workbench::configuration
             return executable_directory / default_log_file_name;
         }
         return file->is_absolute() ? *file : executable_directory / *file;
+    }
+
+    std::filesystem::path resolve_tile_cache(
+        const workbench_configuration& configuration, const std::filesystem::path& executable_directory)
+    {
+        const std::filesystem::path& path = configuration.tile_cache.path;
+        if (path.empty())
+        {
+            return executable_directory / "tile_cache";
+        }
+        return path.is_absolute() ? path : executable_directory / path;
     }
 } // namespace avis::workbench::configuration
