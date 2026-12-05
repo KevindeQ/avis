@@ -1059,11 +1059,22 @@ The manual checklist against the fake World and fake host wasn't done: this envi
 ## 12.27 Local processes
 12 §13, D-241.
 
-- [ ] `simulation/local_processes.*` from `workbench.yaml → local_processes`: starts the World and the Driver Host with `--world-id local-world` and `--host-id` set to the scenario's first host id, waits for their liveliness tokens and binds them like scouted ones; collects their stdout and stderr into the log panel tagged by source; stops them with the session (after `disconnect`) on exit.
-- [ ] **Restart after a rebuild**: before every *Start*, compare each executable's last-write time and size with the running process's; if they changed, `unload`, stop, start the new one and rebind it. A local process that dies is reported like any lost peer, and *Start* restarts it.
-- [ ] *Simulation → Start Local Processes*.
+- [x] `simulation/local_processes.*` from `workbench.yaml → local_processes`: starts the World and the Driver Host with `--world-id local-world` and `--host-id` set to the scenario's first host id, waits for their liveliness tokens and binds them like scouted ones; collects their stdout and stderr into the log panel tagged by source; stops them with the session (after `disconnect`) on exit.
+  - *As implemented:* `simulation/local_processes` starts each process suspended in a job object that kills it with the Workbench, then reads its stdout and stderr a line at a time; the Log panel shows them tagged by source, stderr as warnings. `workbench.yaml`'s new `local_processes` section has `enabled` and an `executable` and `configuration` per process, relative to the executable's directory (default `avis_world.exe` and `avis_driver_host.exe` next to it). Binding is the connection thread's new `bind_local`: it searches until the liveliness tokens are found (at most 15 s from the app), then binds them like the Connect dialog. The Driver Host starts once a scenario is open, since its id is the scenario's first host's; a newly opened scenario with another first host restarts it. At exit the connection thread disconnects first, then the processes are killed: a GUI process can't send them a console Ctrl event.
+- [x] **Restart after a rebuild**: before every *Start*, compare each executable's last-write time and size with the running process's; if they changed, `unload`, stop, start the new one and rebind it. A local process that dies is reported like any lost peer, and *Start* restarts it.
+  - *As implemented:* `local_processes::ensure`, which *Start* calls once local processes are in use: it starts what isn't running and restarts what changed (the executable's last-write time or size, or the host id), then *Start* waits for `bind_local`, which unbinds a process bound under the same id but another Zenoh id before binding the new one. There's no `unload` before a restart: *Start* is only possible while stopped, when nothing is loaded. A process that exits on its own is logged as an error ("it's lost; Start restarts it"); during a run the coordinator reports the lost peer as before.
+- [x] *Simulation → Start Local Processes*.
+  - *As implemented:* while stopped. It also marks local processes as in use, so later *Start*s check them.
 
 **Tests** (`test_local_processes.cpp`, `[workbench]`, with a tiny test executable that declares a liveliness token): it's started, found and bound; touching its binary restarts it before the next start; killing it reports it lost.
+
+*As implemented:* the test executable is `avis_local_process_fake`, built next to `avis_tests.exe`: with `--world-id` it runs the fake World, with `--host-id` the fake host, connecting to the endpoints its `--configuration` file lists. `test_local_processes.cpp` has 4 cases:
+- Both started, their stdout and stderr lines tagged, then found and bound (the host's `build_id` read), nothing done by a second `ensure`, and no exit reported when they're stopped.
+- A touched executable restarting both, with the World rebound under a new Zenoh id; another first host id restarting only the Driver Host.
+- A killed World reported with its exit code, then started again.
+- A missing executable failing to start.
+
+A smoke run of the app with `local_processes.enabled` pointing at the fake started the World at startup and bound it. The real World and Driver Host weren't built here; the end-to-end run with them is task 21.6.
 
 ## 12.28 Capture and the lidar sensor check
 12 §11.1, 02a §9, 05 §8.5.

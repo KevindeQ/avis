@@ -88,6 +88,17 @@ namespace avis::workbench::simulation
         // The Connect dialog's Connect: the World, and the host per slot; an empty id disconnects
         void connect(std::string world_id, std::map<std::string, std::string> hosts_by_slot);
 
+        // Local processes (12 §13): searches until the World `world_id` (empty: none) and the host `host_id` (empty:
+        // none) are found, at most `timeout`, then binds them, the host in `slot`, like the Connect dialog. One already
+        // bound under the same id but another Zenoh id (a restarted process) is unbound first. `done` gets whether
+        // everything asked was bound, on the connection thread.
+        void bind_local(
+            std::string world_id,
+            std::string slot,
+            std::string host_id,
+            std::chrono::milliseconds timeout,
+            std::function<void(bool bound)> done = {});
+
         // Whether connections may change
         void set_simulation_stopped(bool stopped);
 

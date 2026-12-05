@@ -9,6 +9,7 @@ add_library(AVIS_WORKBENCH_SIMULATION STATIC
 	lockstep_coordinator.cpp
 	lockstep_run.cpp
 	lockstep_status.cpp
+	local_processes.cpp
 	lockstep_watches.cpp
 	open_run_provider.cpp
 	remote_logs.cpp

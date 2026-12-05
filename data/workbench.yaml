@@ -52,6 +52,10 @@ inspection:
   pause_on: []
   signal_history_limit: 1000000
 tile_cache: {path: "", size_limit_gib: 8.0}
+local_processes:
+  enabled: false
+  world: {executable: avis_world.exe, configuration: ""}
+  driver_host: {executable: avis_driver_host.exe, configuration: ""}
 screenshots:
   folder: ""
   custom: {width: 3840, height: 2160}

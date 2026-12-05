@@ -5,9 +5,11 @@
 #include "avis/threading/thread_options.h"
 #include "avis/threading/thread_pool.h"
 
+#include <algorithm>
 #include <chrono>
 #include <format>
 #include <iterator>
+#include <thread>
 #include <utility>
 
 namespace avis::workbench::simulation
@@ -147,6 +149,104 @@ namespace avis::workbench::simulation
                     {
                         note(binding_->bind_host(slot, host_id));
                     }
+                }
+            });
+    }
+
+    void connection_thread::bind_local(
+        std::string world_id,
+        std::string slot,
+        std::string host_id,
+        const std::chrono::milliseconds timeout,
+        std::function<void(bool bound)> done)
+    {
+        post(
+            [this,
+             world_id = std::move(world_id),
+             slot = std::move(slot),
+             host_id = std::move(host_id),
+             timeout,
+             done = std::move(done)]
+            {
+                const auto world_peer = [&]() -> const discovered_world*
+                {
+                    const auto found = std::ranges::find_if(
+                        binding_->peers().worlds,
+                        [&](const discovered_world& peer) { return peer.description.world_id == world_id; });
+                    return found == binding_->peers().worlds.end() ? nullptr : &*found;
+                };
+                const auto host_peer = [&]() -> const discovered_host*
+                {
+                    const auto found = std::ranges::find_if(
+                        binding_->peers().hosts,
+                        [&](const discovered_host& peer) { return peer.description.host_id == host_id; });
+                    return found == binding_->peers().hosts.end() ? nullptr : &*found;
+                };
+
+                // Their liveliness tokens appear once they're up: search until both are found
+                const auto deadline = std::chrono::steady_clock::now() + timeout;
+                bool found = false;
+                while (!stop_.stop_requested())
+                {
+                    if (search() && (world_id.empty() || world_peer() != nullptr) &&
+                        (host_id.empty() || host_peer() != nullptr))
+                    {
+                        found = true;
+                        break;
+                    }
+                    if (std::chrono::steady_clock::now() >= deadline)
+                    {
+                        break;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds{ 200 });
+                }
+                if (!found)
+                {
+                    messages_.push_back(
+                        std::format(
+                            "the local processes weren't found within {} ms{}{}",
+                            timeout.count(),
+                            world_id.empty() ? "" : std::format(" (World '{}')", world_id),
+                            host_id.empty() ? "" : std::format(" (host '{}')", host_id)));
+                    if (done)
+                    {
+                        done(false);
+                    }
+                    return;
+                }
+
+                bool bound = true;
+                const auto note = [&](const result<void>& outcome)
+                {
+                    if (!outcome)
+                    {
+                        bound = false;
+                        messages_.push_back(outcome.error().message);
+                    }
+                };
+                if (!world_id.empty())
+                {
+                    const std::optional<bound_world>& current = binding_->world();
+                    if (current && current->endpoint->id() == world_id && current->zenoh_id != world_peer()->zenoh_id)
+                    {
+                        note(binding_->unbind_world());
+                    }
+                    note(binding_->bind_world(world_id, &messages_));
+                }
+                if (!host_id.empty())
+                {
+                    const std::vector<bound_host>& hosts = binding_->hosts();
+                    const auto current = std::ranges::find(hosts, slot, &bound_host::slot);
+                    if (current != hosts.end() && current->endpoint->id() == host_id &&
+                        current->zenoh_id != host_peer()->zenoh_id)
+                    {
+                        note(binding_->unbind_host(slot));
+                    }
+                    note(binding_->bind_host(slot, host_id));
+                }
+                if (done)
+                {
+                    done(bound);
                 }
             });
     }

@@ -239,6 +239,11 @@ workbench_root::workbench_root(
                 hosts.push_back(id.toStdString());
             }
             connection_thread_->set_scenario_hosts(std::move(hosts));
+            // The local Driver Host runs as the scenario's first host
+            if (local_processes_used_ && !ids.isEmpty())
+            {
+                ensure_local_processes({});
+            }
         });
     QObject::connect(
         &run_editor_,
@@ -450,6 +455,7 @@ workbench_root::~workbench_root()
     // waiting for the GPU.
     simulation_.reset();
     connection_thread_.reset(); // disconnects the World and the hosts
+    local_processes_.reset(); // then the local ones end
     camera_.set_frame_loop(nullptr);
     frame_loop_.reset();
     completion_notifier_.reset();
@@ -718,7 +724,100 @@ void workbench_root::showTestBanner()
 
 void workbench_root::startSimulation()
 {
-    post(avis::workbench::simulation::start_simulation{});
+    if (!local_processes_used_)
+    {
+        post(avis::workbench::simulation::start_simulation{});
+        return;
+    }
+    // A rebuilt or dead local process is restarted and rebound first (12 §13)
+    ensure_local_processes(
+        [this](const bool ok)
+        {
+            if (ok)
+            {
+                post(avis::workbench::simulation::start_simulation{});
+            }
+        });
+}
+
+void workbench_root::startLocalProcesses()
+{
+    local_processes_used_ = true;
+    ensure_local_processes({});
+}
+
+std::optional<std::string> workbench_root::first_scenario_host()
+{
+    const avis::simulation::run_files& files = run_editor_.files().document().files();
+    if (files.hosts.empty())
+    {
+        return std::nullopt;
+    }
+    return files.hosts.front().id;
+}
+
+void workbench_root::ensure_local_processes(std::function<void(bool ok)> then)
+{
+    if (local_processes_ == nullptr || connection_thread_ == nullptr)
+    {
+        avis::log::get("workbench")->warn("local processes: workbench.yaml's local_processes names no executable");
+        if (then)
+        {
+            then(false);
+        }
+        return;
+    }
+    const std::optional<std::string> host = first_scenario_host();
+    std::vector<avis::workbench::simulation::local_start> started;
+    auto ensured = local_processes_->ensure(host, &started);
+    if (!ensured)
+    {
+        avis::log::get("workbench")->error("local processes: {}", ensured.error().message);
+    }
+    for (const avis::workbench::simulation::local_start& start : started)
+    {
+        avis::log::get("workbench")
+            ->info(
+                "local processes: {} the {} as '{}' ({})",
+                start.restarted ? "restarted" : "started",
+                avis::workbench::simulation::to_string(start.role),
+                start.id,
+                start.reason);
+    }
+    if (started.empty())
+    {
+        if (then)
+        {
+            then(ensured.has_value());
+        }
+        return;
+    }
+
+    // Bound like scouted ones once their liveliness tokens are seen
+    std::string world;
+    std::string host_id;
+    for (const avis::workbench::simulation::local_start& start : started)
+    {
+        (start.role == avis::workbench::simulation::local_role::world ? world : host_id) = start.id;
+    }
+    connection_thread_->bind_local(
+        std::move(world),
+        host_id,
+        host_id,
+        std::chrono::milliseconds{ 15000 },
+        [this, then = std::move(then)](const bool bound)
+        {
+            QMetaObject::invokeMethod(
+                this,
+                [then, bound]()
+                {
+                    if (then)
+                    {
+                        then(bound);
+                    }
+                },
+                Qt::QueuedConnection);
+        });
 }
 
 void workbench_root::pauseSimulation()
@@ -938,6 +1037,55 @@ void workbench_root::start_connections(const bool demo_scene)
         return;
     }
     connection_thread_ = std::move(*started);
+
+    // The local processes (12.27), started now when workbench.yaml says so
+    const auto& local = configuration().local_processes;
+    const std::filesystem::path directory = executable_directory();
+    if (!local.world.executable.empty() || !local.driver_host.executable.empty())
+    {
+        using avis::workbench::configuration::resolve_local_path;
+        local_processes_ = std::make_unique<avis::workbench::simulation::local_processes>(
+            avis::workbench::simulation::local_processes_settings{
+                .world = { .executable = resolve_local_path(local.world.executable, directory),
+                           .configuration = resolve_local_path(local.world.configuration, directory) },
+                .driver_host = { .executable = resolve_local_path(local.driver_host.executable, directory),
+                                 .configuration = resolve_local_path(local.driver_host.configuration, directory) } },
+            avis::workbench::simulation::local_processes::callbacks{
+                .line =
+                    [this](const std::string& source, const bool error, std::string line)
+                {
+                    QMetaObject::invokeMethod(
+                        &log_,
+                        [this, source, error, line = std::move(line)]()
+                        {
+                            log_.append(
+                                { avis::workbench::ui::log_record{ .time = QDateTime::currentDateTime(),
+                                                                   .level = error ? avis::log_level::warn :
+                                                                                    avis::log_level::info,
+                                                                   .logger = QStringLiteral("output"),
+                                                                   .message = QString::fromStdString(line),
+                                                                   .source = QString::fromStdString(source) } });
+                        },
+                        Qt::QueuedConnection);
+                },
+                .exited =
+                    [](const avis::workbench::simulation::local_role role,
+                       const std::string& source,
+                       const std::uint32_t code)
+                {
+                    avis::log::get("workbench")
+                        ->error(
+                            "the local {} ({}) exited with code {}: it's lost; Start restarts it",
+                            avis::workbench::simulation::to_string(role),
+                            source,
+                            code);
+                } });
+        if (local.enabled && !demo_scene)
+        {
+            local_processes_used_ = true;
+            ensure_local_processes({});
+        }
+    }
     connections_.set_state(connection_thread_->state());
     run_editor_.set_connections(connection_thread_->state());
     process_panels_.set_connections(connection_thread_->state());

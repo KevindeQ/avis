@@ -30,9 +30,9 @@ namespace avis::workbench::configuration
         constexpr std::string_view default_log_file_name = "workbench.log";
 
         // The sections this file reads; any other top-level key is kept as written
-        constexpr std::array<std::string_view, 10> known_sections{
-            "runtime",    "logging",    "render",   "representation", "screenshots",
-            "inspection", "tile_cache", "lockstep", "zenoh",          "ui",
+        constexpr std::array<std::string_view, 11> known_sections{
+            "runtime",    "logging",  "render",          "representation", "screenshots", "inspection",
+            "tile_cache", "lockstep", "local_processes", "zenoh",          "ui",
         };
 
         constexpr std::array<std::pair<std::string_view, log_level>, 7> level_names{ {
@@ -354,6 +354,47 @@ namespace avis::workbench::configuration
             return inspection;
         }
 
+        result<local_processes_configuration>
+            read_local_processes(const yaml_reading::reader& reader, const YAML::Node& root)
+        {
+            local_processes_configuration settings;
+            section local{ reader, root["local_processes"], "local_processes" };
+            local.check_keys({ "enabled", "world", "driver_host" });
+            local.read("enabled", settings.enabled);
+            for (const auto& [key, process] : { std::pair{ std::string_view{ "world" }, &settings.world },
+                                                std::pair{ std::string_view{ "driver_host" }, &settings.driver_host } })
+            {
+                section child = local.child(key);
+                child.check_keys({ "executable", "configuration" });
+                child.read("executable", process->executable);
+                child.read("configuration", process->configuration);
+                if (auto failure = child.take_failure())
+                {
+                    return std::unexpected{ std::move(*failure) };
+                }
+            }
+            if (auto failure = local.take_failure())
+            {
+                return std::unexpected{ std::move(*failure) };
+            }
+            return settings;
+        }
+
+        YAML::Node local_processes_to_yaml(const local_processes_configuration& settings)
+        {
+            YAML::Node local{ YAML::NodeType::Map };
+            local["enabled"] = scalar(settings.enabled);
+            for (const auto& [key, process] :
+                 { std::pair{ "world", &settings.world }, std::pair{ "driver_host", &settings.driver_host } })
+            {
+                YAML::Node node = yaml_reading::flow_map();
+                node["executable"] = yaml_reading::path_scalar(process->executable);
+                node["configuration"] = yaml_reading::path_scalar(process->configuration);
+                local[key] = node;
+            }
+            return local;
+        }
+
         YAML::Node tile_cache_to_yaml(const tile_cache_configuration& settings)
         {
             YAML::Node tile_cache = yaml_reading::flow_map();
@@ -440,8 +481,8 @@ namespace avis::workbench::configuration
         return equal(left.runtime, right.runtime) && left.render == right.render &&
                left.representation == right.representation && left.screenshots == right.screenshots &&
                left.inspection == right.inspection && left.tile_cache == right.tile_cache &&
-               left.lockstep == right.lockstep && left.zenoh == right.zenoh && left.ui == right.ui &&
-               left.unknown_sections == right.unknown_sections;
+               left.local_processes == right.local_processes && left.lockstep == right.lockstep &&
+               left.zenoh == right.zenoh && left.ui == right.ui && left.unknown_sections == right.unknown_sections;
     }
 
     result<workbench_configuration>
@@ -501,6 +542,13 @@ namespace avis::workbench::configuration
                 return std::unexpected{ with_source(std::move(tile_cache).error(), source_name) };
             }
             configuration.tile_cache = std::move(*tile_cache);
+
+            auto local_processes = read_local_processes(reader, root);
+            if (!local_processes)
+            {
+                return std::unexpected{ with_source(std::move(local_processes).error(), source_name) };
+            }
+            configuration.local_processes = std::move(*local_processes);
 
             auto lockstep = read_raw_section(reader, root, "lockstep");
             if (!lockstep)
@@ -565,6 +613,7 @@ namespace avis::workbench::configuration
         root["screenshots"] = screenshots_to_yaml(configuration.screenshots);
         root["inspection"] = inspection_to_yaml(configuration.inspection);
         root["tile_cache"] = tile_cache_to_yaml(configuration.tile_cache);
+        root["local_processes"] = local_processes_to_yaml(configuration.local_processes);
         if (is_given(configuration.lockstep.node))
         {
             root["lockstep"] = configuration.lockstep.node;
@@ -695,6 +744,16 @@ namespace avis::workbench::configuration
             return executable_directory / default_log_file_name;
         }
         return file->is_absolute() ? *file : executable_directory / *file;
+    }
+
+    std::filesystem::path
+        resolve_local_path(const std::filesystem::path& path, const std::filesystem::path& executable_directory)
+    {
+        if (path.empty() || path.is_absolute())
+        {
+            return path;
+        }
+        return executable_directory / path;
     }
 
     std::filesystem::path resolve_tile_cache(

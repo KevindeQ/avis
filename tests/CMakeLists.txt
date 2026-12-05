@@ -63,6 +63,24 @@ target_link_libraries(AVIS_TESTS
 # zenohc.dll next to avis_tests.exe
 avis_deploy_runtime_dependencies(AVIS_TESTS)
 
+# The local processes' stand-in (docs/tasks/12-workbench.md §12.27): the fake World or host as a process of its own,
+# next to avis_tests.exe, which starts it
+add_executable(AVIS_LOCAL_PROCESS_FAKE
+	workbench/local_process_fake.cpp
+	helpers/fake_host.cpp
+	helpers/fake_support.cpp
+	helpers/fake_world.cpp)
+target_compile_features(AVIS_LOCAL_PROCESS_FAKE PUBLIC cxx_std_${AVIS_REQUIRED_CXX_STANDARD})
+set_target_properties(AVIS_LOCAL_PROCESS_FAKE
+	PROPERTIES
+		OUTPUT_NAME "avis_local_process_fake"
+		RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+		CXX_STANDARD_REQUIRED ON
+		CXX_EXTENSIONS OFF)
+target_link_libraries(AVIS_LOCAL_PROCESS_FAKE PRIVATE AVIS_LIB)
+target_include_directories(AVIS_LOCAL_PROCESS_FAKE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+add_dependencies(AVIS_TESTS AVIS_LOCAL_PROCESS_FAKE)
+
 # White-box tests include private library headers (lib/avis/...), e.g. the IO operation registry. Tests in
 # subdirectories (workbench/rendering/) include the helpers as "helpers/<file>.h" too.
 target_include_directories(AVIS_TESTS
@@ -262,6 +280,7 @@ target_sources(AVIS_TESTS
 		workbench/rendering/test_view.cpp
 		workbench/test_camera_controller.cpp
 		workbench/test_discovery.cpp
+		workbench/test_local_processes.cpp
 		workbench/test_lockstep_coordinator.cpp
 		workbench/test_representation_budget.cpp
 		workbench/test_representation_geometry.cpp

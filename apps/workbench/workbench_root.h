@@ -3,6 +3,7 @@
 
 #include "configuration/workbench_configuration.h"
 #include "simulation/connection_thread.h"
+#include "simulation/local_processes.h"
 #include "simulation/open_run_provider.h"
 #include "simulation/simulation_thread.h"
 #include "ui/camera_controller.h"
@@ -11,8 +12,8 @@
 #include "ui/error_reporter.h"
 #include "ui/inspector_model.h"
 #include "ui/layer_model.h"
-#include "ui/process_panels.h"
 #include "ui/log_model.h"
+#include "ui/process_panels.h"
 #include "ui/render_debug_model.h"
 #include "ui/render_options_model.h"
 #include "ui/renderer_bridge.h"
@@ -171,7 +172,11 @@ public:
 
     // The simulation bar and the Simulation menu (12 §6, 03 §3): commands for the tick loop. One the clock's state
     // refuses is logged by the simulation thread.
+    // Before the start, the local processes (12 §13) are started or restarted as needed and rebound
     Q_INVOKABLE void startSimulation();
+    // Simulation → Start Local Processes (12 §13): starts the World and the Driver Host that aren't running, and binds
+    // them
+    Q_INVOKABLE void startLocalProcesses();
     Q_INVOKABLE void pauseSimulation();
     Q_INVOKABLE void resumeSimulation();
     Q_INVOKABLE void stepSimulation();
@@ -355,6 +360,10 @@ private:
     // Starts the connection thread on the runtime's thread pool: the last used World is looked for in the background,
     // unless the demo scene stands in for one. A failure is logged, and nothing can be connected then.
     void start_connections(bool demo_scene);
+    // Starts or restarts the local processes as needed (12.27) and binds what started; `then` runs on the GUI thread
+    // once they're bound (or at once when nothing started), with whether that went well
+    void ensure_local_processes(std::function<void(bool ok)> then);
+    std::optional<std::string> first_scenario_host();
 
     // After start_graphics: the frame chain that renders into the rings (12 §3.4), with a default camera until the
     // camera controller (12.12)
@@ -430,6 +439,10 @@ private:
     // The World and the hosts (12.18): the Connect dialog's data, and the thread that talks to them. The thread is
     // stopped right after the simulation; null when it couldn't start.
     avis::workbench::ui::connection_model connections_;
+    // The local World and Driver Host (12.27): stopped after the connection thread's disconnect. Used once started
+    // (at startup when `local_processes.enabled`, or from the menu).
+    std::unique_ptr<avis::workbench::simulation::local_processes> local_processes_;
+    bool local_processes_used_ = false;
     std::unique_ptr<avis::workbench::simulation::connection_thread> connection_thread_;
 
     bool graphics_requested_ = false; // the window's first sceneGraphInitialized arrived

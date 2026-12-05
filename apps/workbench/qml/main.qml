@@ -229,6 +229,12 @@ ApplicationWindow {
                 text: "&Connect…"
                 onTriggered: connect_dialog.open()
             }
+            Action {
+                // 12 §13: the World and the Driver Host workbench.yaml's local_processes names, started and bound
+                text: "Start &Local Processes"
+                enabled: WorkbenchRoot.simulationStatus.canStart
+                onTriggered: WorkbenchRoot.startLocalProcesses()
+            }
             MenuSeparator {}
             // The clock's commands (03 §3); the bar has the same
             Action {

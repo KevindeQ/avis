@@ -65,6 +65,25 @@ namespace avis::workbench::configuration
         friend bool operator==(const tile_cache_configuration&, const tile_cache_configuration&) = default;
     };
 
+    // `local_processes` (12 §13, D-241): a World and a Driver Host the Workbench starts itself. Paths are relative to
+    // the executable's directory; an empty executable isn't started.
+    struct local_process_configuration
+    {
+        std::filesystem::path executable;
+        std::filesystem::path configuration; // passed as --configuration; empty: none
+
+        friend bool operator==(const local_process_configuration&, const local_process_configuration&) = default;
+    };
+
+    struct local_processes_configuration
+    {
+        bool enabled = false; // start them at startup (Simulation → Start Local Processes starts them anyway)
+        local_process_configuration world{ .executable = "avis_world.exe" };
+        local_process_configuration driver_host{ .executable = "avis_driver_host.exe" };
+
+        friend bool operator==(const local_processes_configuration&, const local_processes_configuration&) = default;
+    };
+
     // `ui`: what the Workbench remembers between runs (12 §6.2, §8). Window geometry and panel layout are per-user UI
     // state and live in QSettings instead. The Render menu's choices go back into `render` (ao, taa and shadows
     // `enabled`, the tonemapper, the exposure).
@@ -109,6 +128,7 @@ namespace avis::workbench::configuration
         screenshot_settings screenshots; // 12 §6.3
         inspection_settings inspection; // 12 §8
         tile_cache_configuration tile_cache; // 12 §12
+        local_processes_configuration local_processes; // 12 §13
         raw_section lockstep; // 02 §6.2, parsed in Part B
         raw_section zenoh; // as written, and
         network::session_configuration network; // what it says (02 §2)
@@ -159,6 +179,10 @@ namespace avis::workbench::configuration
         const workbench_configuration& configuration, const std::filesystem::path& executable_directory);
 
     // The tile cache's folder: tile_cache.path, relative to the executable's directory, or tile_cache next to it
+    // A local process's path (executable or configuration) against the executable's directory; empty stays empty
+    std::filesystem::path
+        resolve_local_path(const std::filesystem::path& path, const std::filesystem::path& executable_directory);
+
     std::filesystem::path resolve_tile_cache(
         const workbench_configuration& configuration, const std::filesystem::path& executable_directory);
 } // namespace avis::workbench::configuration
