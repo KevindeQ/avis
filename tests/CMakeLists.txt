@@ -141,6 +141,7 @@ target_sources(AVIS_TESTS
 		driver_host/test_driver_host_configuration.cpp
 		driver_host/test_example_models.cpp
 		driver_host/test_fault_firewall.cpp
+		driver_host/test_fault_test_models.cpp
 		driver_host/test_host_load.cpp
 		driver_host/test_host_service.cpp
 		driver_host/test_host_step_executor.cpp

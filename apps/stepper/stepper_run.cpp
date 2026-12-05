@@ -395,17 +395,43 @@ namespace avis::stepper
 
             void handle(const wsim::step_failed& failed, const clock::time_point now)
             {
-                if (finished_)
+                const sim::step_failure_kind kind = wsim::kind_of(failed.failure);
+                // A fault reported after a failure of the same step replaces it, as in the coordinator: a lost World's
+                // step query fails with no reply at the moment its token goes (world_lost)
+                const bool replaces = finished_ && failure_ended_ && kind == sim::step_failure_kind::fault &&
+                                      outcome_.code == exit_code::lockstep_failure;
+                if (finished_ && !replaces)
                 {
                     return;
                 }
-                const sim::step_failure_kind kind = wsim::kind_of(failed.failure);
+                // The coordinator's messages often start with the step and the status, which this line has already
+                std::string_view detail = failed.message;
+                if (failed.step)
+                {
+                    const std::string step_prefix = std::format("step {}: ", *failed.step);
+                    if (detail.starts_with(step_prefix))
+                    {
+                        detail.remove_prefix(step_prefix.size());
+                    }
+                }
+                const std::string failure_prefix = std::format("{}: ", wsim::to_string(failed.failure));
+                if (detail.starts_with(failure_prefix))
+                {
+                    detail.remove_prefix(failure_prefix.size());
+                }
                 std::string message = std::format(
                     "{}{}{}: {}",
                     failed.step ? std::format("step {}: ", *failed.step) : std::string{},
                     failed.process.empty() ? "" : failed.process + ": ",
                     wsim::to_string(failed.failure),
-                    failed.message);
+                    detail);
+                if (replaces)
+                {
+                    outcome_.code = exit_code::fault;
+                    outcome_.message = std::move(message);
+                    return;
+                }
+                failure_ended_ = true;
                 finish(kind == sim::step_failure_kind::fault ? exit_code::fault : exit_code::lockstep_failure, message);
                 carry_out(controller_.step_failed(kind, std::move(message), now), "step failed");
             }
@@ -436,6 +462,7 @@ namespace avis::stepper
             std::optional<clock::time_point> wake_at_;
             std::optional<sim::step_index> committing_; // the step whose samples observer->apply() reports
             bool finished_ = false;
+            bool failure_ended_ = false; // finished by a step failure
             bool unload_sent_ = false;
             bool unloaded_ = false;
             std::optional<clock::time_point> unload_deadline_;

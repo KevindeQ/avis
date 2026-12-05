@@ -10,7 +10,9 @@
 // - a repeat of the phase in progress is **held**, and answered once with the same result;
 // - the last reply of each phase of the current step is cached, so a repeat gets it again (and the executor
 //   re-publishes, 02a §3.5); any other step is out_of_order;
-// - layers is answered at once in every bound state.
+// - layers is answered at once in every bound state;
+// - in debug mode, the World's or the Workbench's token that goes is given debug_peer_grace to come back before the
+//   host unloads or unbinds: thawing from a breakpoint, the host's Zenoh drops their silent links (02 §8.1).
 //
 // While loading or in a phase, it publishes host_status every heartbeat interval (500 ms), and once when it ends.
 //
@@ -49,6 +51,9 @@ namespace avis::driver_host
         // Bound in this order, unbound in reverse; they outlive the service
         std::vector<application::session_endpoints*> endpoints;
         std::chrono::milliseconds heartbeat_interval{ 500 }; // host_status (02a §3.4)
+        // In debug mode, how long the World's or the Workbench's token may be gone before the host acts on it: a host
+        // thawing from a breakpoint loses them for a moment (02 §8.1)
+        std::chrono::milliseconds debug_peer_grace{ 30'000 };
     };
 
     class host_service

@@ -86,10 +86,36 @@ flowchart LR
 ## 21.4 Fault, debug-mode and lost-process tests
 13 §6, 02 §8, §8.1, 05a §8, §9.
 
-- [ ] `AVIS_BUILD_TEST_MODELS` (a CMake option, on in test builds): fault test models registered in the Driver Host: `test_throws`, `test_returns_error`, `test_null_dereference`, `test_nan_pose`, `test_wrong_time`, `test_sleeps` (configurable by parameter, at a configurable step).
-- [ ] `system_model_faults`: each test model through the stepper: the World reports `host_fault` with the fault text at the right step; the stepper's step result carries it; after `test_null_dereference` a reload creates a fresh instance and the run reaches the fault step again.
-- [ ] `system_debug_mode`: a Driver Host with `--debug` whose model sleeps longer than the host timeout and Zenoh's default lease completes the step without a pause; the same without `--debug` gives `host_unresponsive`.
-- [ ] `system_world_lost`, `system_host_lost`: killing the World mid-run makes the stepper report `disconnected` and the host unload; killing the host makes the World report `host_lost` and the stepper pause; a restart requires a reload (A-16).
+- [x] `AVIS_BUILD_TEST_MODELS` (a CMake option, on in test builds): fault test models registered in the Driver Host: `test_throws`, `test_returns_error`, `test_null_dereference`, `test_nan_pose`, `test_wrong_time`, `test_sleeps` (configurable by parameter, at a configurable step).
+  *As implemented:* `tests/driver_host/test_models/fault_test_models.cpp`, which `apps/driver_host/CMakeLists.txt` adds to `AVIS_DRIVER_HOST_COMPONENTS` when the option (ON, from task 21.3) is set; so they're in the deployed `avis_driver_host.exe`, and the Workbench can pick them (21.6). They're parked at the spawn (zero speed, the step's time), and fail once at `at_step` (integer, default 10) in `phase` (`advance` | `observe`, default `observe`):
+  - `test_throws` throws a `std::runtime_error` ("test_throws: thrown at step k in observe");
+  - `test_returns_error` returns an error;
+  - `test_null_dereference` writes through a null pointer;
+  - `test_nan_pose` reports a NaN x in advance;
+  - `test_wrong_time` reports `t_k + 1 ns` in advance.
+
+  `test_sleeps` doesn't fail: it sleeps `duration` seconds (default 10). With `freeze_process: true` it first suspends every other thread of the process (listed with a Toolhelp snapshot, all of them suspended, then resumed after the sleep), which is how a breakpoint freezes a host, heartbeats and Zenoh included. `fault_test_models.h` lists the names, and the conformance suite skips them.
+- [x] `system_model_faults`: each test model through the stepper: the World reports `host_fault` with the fault text at the right step; the stepper's step result carries it; after `test_null_dereference` a reload creates a fresh instance and the run reaches the fault step again.
+  *As implemented:* `tests/system/model_faults.py`. One World and one host serve every case, each a run file and host setup written into the test's directory (`avis_system.host_setup`, `avis_system.scenario`) on the synthetic world. For each fault model the stepper ends with exit code 6 and the line "step k: host-a: host_fault: …", and the World logs "step k faulted: host_fault, host host-a: …", both with the model's text. The texts are, for example, "the vehicle state's pose.position isn't finite", "the vehicle state is at 180000001 ns, not at t_9 = 180000000 ns" and "access violation (0xC0000005) writing 0x0 at avis_driver_host.exe+0x32b080". `test_null_dereference` runs twice: the second run loads a fresh instance and faults at the same step. `test_sleeps` (3 s at step 5) is a silent slowdown: 20 steps, no fault. At the end both processes stop with exit code 0, the host with its abandoned instance too. The stepper's failure line used to repeat the step and the status that the coordinator's message already starts with; it now drops them from the message.
+- [x] `system_debug_mode`: a Driver Host with `--debug` whose model sleeps longer than the host timeout and Zenoh's default lease completes the step without a pause; the same without `--debug` gives `host_unresponsive`.
+  *As implemented:* `tests/system/debug_mode.py`, with `test_sleeps` freezing the host (`freeze_process`) for 12 s at step 5. A model that only sleeps wouldn't do: the host's service thread keeps beating, so nobody would time out even without `--debug` (05a §8's hang). Without `--debug`, the World reports "step 5 faulted: host_unresponsive, host host-a: host-a silent for 5014 ms in observe 5", and the stepper ends with it (exit code 7). With `--debug`, the run first **hung**. The host's 1 h lease kept the others waiting, but on thawing, the host's own Zenoh found the World's and the stepper's links silent for longer than *their* 10 s leases and dropped them. Their tokens went with them, and the host unloaded and unbound at once, while the World waited for it forever. Fixed on both sides (02 §8.1):
+  - The host, in debug mode, gives the World's and the Workbench's tokens `host_service_options::debug_peer_grace` (30 s) to come back. They were back 20 ms later.
+  - The World re-sends the pending phase as soon as a suspended host's token reappears, instead of at the 60 s query backstop.
+
+  Now the debug run completes its 10 steps in 12.4 s, without a fault.
+- [x] `system_world_lost`, `system_host_lost`: killing the World mid-run makes the stepper report `disconnected` and the host unload; killing the host makes the World report `host_lost` and the stepper pause; a restart requires a reload (A-16).
+  *As implemented:* `tests/system/lost_process.py --lost world|host`, on the determinism tests' synthetic run with the host's 20 ms observe delay, so the run is still going when the process is killed (`TerminateProcess`) after step 100 (from the stepper's flushed hash file).
+  - World: the stepper ends with "world-system: world_lost: 'world-system' is gone: its liveliness token went" (the coordinator shows the World `disconnected`; exit code 6), and the host logs "the World is gone: unloading the run".
+  - Host: the World logs "step k faulted: host_lost, host host-a", and the stepper pauses on `host_lost` and ends (exit code 6).
+  - In both cases the killed process is started again and a new run, a new load from step 0, completes 50 steps.
+
+  Two real races turned up, both now fixed (02 §8):
+  - The World's phase query to the killed host ended with no reply before its token went, and was reported as `host_fault`. A query without any reply now means `host_lost`.
+  - The stepper's step query to the killed World failed (`request_failed`, exit code 7) at the same moment as `world_lost`. A later fault now replaces a failure of the same step, as in the coordinator.
+
+  The restarted World is configured to connect to the host itself (`world_restarted.yaml`), because with multicast scouting off nothing makes the host↔World link again soon. On a network with scouting, scouting does.
+
+*As implemented — tests:* the four system tests above, in Debug and Release: `system_model_faults` takes 4–5 s, `system_debug_mode` 27 s, `system_world_lost` 14 s and `system_host_lost` 12 s; `system_determinism_synthetic` still passes with the same hashes. In `AVIS_TESTS`, `test_fault_test_models.cpp` (with the option) covers each fault model failing at its step with its text, `test_sleeps` sleeping only at its step, and `freeze_process` stopping another thread for the whole sleep. `test_host_service.cpp` checks that in debug mode the World and the Workbench may come back within the grace, and that the host unloads and unbinds when they don't. The stepper's fault message is checked to give the step and status once.
 
 ## 21.5 Shared memory and performance
 02 §2.1, 02a §5.5, D-235, D-301.

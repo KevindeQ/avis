@@ -246,6 +246,8 @@ A crash takes the Driver Host down, never the World or the Workbench.
 - **The message** has the exception's name and code, an access violation's address, and where it happened as module and offset: *"access violation (0xC0000005) reading 0x0 at avis_driver_host.exe+0x1a2b"*. Any code counts, except a stack overflow and a heap corruption. `std::abort`, a failed assertion and a throwing destructor end the process too.
 - **The watchdog** has its own thread, so a dump doesn't hold up the heartbeat's timing more than the moment in which the process stands still. It writes one dump per call, `driver_host_hang_<yyyymmdd>_<hhmmss>_<pid>.dmp` next to the log, with a warning that names the model and the call. A World request counts as part of the call that waits for it; the wait for samples doesn't.
 
+> **As implemented** (task 21.4): with the CMake option `AVIS_BUILD_TEST_MODELS` (ON), the host also registers the fault test models from `tests/driver_host/test_models/fault_test_models.cpp`: `test_throws`, `test_returns_error`, `test_null_dereference`, `test_nan_pose`, `test_wrong_time` and `test_sleeps`. Each stays parked at its spawn and fails once, at the step `at_step` (default 10), in the call `phase` (`advance` or `observe`; the NaN pose and the wrong time are advance's). `test_sleeps` doesn't fail: it sleeps `duration` seconds, and with `freeze_process: true` it suspends every other thread of the host meanwhile, as a breakpoint does (§9). The conformance suite leaves them out. `system_model_faults` runs each through the stepper and finds the fault at its step in both the World's log and the stepper's result. The messages are, for example, *"the model 'test_null_dereference' failed in observe: access violation (0xC0000005) writing 0x0 at avis_driver_host.exe+0x32b080"*. After that fault a second run creates a fresh instance and reaches the fault again.
+
 ## 9. Debug mode
 
 Model authors debug inside the Driver Host, for example at a breakpoint in `observe`. A breakpoint freezes the whole process, Zenoh's threads included, so debugging gets an explicit mode:
@@ -255,6 +257,8 @@ Model authors debug inside the Driver Host, for example at a breakpoint in `obse
 - **Effects elsewhere**: the Workbench passes the flag to the World, and neither times out on this host's silence ([02 §8.1](02-communication.md#81-with-a-process-in-debug-mode)).
 - **Attach after startup** doesn't change the lease; start with `--debug` when planning to debug.
 - **Determinism** is unaffected: debug mode changes only wall-clock limits.
+
+> **As implemented** (task 21.4): debug mode also makes the host patient with the World's and the Workbench's tokens. When it thaws from a breakpoint, its Zenoh drops their links (their leases have run out on its side) and makes them again a moment later, so a token that goes is given 30 s (`host_service_options::debug_peer_grace`) to come back before the host unloads or unbinds ([02 §8.1](02-communication.md#81-with-a-process-in-debug-mode)).
 
 ## 10. Configuration and CLI
 

@@ -91,6 +91,11 @@ target_compile_definitions(AVIS_DRIVER_HOST_COMPONENTS PRIVATE AVIS_DRIVER_HOST_
 option(AVIS_BUILD_TEST_MODELS "Build the Driver Host's test models and testing settings." ON)
 if(AVIS_BUILD_TEST_MODELS)
 	target_compile_definitions(AVIS_DRIVER_HOST_COMPONENTS PUBLIC AVIS_BUILD_TEST_MODELS)
+	# The fault test models (test_throws, test_null_dereference, …) live with the tests but register in the host
+	target_sources(AVIS_DRIVER_HOST_COMPONENTS
+		PRIVATE
+			"${AVIS_SRC_DIR}/tests/driver_host/test_models/fault_test_models.cpp"
+			"${AVIS_SRC_DIR}/tests/driver_host/test_models/fault_test_models.h")
 endif()
 target_link_libraries(AVIS_DRIVER_HOST_COMPONENTS
 	PUBLIC

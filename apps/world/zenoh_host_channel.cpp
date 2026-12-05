@@ -368,11 +368,18 @@ namespace avis::world
                 }
                 else
                 {
+                    // No reply at all, not even a refusal: the host's queryable is gone with its session. Its token
+                    // goes at the same moment, and whichever is seen first, the step is host_lost (02 §8).
+                    const bool gone = network::is_error(error, network::network_error_kind::no_reply);
                     timers->cancel(pending->timer);
                     completions.push_back(
                         { std::move(pending->done),
-                          { .kind = backstop ? phase_outcome_kind::unresponsive : phase_outcome_kind::failed,
-                            .message = error.message } });
+                          gone ? phase_outcome{ .kind = phase_outcome_kind::lost,
+                                                .message =
+                                                    std::format("{} is gone: {}", options.host_id, error.message) } :
+                                 phase_outcome{ .kind = backstop ? phase_outcome_kind::unresponsive :
+                                                                   phase_outcome_kind::failed,
+                                                .message = error.message } });
                 }
             }
             run(completions);
@@ -407,27 +414,36 @@ namespace avis::world
         void on_token(const network::liveliness_event event)
         {
             std::vector<deferred_completion> completions;
+            std::vector<deferred_launch> launches;
             {
                 const std::scoped_lock lock{ mutex };
                 if (event == network::liveliness_event::appeared)
                 {
+                    // Back from a breakpoint: its reply to the pending phase may have gone with its old links, so the
+                    // phase is asked again at once (the host holds a repeat or answers from its cache, 02a §3.5)
+                    if (suspended && pending && pending->done && !stopping)
+                    {
+                        launches.push_back(launch(*pending));
+                    }
                     suspended = false;
                     activity.touch(clock::now());
-                    return;
                 }
-                if (activity.debug_mode())
+                else if (activity.debug_mode())
                 {
                     suspended = true; // "suspended?": the phase waits on (02 §8.1)
-                    return;
                 }
-                token_lost = true;
-                if (pending && pending->done)
+                else
                 {
-                    timers->cancel(pending->timer);
-                    completions.push_back({ std::move(pending->done), lost_outcome() });
+                    token_lost = true;
+                    if (pending && pending->done)
+                    {
+                        timers->cancel(pending->timer);
+                        completions.push_back({ std::move(pending->done), lost_outcome() });
+                    }
                 }
             }
             run(completions);
+            send(launches);
         }
 
         void shut_down()

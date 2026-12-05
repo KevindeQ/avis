@@ -60,6 +60,31 @@ if(CMAKE_BUILD_TYPE STREQUAL "Debug")
 	set_tests_properties(system_determinism_kitti360 PROPERTIES DISABLED TRUE)
 endif()
 
+# 21.4: faults, debug mode and lost processes, which need the Driver Host's test models (and its testing section)
+if(AVIS_BUILD_TEST_MODELS)
+	set(AVIS_SYSTEM_SYNTHETIC_HOST
+		--world-setup "${CMAKE_CURRENT_SOURCE_DIR}/runs/worlds/synthetic.yaml"
+		--contact-mesh "${AVIS_SRC_DIR}/data/vehicles/compact_car_contact.glb"
+		--worlds-root "${AVIS_SRC_DIR}/tests/data/worlds")
+
+	# Each fault test model through the stepper, against one World and one host
+	avis_add_system_test(system_model_faults model_faults.py ${AVIS_SYSTEM_SYNTHETIC_HOST})
+	set_tests_properties(system_model_faults PROPERTIES LABELS "system;gpu")
+
+	# A host frozen as by a breakpoint, with and without --debug
+	avis_add_system_test(system_debug_mode debug_mode.py ${AVIS_SYSTEM_SYNTHETIC_HOST})
+	set_tests_properties(system_debug_mode PROPERTIES LABELS "system;gpu")
+
+	# The World or the host killed in the middle of the determinism tests' run
+	foreach(lost IN ITEMS world host)
+		avis_add_system_test(system_${lost}_lost lost_process.py
+			--lost ${lost}
+			--scenario "${CMAKE_CURRENT_SOURCE_DIR}/runs/synthetic_lane_follower.avis.yaml"
+			--worlds-root "${AVIS_SRC_DIR}/tests/data/worlds")
+		set_tests_properties(system_${lost}_lost PROPERTIES LABELS "system;gpu")
+	endforeach()
+endif()
+
 foreach(executable IN ITEMS AVIS_WORLD AVIS_DRIVER_HOST AVIS_STEPPER)
 	if(NOT TARGET ${executable})
 		message(FATAL_ERROR "The system tests need ${executable}: configure with AVIS_INCLUDE_APPS=ON")

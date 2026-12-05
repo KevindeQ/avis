@@ -80,8 +80,9 @@ def world_configuration(
     listen: list[str],
     connect: list[str],
     datasets_roots: list[Path] | None = None,
+    file_name: str = "world.yaml",
 ) -> Path:
-    path = directory / "world.yaml"
+    path = directory / file_name
     roots = "[" + ", ".join(_yaml_path(root) for root in worlds_roots) + "]"
     datasets = "[" + ", ".join(_yaml_path(root) for root in datasets_roots or []) + "]"
     path.write_text(
@@ -254,6 +255,24 @@ class Process:
             time.sleep(0.1)
         raise SystemTestError(f"{self.name} didn't run within {timeout_s:.0f} s:\n{tail(self.output_path)}")
 
+    def wait(self, timeout_s: float) -> int | None:
+        """
+        Until the process ends: its exit code, None when it's still running after `timeout_s`
+        """
+        assert self.popen is not None
+        try:
+            return self.popen.wait(timeout_s)
+        except subprocess.TimeoutExpired:
+            return None
+
+    def kill(self) -> None:
+        """
+        Ends the process at once, as a crash does: its peers see its session go
+        """
+        assert self.popen is not None
+        self.popen.kill()
+        self.popen.wait()
+
     def stop(self, timeout_s: float = 30.0) -> int | None:
         """
         Asks the process to stop, kills it when it doesn't; its exit code, None when it had to be killed
@@ -311,12 +330,12 @@ class StepperResult:
 
 
 def run_stepper(
-    binaries: Binaries, directory: Path, arguments: list[str], timeout_s: float = 900.0
+    binaries: Binaries, directory: Path, arguments: list[str], timeout_s: float = 900.0, output_name: str = "stepper"
 ) -> StepperResult:
     """
-    The stepper in `directory`, its console output in stepper.out there
+    The stepper in `directory`, its console output in <output_name>.out there
     """
-    output_path = directory / "stepper.out"
+    output_path = directory / f"{output_name}.out"
     with open(output_path, "w", encoding="utf-8") as output:
         try:
             completed = subprocess.run(
@@ -331,6 +350,69 @@ def run_stepper(
         except subprocess.TimeoutExpired:
             code = -1
     return StepperResult(code, output_path.read_text(encoding="utf-8", errors="replace"))
+
+
+def host_setup(path: Path, model: str, parameters: dict[str, object], contact_mesh: Path) -> Path:
+    """
+    A host setup without sensors for a model with scalar parameters
+    """
+    values = ", ".join(f"{name}: {_yaml_value(value)}" for name, value in parameters.items())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "avis_host_setup: 1\n"
+        f'name: "System tests: {model}"\n'
+        f"vehicle: {{ contact_mesh: {{ file: {_yaml_path(contact_mesh)} }} }}\n"
+        f"model: {{ name: {model}, parameters: {{ {values} }} }}\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def scenario(path: Path, name: str, world_setup: Path, host_setup_path: Path, timestep: str = "20ms") -> Path:
+    """
+    A run file with one host, host-a, at the world setup's spawn `start` on its route `recorded_drive`
+    """
+    path.write_text(
+        "avis_scenario: 2\n"
+        f'name: "System test: {name}"\n'
+        f"simulation: {{ timestep: {timestep}, random_seed: 42, duration: recorded }}\n"
+        f"world: {{ setup: {_yaml_path(world_setup)} }}\n"
+        "hosts:\n"
+        f"  - {{ id: host-a, setup: {_yaml_path(host_setup_path)}, spawn: start, route: recorded_drive }}\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _yaml_value(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def new_output(path: Path, since: int) -> tuple[str, int]:
+    """
+    What a process wrote to its console output after offset `since`, and the offset of its end
+    """
+    if not path.exists():
+        return "", since
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return text[since:], len(text)
+
+
+def last_step(hash_file: Path) -> int | None:
+    """
+    The last step a process's hash file has a line of (each committed step is flushed), None before the first
+    """
+    if not hash_file.exists():
+        return None
+    last = None
+    with open(hash_file, encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            fields = line.split()
+            if len(fields) >= 2 and not line.startswith("#") and fields[1].isdigit():
+                last = int(fields[1])
+    return last
 
 
 def processes_report(directory: Path, names: list[str]) -> str:
@@ -356,3 +438,122 @@ def main_wrapper(run) -> None:
         print(f"FAILED: {error}")
         sys.exit(1)
     sys.exit(0)
+
+
+WORLD_PROCESS_ID = "world-system"
+HOST_PROCESS_ID = "host-a"
+
+
+class Rig:
+    """
+    A World and a Driver Host in `directory` on loopback, the host connecting to the World; the stepper connects to both.
+    A process that was killed or stopped can be started again under a new name (its console output goes to
+    <name>.out), with the same configuration and ports.
+    """
+
+    def __init__(
+        self,
+        binaries: Binaries,
+        directory: Path,
+        worlds_roots: list[Path],
+        host_arguments: list[str] | None = None,
+        observe_delay_ms: int = 0,
+    ):
+        self.binaries = binaries
+        self.directory = directory
+        self.host_arguments = host_arguments or []
+        world_port, host_port = free_ports(2)
+        self.world_endpoint = endpoint(world_port)
+        self.host_endpoint = endpoint(host_port)
+        world_configuration(directory, WORLD_PROCESS_ID, worlds_roots, listen=[self.world_endpoint], connect=[])
+        # A World started again reaches the host itself: without scouting nothing else makes the link again soon
+        world_configuration(
+            directory,
+            WORLD_PROCESS_ID,
+            worlds_roots,
+            listen=[self.world_endpoint],
+            connect=[self.host_endpoint],
+            file_name="world_restarted.yaml",
+        )
+        driver_host_configuration(
+            directory,
+            HOST_PROCESS_ID,
+            listen=[self.host_endpoint],
+            connect=[self.world_endpoint],
+            observe_delay_ms=observe_delay_ms,
+        )
+        stepper_configuration(directory, connect=[self.world_endpoint, self.host_endpoint])
+        self.world = self.make_world("world")
+        self.host = self.make_host("driver_host")
+        self.processes: list[Process] = [self.world, self.host]
+
+    def make_world(self, name: str, restarted: bool = False) -> Process:
+        """
+        The World; `restarted` connects it to the host (world_restarted.yaml)
+        """
+        configuration = "world_restarted.yaml" if restarted else "world.yaml"
+        return Process(name, "avis_world", self.binaries.world, ["--configuration", configuration], self.directory)
+
+    def make_host(self, name: str) -> Process:
+        return Process(
+            name,
+            "avis_driver_host",
+            self.binaries.driver_host,
+            ["--configuration", "driver_host.yaml", *self.host_arguments],
+            self.directory,
+        )
+
+    def start(self, process: Process) -> None:
+        if process not in self.processes:
+            self.processes.append(process)
+        process.start()
+        process.wait_running()
+
+    def stepper_arguments(self, scenario_path: Path, steps: int | None = None, hashes: str | None = None) -> list[str]:
+        arguments = [
+            "--configuration",
+            "stepper.yaml",
+            "--scenario",
+            str(scenario_path),
+            "--world",
+            WORLD_PROCESS_ID,
+            "--host",
+            f"{HOST_PROCESS_ID}={HOST_PROCESS_ID}",
+        ]
+        if steps is not None:
+            arguments += ["--steps", str(steps)]
+        if hashes is not None:
+            arguments += ["--record-hashes", hashes]
+        return arguments
+
+    def run_stepper(self, scenario_path: Path, label: str, steps: int | None = None) -> StepperResult:
+        return run_stepper(
+            self.binaries, self.directory, self.stepper_arguments(scenario_path, steps), output_name=label
+        )
+
+    def start_stepper(self, scenario_path: Path, label: str, hashes: str) -> Process:
+        """
+        The stepper in the background, recording its hashes (so its progress can be followed with last_step)
+        """
+        stepper = Process(
+            label,
+            "avis_stepper",
+            self.binaries.stepper,
+            self.stepper_arguments(scenario_path, hashes=hashes),
+            self.directory,
+        )
+        self.processes.append(stepper)
+        stepper.start()
+        return stepper
+
+    def stop(self) -> dict[str, int | None]:
+        """
+        Stops every process still running: their exit codes, None for one that had to be killed
+        """
+        codes = {}
+        for process in reversed(self.processes):
+            codes[process.name] = process.stop()
+        return codes
+
+    def report(self) -> str:
+        return processes_report(self.directory, [process.name for process in self.processes])

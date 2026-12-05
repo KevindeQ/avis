@@ -101,6 +101,9 @@ namespace avis::driver_host
 
         // The run
         std::optional<network::liveliness_watch> world_watch;
+        // In debug mode, the World's or the Workbench's token gone and not yet given up on (02 §8.1)
+        std::optional<std::uint64_t> world_grace;
+        std::optional<std::uint64_t> workbench_grace;
         std::uint64_t run_number = 0; // tells this run's World watch from an earlier run's
         std::uint64_t next_step = 0; // the one advance is expected for
         std::optional<wh::advance_reply> last_advance; // the current step's, or the faulted one's
@@ -205,6 +208,7 @@ namespace avis::driver_host
         void drop_run()
         {
             world_watch.reset();
+            end_grace(world_grace);
             ++run_number;
             next_step = 0;
             last_advance.reset();
@@ -457,7 +461,11 @@ namespace avis::driver_host
                 {
                     if (event == network::liveliness_event::disappeared)
                     {
-                        queue->post([this, watched] { on_workbench_gone(watched); });
+                        queue->post([this, watched] { on_workbench_disappeared(watched); });
+                    }
+                    else
+                    {
+                        queue->post([this, watched] { on_workbench_appeared(watched); });
                     }
                 });
             if (!watch)
@@ -494,6 +502,7 @@ namespace avis::driver_host
             session_queryables.clear();
             status_publisher.reset();
             workbench_watch.reset();
+            end_grace(workbench_grace);
             if (is_bound())
             {
                 log->info("unbound from session {}", bound.session_id);
@@ -509,6 +518,96 @@ namespace avis::driver_host
                 shared_binding = {};
             }
             set_state(state_kind::unbound);
+        }
+
+        // ---- Debug mode's patience with the others (02 §8.1)
+        //
+        // A host thawing from a breakpoint finds the World's and the Workbench's links silent for longer than their
+        // leases, and its Zenoh drops them, with their tokens: they're back once the links are made again, a moment
+        // later. So in debug mode a token that goes is given debug_peer_grace to come back before the host acts on it.
+
+        void end_grace(std::optional<std::uint64_t>& grace)
+        {
+            if (grace)
+            {
+                queue->cancel(*grace);
+                grace.reset();
+            }
+        }
+
+        void on_workbench_disappeared(const std::string& watched)
+        {
+            if (watched != bound.session_id)
+            {
+                return;
+            }
+            if (!description.debug_mode.enabled)
+            {
+                on_workbench_gone(watched);
+                return;
+            }
+            if (workbench_grace)
+            {
+                return;
+            }
+            log->warn(
+                "the Workbench of session {} is gone; in debug mode the host waits {} s for it to come back",
+                watched,
+                std::chrono::duration_cast<std::chrono::seconds>(options.debug_peer_grace).count());
+            workbench_grace = queue->post_after(
+                options.debug_peer_grace,
+                [this, watched]
+                {
+                    workbench_grace.reset();
+                    on_workbench_gone(watched);
+                });
+        }
+
+        void on_workbench_appeared(const std::string& watched)
+        {
+            if (watched != bound.session_id || !workbench_grace)
+            {
+                return;
+            }
+            end_grace(workbench_grace);
+            log->info("the Workbench of session {} is back", watched);
+        }
+
+        void on_world_disappeared(const std::uint64_t run)
+        {
+            if (run != run_number)
+            {
+                return;
+            }
+            if (!description.debug_mode.enabled)
+            {
+                on_world_gone(run);
+                return;
+            }
+            if (world_grace)
+            {
+                return;
+            }
+            log->warn(
+                "the World is gone; in debug mode the host waits {} s for it to come back",
+                std::chrono::duration_cast<std::chrono::seconds>(options.debug_peer_grace).count());
+            world_grace = queue->post_after(
+                options.debug_peer_grace,
+                [this, run]
+                {
+                    world_grace.reset();
+                    on_world_gone(run);
+                });
+        }
+
+        void on_world_appeared(const std::uint64_t run)
+        {
+            if (run != run_number || !world_grace)
+            {
+                return;
+            }
+            end_grace(world_grace);
+            log->info("the World is back");
         }
 
         void on_workbench_gone(const std::string& watched)
@@ -610,7 +709,11 @@ namespace avis::driver_host
                 {
                     if (event == network::liveliness_event::disappeared)
                     {
-                        queue->post([this, run] { on_world_gone(run); });
+                        queue->post([this, run] { on_world_disappeared(run); });
+                    }
+                    else
+                    {
+                        queue->post([this, run] { on_world_appeared(run); });
                     }
                 });
             if (!watch)

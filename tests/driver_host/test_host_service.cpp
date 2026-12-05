@@ -355,6 +355,11 @@ namespace
         // Starts the service on the host's session, and the World's presence; waits until everyone knows them
         void start(host_service_options options = {})
         {
+            // The test host is in debug mode: a short patience with the others' tokens, unless a test sets one
+            if (options.debug_peer_grace == host_service_options{}.debug_peer_grace)
+            {
+                options.debug_peer_grace = 100ms;
+            }
             world_presence.emplace(
                 avis::tests::make_liveliness(world(), avis::tests::checked_key(keys::world_liveliness(world_id))));
             auto started = host_service::start(
@@ -683,6 +688,30 @@ TEST_CASE_METHOD(service_fixture, "the World's loss unloads the run", "[driver_h
         CHECK(service->state() == host_state::connected);
         CHECK(executor.count("unload") == 0);
     }
+}
+
+TEST_CASE_METHOD(
+    service_fixture, "in debug mode, the World and the Workbench may come back within the grace", "[driver_host]")
+{
+    // As after a breakpoint: the host's Zenoh drops their links, and makes them again a moment later (02 §8.1)
+    start({ .debug_peer_grace = 2s });
+    reach(host_state::ready);
+    REQUIRE(reaches(host_state::ready));
+    bench.disappear();
+    world_presence.reset();
+    std::this_thread::sleep_for(300ms);
+    bench.appear();
+    world_presence.emplace(
+        avis::tests::make_liveliness(world(), avis::tests::checked_key(keys::world_liveliness(world_id))));
+    std::this_thread::sleep_for(2500ms);
+    CHECK(service->state() == host_state::ready);
+    CHECK(executor.count("unload") == 0);
+    CHECK(service->binding().session_id == bench.session_id());
+
+    // Gone for longer than the grace: the run is unloaded and the host unbound, as without debug mode
+    bench.disappear();
+    CHECK(reaches(host_state::unbound));
+    CHECK(executor.count("unload") == 1);
 }
 
 TEST_CASE_METHOD(service_fixture, "load and unload follow 02a §3.6", "[driver_host]")

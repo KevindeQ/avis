@@ -9,6 +9,7 @@
 #include "driver_host/model_testing/fake_world.h"
 #include "driver_host/model_testing/model_bench.h"
 #include "driver_host/model_testing/scripted_samples.h"
+#include "driver_host/test_models/fault_test_models.h"
 #include "helpers/runtime_fixture.h"
 
 #include "avis/world_asset/class_table.h"
@@ -18,6 +19,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <limits>
@@ -135,6 +137,11 @@ TEST_CASE_METHOD(conformance_fixture, "Every registered model conforms", "[drive
     REQUIRE_FALSE(models.empty());
     for (const model::model_info* const info : models)
     {
+        // The fault test models fail on purpose (task 21.4)
+        if (std::ranges::contains(test_models::fault_test_model_names, info->name))
+        {
+            continue;
+        }
         CAPTURE(info->name);
         CHECK(joined(check_info(*info)) == "");
         for (const conformance_case& run : runs.cases())

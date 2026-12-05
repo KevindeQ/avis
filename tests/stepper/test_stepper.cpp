@@ -398,4 +398,8 @@ TEST_CASE_METHOD(
     CHECK(outcome.code == stepper::exit_code::fault);
     CHECK(outcome.committed == 5);
     CHECK(outcome.last_step == 4u);
+    // The step and the status once, though the coordinator's message has them too
+    CHECK(outcome.message.starts_with("step 5: "));
+    CHECK(outcome.message.ends_with("host_fault: the model stopped"));
+    CHECK(outcome.message.find("step 5: ", 1) == std::string::npos);
 }
