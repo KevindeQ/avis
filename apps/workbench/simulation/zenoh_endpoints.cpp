@@ -212,6 +212,26 @@ namespace avis::workbench::simulation
                                                                            .retry_for = milliseconds{ 0 } });
             }
 
+            any_sender_of<network::protocol::world_host::capture_reply>
+                capture(const network::protocol::world_host::capture_request& message) override
+            {
+                return call<network::protocol::world_host::capture_reply>(
+                    request(key(keys::world_method::capture), message, options_.control_timeout));
+            }
+
+            // The key is the whole request, the payload the bulk reply (02a §9)
+            any_sender_of<network::protocol::world_host::lidar_points>
+                capture_lidar(const std::string& payload_key) override
+            {
+                return call<network::protocol::world_host::lidar_points>(
+                    outgoing_request{ .session = session_,
+                                      .key = payload_key,
+                                      .frame = {},
+                                      .timeout = options_.asset_timeout,
+                                      .retry_interval = options_.retry_interval,
+                                      .retry_for = milliseconds{ 0 } });
+            }
+
         private:
             result<std::string> key(const keys::world_method method) const
             {

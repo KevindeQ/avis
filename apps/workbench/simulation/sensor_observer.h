@@ -46,6 +46,11 @@
 namespace avis::workbench::simulation
 {
     // A lidar of the run, for the host panel and the sensor's context menu
+    // A host's sensor entity: named after the sensor under the host's vehicle, or `{host_id} {name}` at the root for a
+    // world-bound one
+    std::optional<scene::entity>
+        find_sensor_entity(const scene::scene& scene, std::string_view host_id, std::string_view name);
+
     struct observed_lidar
     {
         std::size_t host = 0;

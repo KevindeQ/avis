@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <ranges>
 
@@ -299,10 +300,41 @@ namespace avis::workbench::ui
         rebuild();
     }
 
+    network::protocol::pose capture_pose(const Eigen::Affine3f& world_from_view)
+    {
+        // The view looks down its -z
+        const Eigen::Vector3f forward = world_from_view.linear() * -Eigen::Vector3f::UnitZ();
+        const float yaw = std::hypot(forward.x(), forward.y()) > 1e-6f ? std::atan2(forward.y(), forward.x()) : 0.0f;
+        return { .position = world_from_view.translation().cast<double>(),
+                 .orientation = Eigen::Quaternionf{ Eigen::AngleAxisf{ yaw, Eigen::Vector3f::UnitZ() } } };
+    }
+
+    std::string sensor_model_parameters(const std::string& effective_parameters)
+    {
+        if (effective_parameters.empty())
+        {
+            return {};
+        }
+        try
+        {
+            const YAML::Node node = YAML::Load(effective_parameters);
+            if (node.IsMap() && node["parameters"])
+            {
+                YAML::Emitter out;
+                out << node["parameters"];
+                return out.c_str();
+            }
+        }
+        catch (const YAML::Exception&)
+        {}
+        return effective_parameters;
+    }
+
     void process_panels::set_connections(const simulation::connection_state& state)
     {
         world_binding_ = state.world;
         host_bindings_ = state.hosts;
+        Q_EMIT sensors_changed();
         if (!state.scenario_hosts.empty() || scenario_hosts_.empty())
         {
             scenario_hosts_ = state.scenario_hosts;
@@ -330,7 +362,97 @@ namespace avis::workbench::ui
         {
             post_(simulation::set_lidar_shown{ .host = host, .sensor = sensor, .shown = true });
         }
+        Q_EMIT sensors_changed();
         rebuild();
+    }
+
+    QStringList process_panels::lidar_models() const
+    {
+        QStringList models;
+        if (world_binding_)
+        {
+            for (const network::protocol::world_host::sensor_model_info& model :
+                 world_binding_->description.sensor_models)
+            {
+                if (model.kind == network::protocol::world_host::sensor_kind::lidar)
+                {
+                    models.push_back(text(model.name));
+                }
+            }
+        }
+        return models;
+    }
+
+    QVariantList process_panels::checkable_lidars() const
+    {
+        QVariantList lidars;
+        for (std::size_t i = 0; i < details_.host_ids.size() && i < details_.hosts.size(); ++i)
+        {
+            if (!details_.hosts[i])
+            {
+                continue;
+            }
+            for (const network::protocol::host::loaded_sensor& sensor : details_.hosts[i]->sensors)
+            {
+                if (sensor.kind == network::protocol::world_host::sensor_kind::lidar)
+                {
+                    lidars.push_back(
+                        QVariantMap{
+                            { QStringLiteral("host"), text(details_.host_ids[i]) },
+                            { QStringLiteral("sensor"), text(sensor.name) },
+                            { QStringLiteral("label"),
+                              text(std::format("{} / {} ({})", details_.host_ids[i], sensor.name, sensor.model)) } });
+                }
+            }
+        }
+        return lidars;
+    }
+
+    QString process_panels::checked_lidar() const
+    {
+        return checked_ ? text(checked_->first + "/" + checked_->second) : QString{};
+    }
+
+    void process_panels::captureLidar(const QString& model)
+    {
+        const std::optional<network::protocol::pose> pose = camera_pose_ ? camera_pose_() : std::nullopt;
+        if (!pose)
+        {
+            return;
+        }
+        post_(simulation::capture_lidar{ .model = model.toStdString(), .pose = *pose });
+    }
+
+    void process_panels::checkSensor(const QString& host, const QString& sensor)
+    {
+        if (host.isEmpty())
+        {
+            checked_.reset();
+            post_(simulation::set_sensor_check{});
+            Q_EMIT sensors_changed();
+            return;
+        }
+        const std::string host_id = host.toStdString();
+        const std::string name = sensor.toStdString();
+        const auto found = std::ranges::find(details_.host_ids, host_id);
+        const auto index = static_cast<std::size_t>(std::distance(details_.host_ids.begin(), found));
+        if (found == details_.host_ids.end() || index >= details_.hosts.size() || !details_.hosts[index])
+        {
+            return;
+        }
+        const auto& sensors = details_.hosts[index]->sensors;
+        const auto loaded = std::ranges::find(sensors, name, &network::protocol::host::loaded_sensor::name);
+        if (loaded == sensors.end() || loaded->kind != network::protocol::world_host::sensor_kind::lidar)
+        {
+            return;
+        }
+        checked_ = { host_id, name };
+        post_(
+            simulation::set_sensor_check{ .host = host_id,
+                                          .sensor = name,
+                                          .model = loaded->model,
+                                          .parameters = sensor_model_parameters(loaded->effective_parameters) });
+        Q_EMIT sensors_changed();
     }
 
     void process_panels::add_telemetry(const std::vector<simulation::remote_telemetry>& telemetry)
@@ -354,6 +476,7 @@ namespace avis::workbench::ui
     {
         telemetry_.clear();
         details_ = {};
+        Q_EMIT sensors_changed();
         rebuild();
     }
 

@@ -184,8 +184,14 @@ namespace avis::workbench::ui
     void camera_controller::mouse_released(const QMouseEvent& event, const qreal device_pixel_ratio, const QSizeF& size)
     {
         const bool click = event.button() == Qt::LeftButton && buttons_ == Qt::LeftButton && !dragged_;
+        const bool menu = event.button() == Qt::RightButton && buttons_ == Qt::RightButton && !dragged_;
         buttons_ = event.buttons();
         update_motion();
+        if (menu)
+        {
+            Q_EMIT context_menu_requested(event.position().x(), event.position().y());
+            return;
+        }
         if (!click || frames_ == nullptr)
         {
             return;
@@ -209,6 +215,15 @@ namespace avis::workbench::ui
         }
         frames_->request_pick(
             { .x = static_cast<std::uint32_t>(pixel.x()), .y = static_cast<std::uint32_t>(pixel.y()) });
+    }
+
+    std::optional<rendering::camera> camera_controller::current_camera() const
+    {
+        if (frames_ == nullptr)
+        {
+            return std::nullopt;
+        }
+        return frames_->camera_state().camera();
     }
 
     void camera_controller::wheel_turned(const QWheelEvent& event)

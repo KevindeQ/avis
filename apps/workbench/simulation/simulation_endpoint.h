@@ -11,11 +11,13 @@
 // layer's (query_timeout, query_failed, no_reply, ...) and the framing's. Any thread may make the senders.
 
 #include "avis/any_sender_of.h"
+#include "avis/error.h"
 #include "avis/network/protocol/host/control.h"
 #include "avis/network/protocol/host/discovery.h"
 #include "avis/network/protocol/world/asset.h"
 #include "avis/network/protocol/world/control.h"
 #include "avis/network/protocol/world/discovery.h"
+#include "avis/network/protocol/world_host/capture.h"
 
 #include <chrono>
 #include <cstdint>
@@ -48,6 +50,18 @@ namespace avis::workbench::simulation
         // 02 §5.10: a tile's glTF
         virtual any_sender_of<world_protocol::asset_reply>
             asset(std::uint64_t tile_id, std::uint8_t lod, std::uint64_t hash) = 0;
+
+        // 02a §9: a one-shot capture against the committed state, and a lidar payload from one of its reply's keys (the
+        // sample, or the recorded frame). By default the World offers none.
+        virtual any_sender_of<network::protocol::world_host::capture_reply>
+            capture(const network::protocol::world_host::capture_request& /*request*/)
+        {
+            return stdexec::just_error(make_error(generic_error_kind::logic_error, "this World doesn't capture"));
+        }
+        virtual any_sender_of<network::protocol::world_host::lidar_points> capture_lidar(const std::string& /*key*/)
+        {
+            return stdexec::just_error(make_error(generic_error_kind::logic_error, "this World doesn't capture"));
+        }
 
     protected:
         world_endpoint() = default;

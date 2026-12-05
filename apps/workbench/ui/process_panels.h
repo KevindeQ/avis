@@ -24,11 +24,14 @@
 #include "simulation/session_binding.h"
 #include "simulation/simulation_command.h"
 
+#include "avis/network/protocol/common_types.h"
 #include "avis/simulation/load_result.h"
 
+#include <Eigen/Geometry>
 #include <QAbstractListModel>
 #include <QObject>
 #include <QSortFilterProxyModel>
+#include <QStringList>
 #include <QTimer>
 #include <QVariantList>
 
@@ -65,6 +68,14 @@ namespace avis::workbench::ui
     };
 
     QVariantList to_variant(const std::vector<panel_section>& sections);
+
+    // A capture's pose from the camera: its position, turned by the yaw of its view direction (the sensor frame's x
+    // forward and z up, level)
+    network::protocol::pose capture_pose(const Eigen::Affine3f& world_from_view);
+
+    // The sensor model's parameters in a loaded sensor's effective parameters: their `parameters` block when there is
+    // one, otherwise the whole text
+    std::string sensor_model_parameters(const std::string& effective_parameters);
 
     // The layer model's rows of one host (12.23), for its host panel
     class host_layer_filter final : public QSortFilterProxyModel
@@ -181,9 +192,16 @@ namespace avis::workbench::ui
         Q_OBJECT
         Q_PROPERTY(QObject* world READ world CONSTANT)
         Q_PROPERTY(QObject* hosts READ hosts CONSTANT)
+        // The viewport's context menu (12.28): the World's lidar models to capture with, the hosts' loaded lidars to
+        // check ({host, sensor, label} maps), and the one checked ("host/sensor", empty when off)
+        Q_PROPERTY(QStringList lidarModels READ lidar_models NOTIFY sensors_changed)
+        Q_PROPERTY(QVariantList checkableLidars READ checkable_lidars NOTIFY sensors_changed)
+        Q_PROPERTY(QString checkedLidar READ checked_lidar NOTIFY sensors_changed)
 
     public:
         using post_function = std::function<void(simulation::simulation_command)>;
+        // The camera's pose for a capture; none without a view
+        using pose_function = std::function<std::optional<network::protocol::pose>()>;
 
         // The history and the layer model outlive the object; `post` sends Show in 3D to the simulation thread
         process_panels(
@@ -229,6 +247,23 @@ namespace avis::workbench::ui
         // Rebuilds both panels now (the timer's work; tests)
         void rebuild();
 
+        void set_camera_pose(pose_function pose)
+        {
+            camera_pose_ = std::move(pose);
+        }
+
+        QStringList lidar_models() const;
+        QVariantList checkable_lidars() const;
+        QString checked_lidar() const;
+
+        // A one-shot capture with one of the World's lidar models from the camera's pose
+        Q_INVOKABLE void captureLidar(const QString& model);
+        // The sensor check of a host's loaded lidar, with its model and parameters; an empty host turns it off
+        Q_INVOKABLE void checkSensor(const QString& host, const QString& sensor);
+
+    Q_SIGNALS:
+        void sensors_changed();
+
     private:
         std::vector<panel_section> build_world() const;
         std::vector<panel_section> build_host(std::size_t index, const std::string& id) const;
@@ -248,6 +283,8 @@ namespace avis::workbench::ui
         simulation::run_details details_;
         std::map<std::string, network::protocol::telemetry, std::less<>> telemetry_; // by source
         std::set<std::pair<std::string, std::string>> shown_; // (host, lidar)
+        pose_function camera_pose_;
+        std::optional<std::pair<std::string, std::string>> checked_; // (host, lidar)
     };
 } // namespace avis::workbench::ui
 

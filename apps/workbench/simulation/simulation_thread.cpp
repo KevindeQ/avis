@@ -155,6 +155,8 @@ namespace avis::workbench::simulation
         {
             representation_->set_tile_fetch({}); // it called this loop's run
         }
+        capture_scope_.request_stop(); // the captures use the run's World
+        stdexec::sync_wait(capture_scope_.on_empty());
         run_.reset(); // stops what's in flight before the scene goes
         if (representation_ != nullptr)
         {
@@ -250,6 +252,14 @@ namespace avis::workbench::simulation
                 {
                     show_lidar(value);
                 }
+                else if constexpr (std::is_same_v<Command, capture_lidar>)
+                {
+                    capture(value);
+                }
+                else if constexpr (std::is_same_v<Command, set_sensor_check>)
+                {
+                    set_check(value);
+                }
                 // The simulation commands returned above
             },
             command);
@@ -281,6 +291,7 @@ namespace avis::workbench::simulation
                 sink_.telemetry_received(std::move(telemetry));
             }
         }
+        take_captures(now);
 
         // One tick per call at most: a late loop skips ticks instead of catching up in a burst (03 §4.2)
         if (demo_ && !run_ && now >= next_tick_)
@@ -897,6 +908,9 @@ namespace avis::workbench::simulation
         hosts_.clear();
         step_sent_.reset();
         sink_.history_started({ .delta_time = run_->delta_time(), .plots = run_->plots() });
+        ++capture_generation_; // the last run's captures go
+        check_in_flight_ = false;
+        remove_capture_helpers();
 
         // The scenario's layers are on (a reload: the ones turned on since); none is hidden
         std::vector<host_layers> layers = run_->layers();
@@ -1225,6 +1239,177 @@ namespace avis::workbench::simulation
         }
     }
 
+    void simulation_loop::capture(const capture_lidar& command)
+    {
+        if (!run_ || !controller_.committed_step())
+        {
+            log::get(logger_name)->warn("simulation: a capture needs a run with a committed step");
+            return;
+        }
+        spawn_capture(lidar_capture_request(command.model, command.pose, command.parameters, false), false);
+    }
+
+    void simulation_loop::set_check(const set_sensor_check& command)
+    {
+        if (command.host.empty())
+        {
+            sensor_check_.reset();
+            if (check_helper_ != entt::null && scene_.alive(check_helper_))
+            {
+                scene_.destroy_entity(check_helper_);
+            }
+            check_helper_ = entt::null;
+            return;
+        }
+        sensor_check_ = command;
+        request_check();
+    }
+
+    void simulation_loop::request_check()
+    {
+        if (!sensor_check_ || !run_ || check_in_flight_ || !controller_.committed_step())
+        {
+            return;
+        }
+        // From where the host's lidar is now, as the World committed it
+        const std::optional<entity> sensor = find_sensor_entity(scene_, sensor_check_->host, sensor_check_->sensor);
+        if (!sensor)
+        {
+            log::get(logger_name)
+                ->debug(
+                    "simulation: {}'s lidar '{}' isn't in the scene yet", sensor_check_->host, sensor_check_->sensor);
+            return;
+        }
+        scene_.update_world_transforms(); // a helper made since the last step leaves them out of date
+        const Eigen::Affine3f& world = scene_.world(*sensor);
+        const network::protocol::pose pose{ .position = world.translation().cast<double>(),
+                                            .orientation = Eigen::Quaternionf{ world.rotation() }.normalized() };
+        check_in_flight_ = true;
+        spawn_capture(lidar_capture_request(sensor_check_->model, pose, sensor_check_->parameters, true), true);
+    }
+
+    void simulation_loop::spawn_capture(network::protocol::world_host::capture_request request, const bool check)
+    {
+        const std::uint64_t generation = capture_generation_;
+        const auto deliver = [inbox = captures_, wake = wake_, check, generation](result<capture_result> outcome)
+        {
+            {
+                const std::scoped_lock lock{ inbox->mutex };
+                inbox->finished.push_back({ .check = check, .generation = generation, .outcome = std::move(outcome) });
+            }
+            if (wake)
+            {
+                wake();
+            }
+        };
+        capture_scope_.spawn(
+            run_->capture(request) |
+            stdexec::then([deliver](capture_result&& done) noexcept { deliver(std::move(done)); }) |
+            stdexec::upon_error(
+                [deliver]<typename Failure>(Failure failure) noexcept
+                {
+                    if constexpr (std::is_same_v<Failure, error>)
+                    {
+                        deliver(std::unexpected{ std::move(failure) });
+                    }
+                    else
+                    {
+                        deliver(std::unexpected{ make_error(std::exception_ptr{ std::move(failure) }) });
+                    }
+                }) |
+            stdexec::upon_stopped(
+                [deliver]() noexcept
+                { deliver(std::unexpected{ make_error(generic_error_kind::cancelled, "stopped") }); }));
+    }
+
+    void simulation_loop::take_captures(const clock::time_point now)
+    {
+        std::vector<finished_capture> finished;
+        {
+            const std::scoped_lock lock{ captures_->mutex };
+            finished.swap(captures_->finished);
+        }
+        for (finished_capture& done : finished)
+        {
+            if (done.generation != capture_generation_)
+            {
+                continue; // a run before this one
+            }
+            if (done.check)
+            {
+                check_in_flight_ = false;
+                if (!sensor_check_)
+                {
+                    continue; // turned off meanwhile
+                }
+            }
+            const char* const what = done.check ? "the sensor check" : "the capture";
+            if (!done.outcome)
+            {
+                log::get(logger_name)->warn("simulation: {} failed: {}", what, done.outcome.error().message);
+                continue;
+            }
+            const capture_result& capture = *done.outcome;
+            if (capture.reply.status != network::protocol::world_host::request_status::ok)
+            {
+                std::string reasons;
+                for (const network::protocol::diagnostic& diagnostic : capture.reply.diagnostics)
+                {
+                    reasons += reasons.empty() ? "" : "; ";
+                    reasons += diagnostic.message;
+                }
+                log::get(logger_name)->warn("simulation: the World refused {}: {}", what, reasons);
+                continue;
+            }
+            if (done.check && !capture.recorded)
+            {
+                log::get(logger_name)
+                    ->info(
+                        "simulation: the World has no recorded frame of the checked lidar at step {}",
+                        capture.reply.header.step_index);
+            }
+            auto geometry = capture_geometry(capture);
+            if (!geometry)
+            {
+                log::get(logger_name)->warn("simulation: {} can't be drawn: {}", what, geometry.error().message);
+                continue;
+            }
+
+            // A helper of the Workbench's at the root, replaced by the next one
+            entity& helper = done.check ? check_helper_ : capture_helper_;
+            if (helper != entt::null && !scene_.alive(helper))
+            {
+                helper = entt::null;
+            }
+            if (helper == entt::null)
+            {
+                auto created = scene_.create_entity(
+                    { .name = std::string{ done.check ? sensor_check_helper_name : capture_helper_name },
+                      .category = scene::entity_category::helper });
+                if (!created)
+                {
+                    log::get(logger_name)->warn("simulation: {} can't be drawn: {}", what, created.error().message);
+                    continue;
+                }
+                helper = *created;
+            }
+            scene_.registry().emplace_or_replace<belief_geometry>(helper, std::move(*geometry));
+            mark_dirty(now);
+        }
+    }
+
+    void simulation_loop::remove_capture_helpers()
+    {
+        for (entity* helper : { &capture_helper_, &check_helper_ })
+        {
+            if (*helper != entt::null && scene_.alive(*helper))
+            {
+                scene_.destroy_entity(*helper);
+            }
+            *helper = entt::null;
+        }
+    }
+
     void simulation_loop::apply_sun()
     {
         if (run_sun_)
@@ -1424,6 +1609,7 @@ namespace avis::workbench::simulation
         publish(); // 6
         tick_open_ = true; // 7 runs before the next step is applied
         after_publish();
+        request_check(); // against the state just committed
     }
 
     void simulation_loop::refresh_failure()

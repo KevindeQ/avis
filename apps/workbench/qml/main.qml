@@ -649,6 +649,60 @@ ApplicationWindow {
                         anchors.fill: parent
                     }
 
+                    // The viewport's context menu, on a right click that doesn't drag (12 §11.1, 12.28): a one-shot
+                    // capture from the camera, and the sensor check of a host's lidar against the recorded frame
+                    Connections {
+                        target: root.camera
+                        function onContext_menu_requested(x, y) { viewport_menu.popup(viewport, x, y) }
+                    }
+                    Menu {
+                        id: viewport_menu
+
+                        Menu {
+                            id: capture_menu
+                            title: "&Capture"
+                            enabled: WorkbenchRoot.processPanels.lidarModels.length > 0
+
+                            Instantiator {
+                                model: WorkbenchRoot.processPanels.lidarModels
+                                delegate: MenuItem {
+                                    required property string modelData
+                                    text: modelData
+                                    onTriggered: WorkbenchRoot.processPanels.captureLidar(modelData)
+                                }
+                                onObjectAdded: (index, object) => capture_menu.insertItem(index, object)
+                                onObjectRemoved: (index, object) => capture_menu.removeItem(object)
+                            }
+                        }
+                        Menu {
+                            id: check_menu
+                            title: "Check Sensors at &Recorded Frame"
+                            enabled: WorkbenchRoot.processPanels.checkableLidars.length > 0
+                                     || WorkbenchRoot.processPanels.checkedLidar !== ""
+
+                            Instantiator {
+                                model: WorkbenchRoot.processPanels.checkableLidars
+                                delegate: MenuItem {
+                                    required property var modelData
+                                    text: modelData.label
+                                    checkable: true
+                                    checked: WorkbenchRoot.processPanels.checkedLidar
+                                             === modelData.host + "/" + modelData.sensor
+                                    onTriggered: WorkbenchRoot.processPanels.checkSensor(modelData.host,
+                                                                                         modelData.sensor)
+                                }
+                                onObjectAdded: (index, object) => check_menu.insertItem(index, object)
+                                onObjectRemoved: (index, object) => check_menu.removeItem(object)
+                            }
+                            MenuSeparator {}
+                            MenuItem {
+                                text: "&Off"
+                                enabled: WorkbenchRoot.processPanels.checkedLidar !== ""
+                                onTriggered: WorkbenchRoot.processPanels.checkSensor("", "")
+                            }
+                        }
+                    }
+
                     // The pixel inspector (11 §11): Alt + hover reads the debug view's texel under the cursor, in the
                     // viewport's device pixels
                     HoverHandler {

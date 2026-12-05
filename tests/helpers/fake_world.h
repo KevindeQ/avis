@@ -16,6 +16,7 @@
 #include "avis/network/protocol/diagnostics.h"
 #include "avis/network/protocol/world/control.h"
 #include "avis/network/protocol/world/discovery.h"
+#include "avis/network/protocol/world_host/capture.h"
 #include "avis/network/protocol/world_host/privileged.h"
 #include "avis/network/protocol/world_host/registration.h"
 #include "avis/network/protocol/world_host/sensor_payloads.h"
@@ -110,6 +111,12 @@ namespace avis::tests
             ideal_objects;
         std::map<std::string, network::protocol::world_host::tile_payload> tiles; // by key; another is an error reply
 
+        // The capture (02a §9): a lidar capture's points, served on its sample key, and the recorded frame's, offered
+        // when the request asks for it. Without capture_points every capture is refused. The World fills the header's
+        // model, step (the last committed) and sensor pose (the request's).
+        std::optional<network::protocol::world_host::lidar_points> capture_points;
+        std::optional<network::protocol::world_host::lidar_points> recorded_points;
+
         bool sensor_shared_memory = false; // sensor publishers with shared_memory (02 §2.1)
     };
 
@@ -141,6 +148,8 @@ namespace avis::tests
         int describes() const; // describe queries answered
         std::vector<world_request_record> requests() const; // world services and privileged requests
         std::vector<std::string> tile_fetches() const; // the keys, in arrival order
+        std::vector<network::protocol::world_host::capture_request> captures() const; // in arrival order
+        std::vector<std::string> capture_fetches() const; // the payload keys asked for, in arrival order
         // "register_vehicle host-a", "subscribe host-a", in arrival order
         std::vector<std::string> registration_requests() const;
         std::optional<network::protocol::world_host::register_vehicle_request> last_registration() const;

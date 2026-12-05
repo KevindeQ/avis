@@ -17,6 +17,7 @@ add_library(AVIS_WORKBENCH_SIMULATION STATIC
 	run_history.cpp
 	scene_applier.cpp
 	scene_stream.cpp
+	sensor_capture.cpp
 	sensor_observer.cpp
 	session_binding.cpp
 	simulation_thread.cpp

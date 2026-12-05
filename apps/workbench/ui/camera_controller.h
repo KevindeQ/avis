@@ -25,6 +25,7 @@
 #include <QSizeF>
 
 #include <functional>
+#include <optional>
 
 class QKeyEvent;
 class QMouseEvent;
@@ -104,8 +105,13 @@ namespace avis::workbench::ui
         // A press that moves less than this (logical pixels) is a click
         static constexpr qreal click_distance = 4.0;
 
+        // The rig's camera now; none before graphics started
+        std::optional<rendering::camera> current_camera() const;
+
     Q_SIGNALS:
         void mode_changed();
+        // A right click that didn't drag: the viewport's context menu at that point (logical pixels, 12.28)
+        void context_menu_requested(qreal x, qreal y);
 
     private:
         // Runs `change` on the rig, then reads the mode back

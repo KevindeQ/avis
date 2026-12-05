@@ -18,6 +18,7 @@
 #include "simulation/remote_logs.h"
 #include "simulation/scene_applier.h"
 #include "simulation/scene_stream.h"
+#include "simulation/sensor_capture.h"
 #include "simulation/sensor_observer.h"
 
 #include "avis/any_sender_of.h"
@@ -125,6 +126,12 @@ namespace avis::workbench::simulation
             return std::nullopt;
         }
 
+        // A one-shot capture from the run's World, with its payloads (02a §9; 12.28). By default, none.
+        virtual any_sender_of<capture_result> capture(const network::protocol::world_host::capture_request& /*request*/)
+        {
+            return stdexec::just_error(make_error(generic_error_kind::logic_error, "this run has no World to ask"));
+        }
+
     protected:
         lockstep_run() = default;
         lockstep_run(const lockstep_run&) = default;
@@ -221,6 +228,11 @@ namespace avis::workbench::simulation
         std::optional<network::protocol::world::sun_override> sun_override() const override
         {
             return settings_.request.world.sun_override;
+        }
+
+        any_sender_of<capture_result> capture(const network::protocol::world_host::capture_request& request) override
+        {
+            return request_capture(settings_.peers.world, request);
         }
 
     private:

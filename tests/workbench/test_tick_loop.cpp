@@ -4,13 +4,18 @@
 
 #include "simulation/gui_sink.h"
 #include "simulation/lockstep_run.h"
+#include "simulation/sensor_capture.h"
 #include "simulation/simulation_command.h"
 #include "simulation/simulation_thread.h"
 
 #include "avis/scene/assets/asset_cache.h"
+#include "avis/scene/components/driver.h"
 #include "avis/scene/components/rendering.h"
+#include "avis/scene/components/sensor.h"
 #include "avis/scene/snapshot.h"
 #include "avis/simulation/time.h"
+
+#include <stdexec/execution.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -132,6 +137,8 @@ namespace
         // The World's world_tiles at step 0 (12.24), and the scenario's sun override
         std::optional<protocol::world_tiles> tiles;
         std::optional<world::sun_override> sun_override;
+        // The capture's answer (12.28); without one a capture fails
+        std::optional<simulation::capture_result> capture;
     };
 
     class fake_run final : public simulation::lockstep_run
@@ -316,6 +323,17 @@ namespace
             return nullptr;
         }
 
+        avis::any_sender_of<simulation::capture_result>
+            capture(const protocol::world_host::capture_request& request) override
+        {
+            capture_requests.push_back(request);
+            if (!plan_.capture)
+            {
+                return stdexec::just_error(avis::error{ .message = "scripted: no capture" });
+            }
+            return stdexec::just(*plan_.capture);
+        }
+
         // The wall time between consecutive sends of steps first..last
         std::vector<clock::duration> intervals(const step_index first, const step_index last) const
         {
@@ -340,6 +358,7 @@ namespace
         int loads = 0;
         int unloads = 0;
         std::vector<simulation::host_layers> layer_sends; // the `layers` requests
+        std::vector<protocol::world_host::capture_request> capture_requests;
 
     private:
         const script& plan_;
@@ -871,4 +890,81 @@ TEST_CASE(
             Eigen::Vector3f{ -std::sqrt(3.0f) / 2.0f, 0.0f, -0.5f }, 1e-5f));
         CHECK(fixture.loop->scene().environment().sun_illuminance == 50'000.0f);
     }
+}
+
+TEST_CASE("tick loop: a capture and the sensor check become the Workbench's helpers", "[workbench][unit]")
+{
+    loop_fixture fixture;
+    namespace wh = protocol::world_host;
+    const auto points = [](const std::uint32_t count)
+    {
+        wh::lidar_points made{ .encoding = wh::lidar_encoding::float32, .point_count = count };
+        made.positions.assign(count, Eigen::Vector3f{ 1.0f, 0.0f, 0.0f });
+        return made;
+    };
+    simulation::capture_result answer{ .reply = { .status = wh::request_status::ok, .capture_id = "capture-1" } };
+    answer.sample = points(3);
+    answer.recorded = points(2);
+    fixture.provider.plan.capture = answer;
+    scene::scene& scene = fixture.loop->scene();
+    const auto helper = [&](const std::string_view name) -> const scene::components::belief_geometry*
+    {
+        for (const auto [entity, id] : scene.registry().view<const scene::components::identity>().each())
+        {
+            if (id.name == name)
+            {
+                return scene.registry().try_get<scene::components::belief_geometry>(entity);
+            }
+        }
+        return nullptr;
+    };
+
+    // Nothing to capture from before a run
+    fixture.handle(simulation::capture_lidar{ .model = "vlp16" });
+    CHECK(helper(simulation::capture_helper_name) == nullptr);
+
+    fixture.start();
+    fixture.handle(simulation::capture_lidar{ .model = "vlp16", .pose = { .position = { 1.0, 2.0, 3.0 } } });
+    fixture.run_for(1ms);
+    REQUIRE(fixture.run().capture_requests.size() == 1);
+    CHECK(fixture.run().capture_requests[0].model == "vlp16");
+    CHECK(fixture.run().capture_requests[0].world_pose.position == Eigen::Vector3d{ 1.0, 2.0, 3.0 });
+    CHECK_FALSE(fixture.run().capture_requests[0].recorded_frame);
+    const auto* captured = helper(simulation::capture_helper_name);
+    REQUIRE(captured != nullptr);
+    CHECK(captured->chunks().size() == 2); // the answer had a recorded frame anyway
+
+    // The check follows the host's lidar, every committed step, with the recorded frame
+    const auto lidar = scene.create_entity(
+        { .name = "host-a top_lidar",
+          .category = scene::entity_category::sensor,
+          .local = { .position = { 5.0f, 0.0f, 1.5f } } });
+    REQUIRE(lidar);
+    scene.registry().emplace<scene::components::sensor>(*lidar, scene::components::sensor_kind::lidar);
+    scene.update_world_transforms(); // as after a step
+    fixture.handle(
+        simulation::set_sensor_check{
+            .host = "host-a", .sensor = "top_lidar", .model = "vlp16", .parameters = "range: 50" });
+    fixture.run_for(1ms);
+    REQUIRE(fixture.run().capture_requests.size() == 2);
+    const wh::capture_request& check = fixture.run().capture_requests[1];
+    CHECK(check.recorded_frame);
+    CHECK(check.parameters == "range: 50");
+    CHECK(check.world_pose.position.isApprox(Eigen::Vector3d{ 5.0, 0.0, 1.5 }));
+    const auto* checked = helper(simulation::sensor_check_helper_name);
+    REQUIRE(checked != nullptr);
+    REQUIRE(checked->chunks().size() == 2);
+    CHECK(checked->chunks()[0].colors.front() == simulation::synthetic_points_color);
+    CHECK(checked->chunks()[1].colors.front() == simulation::recorded_points_color);
+
+    fixture.run_for(250ms); // more steps, more checks
+    CHECK(fixture.run().capture_requests.size() > 3);
+
+    // Off: the check's helper goes, the capture's stays until the next run
+    fixture.handle(simulation::set_sensor_check{});
+    const std::size_t asked = fixture.run().capture_requests.size();
+    fixture.run_for(250ms);
+    CHECK(fixture.run().capture_requests.size() == asked);
+    CHECK(helper(simulation::sensor_check_helper_name) == nullptr);
+    CHECK(helper(simulation::capture_helper_name) != nullptr);
 }

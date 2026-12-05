@@ -34,6 +34,7 @@
 #include "simulation/gui_sink.h"
 #include "simulation/lockstep_run.h"
 #include "simulation/scene_applier.h"
+#include "simulation/sensor_capture.h"
 #include "simulation/simulation_command.h"
 #include "world_tiles/tile_cache.h"
 
@@ -48,11 +49,13 @@
 #include "avis/virtual_clock_state.h"
 
 #include <Eigen/Dense>
+#include <exec/async_scope.hpp>
 
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -230,6 +233,15 @@ namespace avis::workbench::simulation
         void show_objects(const set_objects_shown& command);
         void show_lidar(const set_lidar_shown& command);
 
+        // One-shot captures (12.28): the viewport's Capture, and the sensor check after each commit. Their results are
+        // drawn by take_captures() on the helpers named in sensor_capture.h.
+        void capture(const capture_lidar& command);
+        void set_check(const set_sensor_check& command);
+        void request_check();
+        void spawn_capture(network::protocol::world_host::capture_request request, bool check);
+        void take_captures(clock::time_point now);
+        void remove_capture_helpers();
+
         // The run's sun from world_tiles, or the scenario's override of it, into the environment (12 §12)
         void apply_sun();
         void ask_layers();
@@ -332,6 +344,27 @@ namespace avis::workbench::simulation
         std::uint64_t view_seen_ = 0;
         clock::time_point next_view_check_{};
         std::optional<network::protocol::sun> run_sun_; // the last world_tiles'
+
+        // One-shot captures (12.28). The completions put their results in the inbox, which they share, and wake the
+        // loop; a run start makes those in flight stale (the generation).
+        struct finished_capture
+        {
+            bool check = false;
+            std::uint64_t generation = 0;
+            result<capture_result> outcome;
+        };
+        struct capture_inbox
+        {
+            std::mutex mutex;
+            std::vector<finished_capture> finished;
+        };
+        std::shared_ptr<capture_inbox> captures_ = std::make_shared<capture_inbox>();
+        std::uint64_t capture_generation_ = 0;
+        std::optional<set_sensor_check> sensor_check_;
+        bool check_in_flight_ = false;
+        scene::entity capture_helper_ = entt::null;
+        scene::entity check_helper_ = entt::null;
+        exec::async_scope capture_scope_; // last: stopped and drained first
     };
 
     // Runs a simulation_loop on a thread from a thread pool (an application thread, 01 §4.1). Commands from any thread

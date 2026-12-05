@@ -11,6 +11,7 @@
 #include "representation/presentation_state.h"
 #include "representation/representation_settings.h"
 
+#include "avis/network/protocol/common_types.h"
 #include "avis/scene/snapshot.h"
 #include "avis/scene/types.h"
 #include "avis/simulation/pause_on_marker.h"
@@ -163,6 +164,25 @@ namespace avis::workbench::simulation
         bool shown = false;
     };
 
+    // A one-shot lidar capture from a world pose (12 §11.1, 02a §9), the viewport's Capture: the points are drawn on a
+    // temporary helper, replaced by the next capture and removed when a run starts. Needs a loaded run.
+    struct capture_lidar
+    {
+        std::string model; // a lidar model of the World's catalogue
+        network::protocol::pose pose; // the sensor frame in the run frame
+        std::string parameters; // the model's parameters (YAML); empty: its defaults
+    };
+
+    // The sensor check (05 §8.5): after each committed step, and at once, a capture of the host's lidar from its pose
+    // with the recorded frame, the two point sets drawn together. An empty host turns it off.
+    struct set_sensor_check
+    {
+        std::string host;
+        std::string sensor;
+        std::string model;
+        std::string parameters; // the sensor's effective model parameters (YAML)
+    };
+
     using simulation_command = std::variant<
         start_simulation,
         pause_simulation,
@@ -189,7 +209,9 @@ namespace avis::workbench::simulation
         set_debug_layers,
         set_objects_shown,
         set_world_tile_view,
-        set_lidar_shown>;
+        set_lidar_shown,
+        capture_lidar,
+        set_sensor_check>;
 
     // True for the commands that drive the clock
     constexpr bool is_simulation_command(const simulation_command& command) noexcept

@@ -702,6 +702,11 @@ Showing belief and world together is the most useful single view: a missed pedes
 - **What would it see from here**: *Capture* in the viewport's context menu sends a one-shot `capture` ([02a §9](02a-world-host-protocol.md#9-capture)) of a chosen sensor model from the current camera pose; the result opens in the Cameras tab, or as points in 3D. It never changes the run.
 - **Sensor checks**: *Check sensors at recorded frame* steps along the recorded drive and sends `capture` with `recorded_frame`; the synthetic and recorded lidar points are drawn together in two colours, camera images side by side or as a blend ([05 §8.5](05-world.md#85-sensor-checks)).
 
+> **As implemented** (task 12.28, `simulation/sensor_capture.h`, `ui/process_panels.h`):
+> - **The menu.** A right click that doesn't drag opens the viewport's context menu. It has *Capture ▸* with the bound World's lidar models, and *Check Sensors at Recorded Frame ▸* with the lidars the hosts loaded, plus *Off*. Cameras come with task 22.
+> - **Capture.** It's taken from the camera's position, level, facing the camera's heading. The World's reply gives the payload keys, and the Workbench fetches them. The points go on a *capture* helper at the root, which the next capture replaces and the next run removes. A capture needs a run that has committed a step.
+> - **The check.** It follows the run rather than stepping on its own: after each committed step, the host's lidar is captured from its committed world pose, with its model and the `parameters` block of its effective parameters, and with `recorded_frame`. One capture is in flight at a time. The synthetic points are cyan and the recorded ones orange, on a *sensor check* helper. When the World has no recorded frame, only the synthetic points show. The check stays on across runs until it's turned off.
+
 ### 11.2 Debug layers
 Every entity a host creates may name a layer ([02 §6.2](02-communication.md#62-entity_update)). The host panel and *View → Debug layers* list each host's known layers (from `layers` replies and the stream) as toggles, grouped by their `/`-separated prefix. Turning a layer on or off is a presentation command (§4.1) and sends `layers` to the host, which starts or stops publishing it from the next step; a layer off costs nothing on the wire. The scenario's `visualization.layers` sets the start state.
 

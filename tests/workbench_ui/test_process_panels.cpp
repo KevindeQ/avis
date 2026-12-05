@@ -12,6 +12,7 @@
 #include <QTest>
 
 #include <memory>
+#include <numbers>
 #include <string>
 #include <variant>
 #include <vector>
@@ -298,6 +299,70 @@ namespace
             posted_.clear();
             panels.set_run_details(details());
             QVERIFY(posted_.empty());
+        }
+
+        // 12.28: the viewport's context menu
+        void capture_and_check()
+        {
+            wsim::run_history history;
+            avis::workbench::ui::layer_model layers{ post() };
+            process_panels panels{ history, layers, post() };
+            QVERIFY(panels.lidar_models().isEmpty());
+            QVERIFY(panels.checkable_lidars().isEmpty());
+
+            // The World's lidar models
+            wsim::connection_state state = bound_state();
+            state.world->description.sensor_models = {
+                { .name = "pinhole", .kind = protocol::world_host::sensor_kind::camera },
+                { .name = "raycast_mesh", .kind = protocol::world_host::sensor_kind::lidar }
+            };
+            panels.set_connections(state);
+            QCOMPARE(panels.lidar_models(), QStringList{ "raycast_mesh" });
+
+            // No camera: nothing to capture from
+            panels.captureLidar("raycast_mesh");
+            QVERIFY(posted_.empty());
+            Eigen::Affine3f view = Eigen::Affine3f::Identity();
+            view.translate(Eigen::Vector3f{ 1.0f, 2.0f, 3.0f });
+            view.rotate(
+                Eigen::AngleAxisf{ std::numbers::pi_v<float> / 2.0f, Eigen::Vector3f::UnitX() }); // level, along +y
+            panels.set_camera_pose([&] { return avis::workbench::ui::capture_pose(view); });
+            panels.captureLidar("raycast_mesh");
+            QCOMPARE(posted_.size(), std::size_t{ 1 });
+            const auto& capture = std::get<wsim::capture_lidar>(posted_.back());
+            QCOMPARE(capture.model, std::string{ "raycast_mesh" });
+            QVERIFY(capture.pose.position.isApprox(Eigen::Vector3d{ 1.0, 2.0, 3.0 }));
+            // The view looked along +y: the sensor's x turns there, level
+            QVERIFY((capture.pose.orientation * Eigen::Vector3f::UnitX()).isApprox(Eigen::Vector3f::UnitY(), 1e-5f));
+            QVERIFY((capture.pose.orientation * Eigen::Vector3f::UnitZ()).isApprox(Eigen::Vector3f::UnitZ(), 1e-5f));
+
+            // The hosts' loaded lidars, checked with their model and its parameters
+            posted_.clear();
+            panels.set_run(two_hosts());
+            wsim::run_details loaded = details();
+            loaded.hosts[0]->sensors[0].effective_parameters = "rate_hz: 10\nparameters:\n  beams: 16\n";
+            panels.set_run_details(loaded);
+            const QVariantList lidars = panels.checkable_lidars();
+            QCOMPARE(lidars.size(), 1);
+            QCOMPARE(lidars[0].toMap()["host"].toString(), QString{ "host-a" });
+            QCOMPARE(lidars[0].toMap()["sensor"].toString(), QString{ "roof" });
+            panels.checkSensor("host-a", "nowhere");
+            QVERIFY(posted_.empty());
+            panels.checkSensor("host-a", "roof");
+            QCOMPARE(posted_.size(), std::size_t{ 1 });
+            const auto& check = std::get<wsim::set_sensor_check>(posted_.back());
+            QCOMPARE(check.host, std::string{ "host-a" });
+            QCOMPARE(check.sensor, std::string{ "roof" });
+            QCOMPARE(check.model, std::string{ "vlp16" });
+            QCOMPARE(check.parameters, std::string{ "beams: 16" });
+            QCOMPARE(panels.checked_lidar(), QString{ "host-a/roof" });
+
+            panels.checkSensor("", "");
+            QVERIFY(std::get<wsim::set_sensor_check>(posted_.back()).host.empty());
+            QVERIFY(panels.checked_lidar().isEmpty());
+
+            // Without a parameters block, the whole text
+            QCOMPARE(avis::workbench::ui::sensor_model_parameters("beams: 16"), std::string{ "beams: 16" });
         }
 
         void host_layers()

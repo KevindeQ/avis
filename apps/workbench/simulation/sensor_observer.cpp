@@ -159,6 +159,12 @@ namespace avis::workbench::simulation
         }
     } // namespace
 
+    std::optional<scene::entity>
+        find_sensor_entity(const scene::scene& scene, const std::string_view host_id, const std::string_view name)
+    {
+        return find_sensor(scene, host_id, name);
+    }
+
     sensor_observer::sensor_observer(
         network::session* const session, std::vector<std::string> host_ids, sensor_observer_options options) :
         session_{ session },

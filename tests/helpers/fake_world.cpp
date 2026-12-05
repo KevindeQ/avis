@@ -165,6 +165,10 @@ namespace avis::tests
         int describe_count = 0;
         std::vector<world_request_record> request_log;
         std::vector<std::string> tile_log;
+        std::vector<wh::capture_request> capture_log;
+        std::vector<std::string> capture_fetch_log;
+        std::map<std::string, wh::lidar_points> capture_payloads; // the last capture's, by key
+        std::uint64_t captures_made = 0;
         std::vector<std::string> registrations;
         std::optional<wh::register_vehicle_request> last_registration;
         std::optional<wh::subscribe_request> last_subscription;
@@ -395,6 +399,10 @@ namespace avis::tests
             add(keys::world_method::route, &impl::on_route);
             add(keys::world_method::world_geometry, &impl::on_world_geometry);
             add(keys::world_method::ideal_objects, &impl::on_ideal_objects);
+            add(keys::world_method::capture, &impl::on_capture);
+            session_queryables.push_back(declare(
+                checked_key(keys::all_capture_payloads(session_id, options.world_id)),
+                [this](incoming_query query) { on_capture_payload(std::move(query)); }));
 
             for (const keys::world_scene_channel channel : world_channels)
             {
@@ -889,6 +897,72 @@ namespace avis::tests
                 return;
             }
             reply_with(query, found->second);
+        }
+
+        // A capture's results replace the last one's (02a §9)
+        void on_capture(incoming_query query)
+        {
+            const auto request = decode_frame<wh::capture_request>(query.payload());
+            if (!request)
+            {
+                reply_with(query, wh::capture_reply{ .status = wh::request_status::invalid_request });
+                return;
+            }
+            wh::capture_reply reply;
+            {
+                const std::scoped_lock lock{ shared_mutex };
+                capture_log.push_back(*request);
+                capture_payloads.clear();
+                if (!options.capture_points || request->kind != wh::sensor_kind::lidar)
+                {
+                    reply.status = wh::request_status::refused;
+                    reply.diagnostics.push_back(
+                        { .severity = protocol::severity::error, .message = "this fake World captures lidars only" });
+                }
+                else
+                {
+                    reply.capture_id = std::format("capture-{}", ++captures_made);
+                    reply.header = options.capture_points->header;
+                    reply.header.kind = wh::sensor_kind::lidar;
+                    reply.header.model = request->model;
+                    reply.header.step_index = last_result ? last_result->step_index : 0;
+                    reply.header.sensor_pose = request->world_pose;
+                    reply.sample_key = checked_key(
+                        keys::capture_payload(
+                            session_id, options.world_id, reply.capture_id, keys::capture_part::sample));
+                    wh::lidar_points sample = *options.capture_points;
+                    sample.header = reply.header;
+                    capture_payloads.emplace(reply.sample_key, std::move(sample));
+                    if (request->recorded_frame && options.recorded_points)
+                    {
+                        reply.recorded_key = checked_key(
+                            keys::capture_payload(
+                                session_id, options.world_id, reply.capture_id, keys::capture_part::recorded));
+                        capture_payloads.emplace(*reply.recorded_key, *options.recorded_points);
+                    }
+                }
+            }
+            reply_with(query, reply);
+        }
+
+        void on_capture_payload(incoming_query query)
+        {
+            const std::string key{ query.key() };
+            std::optional<wh::lidar_points> payload;
+            {
+                const std::scoped_lock lock{ shared_mutex };
+                capture_fetch_log.push_back(key);
+                if (const auto found = capture_payloads.find(key); found != capture_payloads.end())
+                {
+                    payload = found->second;
+                }
+            }
+            if (!payload)
+            {
+                (void)query.reply_error(message_buffer{});
+                return;
+            }
+            reply_with(query, *payload);
         }
 
         void on_ideal_objects(incoming_query query)
@@ -1721,6 +1795,18 @@ namespace avis::tests
     {
         const std::scoped_lock lock{ impl_->shared_mutex };
         return impl_->tile_log;
+    }
+
+    std::vector<network::protocol::world_host::capture_request> fake_world::captures() const
+    {
+        const std::scoped_lock lock{ impl_->shared_mutex };
+        return impl_->capture_log;
+    }
+
+    std::vector<std::string> fake_world::capture_fetches() const
+    {
+        const std::scoped_lock lock{ impl_->shared_mutex };
+        return impl_->capture_fetch_log;
     }
 
     std::vector<std::string> fake_world::registration_requests() const

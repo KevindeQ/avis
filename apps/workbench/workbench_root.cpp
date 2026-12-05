@@ -328,6 +328,17 @@ workbench_root::workbench_root(
         &process_panels_,
         [this](const std::vector<avis::workbench::simulation::remote_telemetry>& telemetry)
         { process_panels_.add_telemetry(telemetry); });
+    // The viewport's captures (12.28) are taken from the camera
+    process_panels_.set_camera_pose(
+        [this]() -> std::optional<avis::network::protocol::pose>
+        {
+            const std::optional<avis::workbench::rendering::camera> camera = camera_.current_camera();
+            if (!camera)
+            {
+                return std::nullopt;
+            }
+            return avis::workbench::ui::capture_pose(camera->world_from_view);
+        });
 
     // The debug layers (12.23): a run's start state, then the layers the hosts make known
     QObject::connect(
