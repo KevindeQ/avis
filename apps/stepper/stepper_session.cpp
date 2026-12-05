@@ -79,7 +79,10 @@ namespace avis::stepper
         std::unique_lock lock{ mutex_ };
         while (true)
         {
-            if (changes_ > changes)
+            // Counted before the state is read: a change that comes while it's read (the command's last, which
+            // clears busy) then ends the wait below instead of being the one it waits past
+            const std::uint64_t seen = changes_;
+            if (seen > changes)
             {
                 lock.unlock();
                 const bool busy = connections_->state().busy;
@@ -89,7 +92,6 @@ namespace avis::stepper
                     return true;
                 }
             }
-            const std::uint64_t seen = changes_;
             if (!changed_.wait_until(lock, deadline, [&] { return changes_ != seen; }))
             {
                 return false;

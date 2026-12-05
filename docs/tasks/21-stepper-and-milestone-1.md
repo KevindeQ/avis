@@ -83,6 +83,8 @@ flowchart LR
 
 *As implemented — tests:* `system_determinism_synthetic` (40 s in Debug) and `system_determinism_kitti360` (Release). In `AVIS_TESTS`: the lane follower's `object_noise` reaching its requests (`fake_world::last_ideal_objects_request`), and the `testing` section of `driver_host.yaml` in either build.
 
+*As implemented — a flaky failure (after task 21.5):* in about one run in four, a stepper run failed with "not found within 30 s:", naming nothing as missing. The cause was a race in `stepper_session::wait_idle`, which waits until the connection thread has done the commands posted so far. It read the change count after reading the state. So when the thread's last change (the one that clears `busy`) came while the state was being read, the wait counted that change as already seen, then waited for another one that never came, until the bind timeout. The first command, `set_scenario_hosts`, doesn't open the session, so the session only opened when the timeout ran out. `wait_idle` now takes the count before it reads the state. `system_determinism_synthetic` then passed 12 times in a row in Release.
+
 ## 21.4 Fault, debug-mode and lost-process tests
 13 §6, 02 §8, §8.1, 05a §8, §9.
 
