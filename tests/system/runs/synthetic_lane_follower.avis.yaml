@@ -1,0 +1,9 @@
+# The determinism tests' run (docs/tasks/21-stepper-and-milestone-1.md §21.3): the lane follower on the synthetic test
+# world with a roof lidar, GNSS/IMU and ideal_objects, all with noise. The synthetic drive is 6 s long, so a 10 ms
+# timestep gives 600 steps.
+avis_scenario: 2
+name: "System test: lane follower on the synthetic world"
+simulation: { timestep: 10ms, random_seed: 42, duration: recorded }
+world: { setup: worlds/synthetic.yaml }
+hosts:
+  - { id: host-a, setup: hosts/lane_follower.yaml, spawn: start, route: recorded_drive }

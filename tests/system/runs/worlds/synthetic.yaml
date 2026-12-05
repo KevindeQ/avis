@@ -1,0 +1,8 @@
+avis_world_setup: 1
+name: "System tests: the synthetic test world"
+world: { id: synthetic, manifest_hash: 267bc9a2e2fcbc68 }
+window: { start: 0s, end: 6s }
+routes:
+  - { name: recorded_drive }
+spawns:
+  - { name: start, on_route: recorded_drive, at: 0m }

@@ -1,0 +1,67 @@
+# The system tests (docs/design/13-build-and-quality.md §6, docs/tasks/21-stepper-and-milestone-1.md): CTest scripts
+# that start the World, a Driver Host and the stepper as processes on loopback, with ports picked per test. They're
+# Python, run in tools/data-trace's uv project so that avis-hashdiff is importable; without uv they aren't added.
+# Each test works in its own directory under <build>/system_tests/ and leaves it there, with every process's
+# configuration, output, log and hash file. Exit code 77 skips a test the machine can't run (no DXR 1.1, no world).
+#
+#   ctest -L system                 every system test
+#   ctest -R system_determinism     the determinism tests
+
+find_program(AVIS_UV_EXECUTABLE uv)
+if(NOT AVIS_UV_EXECUTABLE)
+	message(STATUS "uv not found: the system tests (tests/system/) aren't added")
+	return()
+endif()
+
+set(AVIS_SYSTEM_TEST_PROJECT "${AVIS_SRC_DIR}/tools/data-trace")
+set(AVIS_SYSTEM_TEST_WORK "${CMAKE_BINARY_DIR}/system_tests")
+
+# World asset roots for the KITTI-360 determinism test: the machine's (data/world.yaml's default) unless set
+set(AVIS_SYSTEM_TEST_WORLDS_ROOT "D:/Data/avis/worlds" CACHE PATH
+	"The world asset root the KITTI-360 system tests look for their world in")
+
+function(avis_add_system_test name script)
+	add_test(
+		NAME ${name}
+		COMMAND "${AVIS_UV_EXECUTABLE}" run --quiet --project "${AVIS_SYSTEM_TEST_PROJECT}"
+			python "${CMAKE_CURRENT_SOURCE_DIR}/${script}"
+			--bin "${CMAKE_BINARY_DIR}/bin"
+			--work "${AVIS_SYSTEM_TEST_WORK}/${name}"
+			${ARGN})
+	set_tests_properties(${name}
+		PROPERTIES
+			SKIP_RETURN_CODE 77
+			RUN_SERIAL TRUE # the GPU, and the processes' CPU, are the test's
+			TIMEOUT 1800)
+endfunction()
+
+# The variant (the host started first, a slow observe) needs driver_host.yaml's testing section
+set(AVIS_SYSTEM_DETERMINISM_VARIANT "")
+if(AVIS_BUILD_TEST_MODELS)
+	set(AVIS_SYSTEM_DETERMINISM_VARIANT --variant)
+endif()
+
+# 21.3: the lane follower on the synthetic world, 600 steps, three runs compared per process
+avis_add_system_test(system_determinism_synthetic determinism.py
+	--scenario "${CMAKE_CURRENT_SOURCE_DIR}/runs/synthetic_lane_follower.avis.yaml"
+	--worlds-root "${AVIS_SRC_DIR}/tests/data/worlds"
+	${AVIS_SYSTEM_DETERMINISM_VARIANT})
+set_tests_properties(system_determinism_synthetic PROPERTIES LABELS "system;gpu")
+
+# 21.3, local only: the example run's host on the first KITTI-360 world over its whole drive (the example run's own
+# window is in frames, which the World doesn't read yet); skipped without the world. Disabled in Debug builds: a Debug
+# World takes tens of seconds per tile, the Release run about a minute.
+avis_add_system_test(system_determinism_kitti360 determinism.py
+	--scenario "${CMAKE_CURRENT_SOURCE_DIR}/runs/kitti360_lane_follower.avis.yaml"
+	--worlds-root "${AVIS_SYSTEM_TEST_WORLDS_ROOT}"
+	--world-id kitti360_2013_05_28_drive_0000)
+set_tests_properties(system_determinism_kitti360 PROPERTIES LABELS "system;gpu;local")
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+	set_tests_properties(system_determinism_kitti360 PROPERTIES DISABLED TRUE)
+endif()
+
+foreach(executable IN ITEMS AVIS_WORLD AVIS_DRIVER_HOST AVIS_STEPPER)
+	if(NOT TARGET ${executable})
+		message(FATAL_ERROR "The system tests need ${executable}: configure with AVIS_INCLUDE_APPS=ON")
+	endif()
+endforeach()

@@ -116,6 +116,11 @@ namespace avis::driver_host::model_testing
         {
             return requests_;
         }
+        // The last ideal_objects request, answered or not
+        const std::optional<model::ideal_objects_request>& last_ideal_objects_request() const noexcept
+        {
+            return last_ideal_objects_request_;
+        }
 
         // The ground faces of the tile level, without a request or keys
         std::vector<model::placed_tile> ground_tiles() const;
@@ -169,6 +174,7 @@ namespace avis::driver_host::model_testing
         std::optional<run_state> state_;
         std::map<std::string, std::shared_ptr<const model::tile_mesh>, std::less<>> handed_out_; // by key
         std::vector<request_record> requests_;
+        std::optional<model::ideal_objects_request> last_ideal_objects_request_;
     };
 
     struct flat_world_options

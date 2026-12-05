@@ -9,6 +9,7 @@
 #include <exception>
 #include <format>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -176,6 +177,10 @@ namespace avis::driver_host
         queue_->post(
             [this, request = std::move(request), done = std::move(done)]() mutable
             {
+                if (options_.observe_delay.count() > 0)
+                {
+                    std::this_thread::sleep_for(options_.observe_delay);
+                }
                 wh::observe_reply reply = run_observe(request);
                 account(reply);
                 end();

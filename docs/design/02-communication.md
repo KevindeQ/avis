@@ -113,6 +113,8 @@ Sensor samples ([02a §5](02a-world-host-protocol.md#5-sensor-samples)) and tile
 
 The switch stays `false` in `world.yaml` and `driver_host.yaml` until the World and the Driver Host run end to end (task 21). The measurement is the hidden test `[.shared_memory_benchmark]` in `tests/network/test_network_shared_memory.cpp`.
 
+> **As implemented** (task 21.3): a subscriber asks whether a sample arrived in shared memory (for the process-wide counters) only when its session has shared memory enabled. zenoh-c logs an error for every payload it's asked about that isn't in shared memory, and a session without it never receives one.
+
 ## 3. Key expressions
 
 V = Workbench, W = World, H = host.

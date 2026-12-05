@@ -135,6 +135,25 @@ TEST_CASE("missing sections and keys keep the Driver Host's defaults", "[driver_
     CHECK(explicit_values->zenoh.scouting.autoconnect == std::vector<std::string>{ "peer" });
 }
 
+TEST_CASE("the testing section exists only in builds with the test models", "[driver_host][unit]")
+{
+    const auto empty = parse("");
+    REQUIRE(empty);
+    CHECK(empty->testing.observe_delay == 0ms);
+
+    const auto slow = parse("testing:\n  observe_delay: 20ms\n");
+#ifdef AVIS_BUILD_TEST_MODELS
+    REQUIRE(slow);
+    CHECK(slow->testing.observe_delay == 20ms);
+    const auto unknown = parse("testing:\n  advance_delay: 20ms\n");
+    REQUIRE_FALSE(unknown);
+    CHECK_THAT(unknown.error().message, ContainsSubstring("testing.advance_delay: unknown key"));
+#else
+    REQUIRE_FALSE(slow);
+    CHECK_THAT(slow.error().message, ContainsSubstring("testing"));
+#endif
+}
+
 TEST_CASE("a bad value is reported with driver_host.yaml, its position and its key path", "[driver_host][unit]")
 {
     struct bad_case

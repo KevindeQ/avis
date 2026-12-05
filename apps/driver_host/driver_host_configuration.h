@@ -53,6 +53,15 @@ namespace avis::driver_host
         friend bool operator==(const watchdog_settings&, const watchdog_settings&) = default;
     };
 
+    // `testing`, only in builds with AVIS_BUILD_TEST_MODELS (docs/tasks/21-stepper-and-milestone-1.md §21.3); without
+    // it the key is unknown. A deliberately slow host, so the determinism tests change timing and arrival order.
+    struct testing_settings
+    {
+        std::chrono::milliseconds observe_delay{ 0 }; // slept on the step executor before each observe
+
+        friend bool operator==(const testing_settings&, const testing_settings&) = default;
+    };
+
     struct driver_host_configuration
     {
         // The process's id in avis/host/{host_id}, for discovery only: in a session the host takes the scenario's id
@@ -67,6 +76,7 @@ namespace avis::driver_host
         tile_cache_settings tile_cache;
         debug_settings debug;
         watchdog_settings watchdog;
+        testing_settings testing;
 
         static constexpr std::string_view default_host_id = "host-a";
         static constexpr std::size_t default_io_threads = 1;

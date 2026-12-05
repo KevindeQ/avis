@@ -1,0 +1,9 @@
+# The determinism test on the first KITTI-360 world (docs/tasks/21-stepper-and-milestone-1.md §21.3, local only): the
+# example run's host (data/runs/hosts/lane_follower.yaml: a roof HDL-64E lidar, GNSS/IMU, ideal_objects) over the
+# whole drive.
+avis_scenario: 2
+name: "System test: lane follower on KITTI-360 drive 0000"
+simulation: { timestep: 20ms, random_seed: 42, duration: recorded }
+world: { setup: worlds/kitti360_0000.yaml }
+hosts:
+  - { id: host-a, setup: ../../../data/runs/hosts/lane_follower.yaml, spawn: start, route: recorded_drive }

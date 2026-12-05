@@ -1,0 +1,15 @@
+# The example run's world setup (data/runs/worlds/kitti360_0000.yaml) with its window in time: the World doesn't read
+# a window in frames yet. The pack's main drive is 125.19 s long; the window is all of it.
+avis_world_setup: 1
+name: "System tests: KITTI-360 drive 0000, the whole drive"
+world: { id: kitti360_2013_05_28_drive_0000, manifest_hash: fcc74e8b2bfcf58b }
+window: { start: 0s, end: 125s }
+actors:
+  added:
+    - class: car
+      pose: { position: [12, -3.5, 0], yaw: 90deg }
+      extent: [4.4, 1.8, 1.5]
+routes:
+  - { name: recorded_drive }
+spawns:
+  - { name: start, on_route: recorded_drive, at: 0m }

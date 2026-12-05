@@ -84,6 +84,14 @@ set_target_properties(AVIS_DRIVER_HOST_COMPONENTS
 target_include_directories(AVIS_DRIVER_HOST_COMPONENTS PUBLIC "${AVIS_SRC_DIR}/apps")
 # describe's host_version (02 §5.3)
 target_compile_definitions(AVIS_DRIVER_HOST_COMPONENTS PRIVATE AVIS_DRIVER_HOST_VERSION="${PACKAGE_VERSION}")
+
+# The Driver Host's test-only parts (docs/tasks/21-stepper-and-milestone-1.md §21.3, §21.4): driver_host.yaml's
+# `testing` section (a deliberately slow observe, for the determinism tests) and the fault test models. Public, so the
+# tests see which build they test.
+option(AVIS_BUILD_TEST_MODELS "Build the Driver Host's test models and testing settings." ON)
+if(AVIS_BUILD_TEST_MODELS)
+	target_compile_definitions(AVIS_DRIVER_HOST_COMPONENTS PUBLIC AVIS_BUILD_TEST_MODELS)
+endif()
 target_link_libraries(AVIS_DRIVER_HOST_COMPONENTS
 	PUBLIC
 		AVIS_APPLICATION

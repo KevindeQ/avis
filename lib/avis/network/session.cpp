@@ -326,8 +326,10 @@ namespace avis::network
         auto state = new_declaration<detail::subscriber_state>(state_, *expression);
         state->handler = std::move(handler);
 
-        // The closure keeps the state alive while Zenoh may still call it; undeclaring drops the closure
-        auto on_sample = [state](zenoh::Sample& sample)
+        // The closure keeps the state alive while Zenoh may still call it; undeclaring drops the closure. Only a
+        // session with shared memory can receive it, and only there is a payload asked whether it's in shared memory:
+        // zenoh-c logs an error for each payload that isn't (task 21.3).
+        auto on_sample = [state, shared_memory = state_->configuration.shared_memory.enabled](zenoh::Sample& sample)
         {
             state->gate.run(
                 state->session_identity,
@@ -336,7 +338,7 @@ namespace avis::network
                     std::vector<std::byte> gathered;
                     const std::span<const std::byte> payload =
                         detail::contiguous_payload(sample.get_payload(), gathered);
-                    if (detail::is_shared_memory_payload(sample.get_payload()))
+                    if (shared_memory && detail::is_shared_memory_payload(sample.get_payload()))
                     {
                         detail::shared_memory_statistics().received.fetch_add(1, std::memory_order_relaxed);
                     }

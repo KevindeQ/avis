@@ -1,0 +1,22 @@
+avis_host_setup: 1
+name: "System tests: lane follower, roof lidar, noisy sensors"
+vehicle:
+  contact_mesh: { file: ../../../../data/vehicles/compact_car_contact.glb }
+sensors:
+  - name: roof_lidar
+    kind: lidar
+    model: raycast_mesh
+    mount: [0.8, 0, 1.73, 0, 0, 0]
+    parameters: { preset: vlp16, range_noise: 0.02, dropout: 0.05 }
+  - name: gnss
+    kind: gnss_imu
+    model: ideal_gnss_imu
+    rate_hz: 50
+    parameters:
+      noise: { position_horizontal: 0.05, position_vertical: 0.1, velocity: 0.05, attitude: 0.002, heading: 0.005, angular_rate: 0.001, specific_force: 0.02 }
+model:
+  name: example_lane_follower
+  parameters:
+    target_speed: 5.0
+    objects: ideal_objects
+    object_noise: { position: 0.1, yaw: 0.02, size_bias: 0.05, dropout: 0.1 }

@@ -109,7 +109,8 @@ namespace avis::driver_host
               .tiles = root->tiles_.get(),
               .calls = root->watchdog_.get(),
               .suggested_thread_count = static_cast<unsigned>(runtime::configuration().parallel.workers),
-              .hashes = root->hashes_.get() });
+              .hashes = root->hashes_.get(),
+              .observe_delay = configuration.testing.observe_delay });
         if (!executor)
         {
             return std::unexpected{ std::move(executor).error() };

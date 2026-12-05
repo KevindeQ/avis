@@ -228,6 +228,27 @@ TEST_CASE("The lane follower stops behind an object in its corridor", "[driver_h
     CHECK(ignoring_events.empty());
 }
 
+TEST_CASE("The lane follower asks for noisy objects with object_noise", "[driver_host][unit]")
+{
+    fake_world world = make_flat_world();
+    const auto noise_with = [&](std::string parameters)
+    {
+        model_bench bench{ info_of("example_lane_follower"), world, at_start(world, std::move(parameters)) };
+        REQUIRE(bench.load().has_value());
+        REQUIRE(bench.step().has_value());
+        REQUIRE(world.last_ideal_objects_request().has_value());
+        return world.last_ideal_objects_request()->noise;
+    };
+
+    CHECK_FALSE(noise_with("").has_value()); // every value 0 by default: no noise
+    const auto noise = noise_with("object_noise: { position: 0.1, yaw: 0.02, size_bias: 0.05, dropout: 0.25 }\n");
+    REQUIRE(noise.has_value());
+    CHECK(noise->position_stddev == Approx(0.1));
+    CHECK(noise->yaw_stddev == Approx(0.02));
+    CHECK(noise->size_bias_stddev == Approx(0.05));
+    CHECK(noise->dropout_probability == Approx(0.25));
+}
+
 TEST_CASE("The lane follower brakes harder for an object that appears", "[driver_host][unit]")
 {
     fake_world world = make_flat_world();

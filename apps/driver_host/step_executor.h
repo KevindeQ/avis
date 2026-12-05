@@ -42,6 +42,7 @@ namespace avis::driver_host
         watchdog* calls = nullptr; // of the model; nullptr: they aren't watched
         unsigned suggested_thread_count = 1;
         record_hashes* hashes = nullptr; // --record-hashes
+        std::chrono::milliseconds observe_delay{ 0 }; // testing.observe_delay: slept before each observe
     };
 
     // What the run's steps cost so far, for telemetry (02 §5.12)

@@ -39,7 +39,14 @@ namespace avis::driver_host
             watchdog.check_keys({ "hang_dump_after" });
             watchdog.read("hang_dump_after", out.watchdog.hang_dump_after);
 
+#ifdef AVIS_BUILD_TEST_MODELS
+            section testing = top.child("testing");
+            testing.check_keys({ "observe_delay" });
+            testing.read("observe_delay", out.testing.observe_delay);
+            return application::first_failure({ &top, &tile_cache, &debug, &watchdog, &testing });
+#else
             return application::first_failure({ &top, &tile_cache, &debug, &watchdog });
+#endif
         }
     } // namespace
 
@@ -52,7 +59,7 @@ namespace avis::driver_host
     {
         return left.host_id == right.host_id && left.zenoh == right.zenoh &&
                application::equal(left.runtime, right.runtime) && left.tile_cache == right.tile_cache &&
-               left.debug == right.debug && left.watchdog == right.watchdog;
+               left.debug == right.debug && left.watchdog == right.watchdog && left.testing == right.testing;
     }
 
     result<driver_host_configuration>
@@ -63,7 +70,18 @@ namespace avis::driver_host
             yaml_text,
             source_name,
             driver_host_configuration::default_runtime_configuration(),
-            { "host_id", "zenoh", "runtime", "logging", "tile_cache", "debug", "watchdog" },
+            {
+                "host_id",
+                "zenoh",
+                "runtime",
+                "logging",
+                "tile_cache",
+                "debug",
+                "watchdog",
+#ifdef AVIS_BUILD_TEST_MODELS
+                "testing",
+#endif
+            },
             [&](const yaml_reading::reader& reader, const YAML::Node& root)
             { return read_driver_host_sections(reader, root, configuration); });
         if (!common)

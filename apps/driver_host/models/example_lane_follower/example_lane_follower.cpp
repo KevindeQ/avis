@@ -44,6 +44,14 @@ fields:
       kp: { type: number, default: 0.5 }
       ki: { type: number, default: 0.05 }
   ignored_classes: { type: list, items: text, default: [] }
+  object_noise:
+    type: map
+    description: "The noise ideal_objects adds to the objects; all 0 for none"
+    fields:
+      position: { type: number, default: 0.0, minimum: 0.0, unit: m, description: "1 sigma" }
+      yaw: { type: number, default: 0.0, minimum: 0.0, unit: rad, description: "1 sigma" }
+      size_bias: { type: number, default: 0.0, minimum: 0.0, unit: m, description: "1 sigma, constant per track" }
+      dropout: { type: number, default: 0.0, minimum: 0.0, maximum: 1.0, description: "Probability" }
 )";
 
         // The vehicle: data/vehicles/compact_car_contact.glb
@@ -210,6 +218,23 @@ fields:
             return plan;
         }
 
+        // object_noise, or none when every value is 0
+        std::optional<model::object_noise> noise_of(const model::parameter_node& parameters)
+        {
+            const model::object_noise noise{
+                .position_stddev = static_cast<float>(parameters.number("object_noise.position")),
+                .yaw_stddev = static_cast<float>(parameters.number("object_noise.yaw")),
+                .dropout_probability = static_cast<float>(parameters.number("object_noise.dropout")),
+                .size_bias_stddev = static_cast<float>(parameters.number("object_noise.size_bias")),
+            };
+            if (noise.position_stddev == 0.0f && noise.yaw_stddev == 0.0f && noise.dropout_probability == 0.0f &&
+                noise.size_bias_stddev == 0.0f)
+            {
+                return std::nullopt;
+            }
+            return noise;
+        }
+
         class lane_follower final : public model::driving_model
         {
         public:
@@ -219,6 +244,7 @@ fields:
                 lookahead_{ parameters.number("lookahead") },
                 sees_objects_{ parameters.text("objects") == "ideal_objects" },
                 ignored_names_{ parameters.texts("ignored_classes") },
+                object_noise_{ noise_of(parameters) },
                 bicycle_{ car },
                 speed_control_{ { .kp = parameters.number("pid.kp"),
                                   .ki = parameters.number("pid.ki"),
@@ -342,7 +368,7 @@ fields:
                     return obstacles;
                 }
                 const auto objects = context_.privileged().ideal_objects(
-                    { .range = static_cast<float>(look), .frame = model::object_frame::run });
+                    { .range = static_cast<float>(look), .frame = model::object_frame::run, .noise = object_noise_ });
                 if (!objects)
                 {
                     return std::unexpected{ objects.error() };
@@ -459,6 +485,7 @@ fields:
             double lookahead_;
             bool sees_objects_;
             std::vector<std::string> ignored_names_;
+            std::optional<model::object_noise> object_noise_; // absent: none
             std::array<bool, 256> ignored_{}; // by class
 
             std::optional<model_library::route_follower> route_;

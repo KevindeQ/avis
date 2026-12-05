@@ -266,6 +266,8 @@ avis_driver_host.exe [--configuration driver_host.yaml] [--host-id <id>]
 
 `driver_host.yaml` ([01 §7](01-system-architecture.md#7-configuration)): `host_id`, Zenoh (including `shared_memory`), runtime, logging, `debug`, `watchdog`, `tile_cache: { path, size_limit }`. On startup the host loads its configuration, initialises `avis::runtime`, opens Zenoh with scouting replies enabled, declares its liveliness token and the `describe` and `connect` queryables, and waits `unbound`. It needs no dataset or asset root.
 
+> **As implemented** (task 21.3): in builds with the CMake option `AVIS_BUILD_TEST_MODELS` (ON by default), `driver_host.yaml` also accepts `testing: { observe_delay: <duration> }`. With it, the step executor sleeps that long before each observe: a deliberately slow host for the determinism tests ([13 §6](13-build-and-quality.md#6-testing-strategy)). Without the option the key is unknown, like any other.
+
 - The file is only read, so it's strict like `world.yaml`: an unknown key is an error with its key path, except under `runtime` and `logging`. Where it's silent, the host's defaults are 01 §7's example, with console output on. Relative paths (`tile_cache.path`, `logging.file`) are relative to the file's directory.
 - Without `--configuration`, a missing `driver_host.yaml` next to the executable means the defaults, with a warning. `--log-level` sets every logger's level.
 - The host stops on Ctrl+C, Ctrl+Break, closing the console, logoff, shutdown, or the event `Local\avis_driver_host_stop_<pid>` (for the Workbench's local processes, [12 §13](12-workbench.md#13-local-processes)). It exits with 0 after a requested stop, 1 for a startup error and 2 for a command-line error. The minidumps of §8 go next to the log.

@@ -433,6 +433,7 @@ namespace avis::driver_host::model_testing
 
     result<model::ideal_objects> fake_world::ideal_objects(const model::ideal_objects_request& request)
     {
+        last_ideal_objects_request_ = request;
         if (auto closed = gate("ideal_objects", switches_.ideal_objects))
         {
             return *std::move(closed);

@@ -592,5 +592,8 @@ target_include_directories(AVIS_TESTS
 include(CTest)
 add_test(NAME "Avis Tests" COMMAND AVIS_TESTS)
 
+# The system tests: the World, a Driver Host and the stepper as processes (docs/tasks/21-stepper-and-milestone-1.md)
+add_subdirectory(system)
+
 # The Workbench's Qt Test executable (docs/tasks/12-workbench.md): UI models and the Qt interop checks
 add_subdirectory(workbench_ui)
