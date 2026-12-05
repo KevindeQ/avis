@@ -4,15 +4,16 @@
 
 | Feature | Namespace | CMake target | Location |
 |---|---|---|---|
-| Workbench application (controller, simulation, UI models) | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/` |
-| Scene representation (semantics → meshes + materials, §9) | `avis::workbench::representation` | `AVIS_WORKBENCH` | `apps/workbench/representation/` |
+| Workbench application (controller, UI models, QML) | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/` |
+| Simulation thread, network side, run files, local processes (§4, §6.2, §11, §13) | `avis::workbench::simulation` | `AVIS_WORKBENCH_SIMULATION`, a static library without Qt or yaml-cpp, linked by `AVIS_WORKBENCH` and `AVIS_TESTS` | `apps/workbench/simulation/` |
+| Scene representation (semantics → meshes + materials, §9) and the tile cache (§12) | `avis::workbench::representation`, `avis::workbench::world_tiles` | `AVIS_WORKBENCH_REPRESENTATION`, a static library without Qt or yaml-cpp, linked by `AVIS_WORKBENCH_SIMULATION` and `AVIS_TESTS` | `apps/workbench/representation/`, `apps/workbench/world_tiles/` |
 | Scene renderer (scene-agnostic, [11](11-renderer.md)) | `avis::workbench::rendering` | `AVIS_WORKBENCH_RENDERING`, a static library without Qt, linked by `AVIS_WORKBENCH` and `AVIS_TESTS` | `apps/workbench/rendering/` |
 | Scene renderer shaders (HLSL data) | — | `AVIS_WORKBENCH_RENDERING` (`avis_add_shaders`) | `data/shaders/workbench/scene/`, `include/` → `<bin>/data/shaders/workbench/` |
 | Command line (`--configuration`, `--demo-scene`, §8) | `avis::workbench` | `AVIS_WORKBENCH` | `apps/workbench/command_line.{h,cpp}` |
 | Configuration (`workbench.yaml`: loading, saving, the section readers, §8) | `avis::workbench::configuration` | `AVIS_WORKBENCH` | `apps/workbench/configuration/` |
 | Renderer shader loading (the manifest parser and the startup load, §10) | `avis::workbench::shaders` | `AVIS_WORKBENCH` | `apps/workbench/shaders/` |
 | Label fonts (the atlas types, header-only, and the atlas loader, §9, 08 §8.1) | `avis::workbench::fonts` | `AVIS_WORKBENCH` (the loader; the types are used by the representation and simulation libraries too) | `apps/workbench/fonts/` |
-| YAML reading helpers (typed reads with positions and key paths) | `avis::workbench::yaml_reading` | `AVIS_WORKBENCH` | `apps/workbench/yaml_reading.{h,cpp}` |
+| YAML reading helpers (typed reads with positions and key paths), shared with the World and the Driver Host | `avis::yaml_reading` | an application library in `apps/shared/` | `apps/shared/yaml_reading/` |
 | QML UI | QML module `Avis.Workbench` | `AVIS_WORKBENCH` (`qt_add_qml_module`) | `apps/workbench/qml/` |
 | Qt-side blit shaders | — (GLSL → `.qsb`) | `AVIS_WORKBENCH` (`qt_add_shaders`) | `data/shaders/workbench/qt/` |
 
@@ -37,7 +38,6 @@ apps/workbench/
   main.cpp                         # arguments, configuration, avis::runtime, QGuiApplication, D3D12 backend selection
   workbench_root.{h,cpp}        # application controller: owns simulation thread, frame chain, network session
   command_line.{h,cpp}             # --configuration, --demo-scene (§8)
-  yaml_reading.{h,cpp}             # typed YAML reads with positions and key paths, for configuration/, shaders/, fonts/
   configuration/                   # workbench.yaml (§8): the only YAML readers of settings
     workbench_configuration.{h,cpp}  # the file: load, parse, save; screenshots, ui, raw sections
     render_settings_yaml.{h,cpp}   # the `render` section ↔ rendering::render_settings (11 §14)
@@ -67,6 +67,8 @@ apps/workbench/
     run_history.{h,cpp}            # signal values and markers of the run so far (§11.3, §11.4)
     remote_logs.{h,cpp}            # the World's and hosts' log records, tagged by source (02 §5.12)
     run_file_model.{h,cpp}         # scenario, world setup and host setups: YAML load/save, validation, hashes (04)
+    open_run_provider.{h,cpp}      # Start's run_provider over the open run files and the binding (§6.1)
+    sensor_capture.{h,cpp}         # one-shot captures and the lidar sensor check's points (§11.1)
     local_processes.{h,cpp}        # starting, watching and restarting a local World and Driver Host (§13)
   world_tiles/                     # tile cache and tile loading (§12)
     tile_cache.{h,cpp}             # on-disk cache keyed by hash, size limit, LRU
@@ -120,18 +122,22 @@ apps/workbench/
     log_model.{h,cpp}              # local, World and host logs: the spdlog sink, the ring, the panel's filters
     timeline_model.{h,cpp}         # markers for the timeline (§11.4)
     signal_plot_model.{h,cpp}      # plotted signals (§11.3)
-    sensor_view_model.{h,cpp}      # camera panels, sensor checks (§11.1)
     layer_model.{h,cpp}            # debug layers per host (§11.2)
+    process_panels.{h,cpp}         # the World and host panels, and the viewport's capture and sensor-check menus (§6, §11.1)
+    run_editor_model.{h,cpp}       # the run editor's forms, problems and undo (§6.1)
+    parameter_yaml.{h,cpp}         # model parameters as rows and back
     simulation_status_model.{h,cpp}  # the simulation bar's text, from the simulation thread's status
     view_options.{h,cpp}           # the View menu's toggles → presentation commands
-    commands/                      # QUndoCommand implementations
+    commands/                      # QUndoCommand implementations (run_commands)
   qml/
-    main.qml, Viewport.qml, SceneTree.qml, Inspector.qml, StatisticsOverlay.qml, SimulationBar.qml,
-    RenderDebugPanel.qml, LogPanel.qml, RunEditor.qml, ConnectDialog.qml, WorldPanel.qml, HostPanel.qml,
-    Timeline.qml, SignalPlots.qml, CameraPanel.qml, dialogs/,
+    main.qml, SceneTree.qml, Inspector.qml, StatisticsOverlay.qml, SimulationBar.qml,
+    RenderDebugPanel.qml, LogPanel.qml, ProblemsPanel.qml, RunEditor.qml, ConnectDialog.qml,
+    WorldPanel.qml, HostPanel.qml, PanelSections.qml, Timeline.qml, SignalPlots.qml,
     ScreenshotDialog.qml, ExposureDialog.qml, Toast.qml, Banner.qml
     PendingMenuItem.qml, PanelPlaceholder.qml   # entries and panels whose backend comes later
 ```
+
+> **As implemented** (task 12.29): the layout above is the code as of task 12.28. The viewport is `viewport_item`, registered as the QML type `Viewport`, so there's no `Viewport.qml`. The camera panels (`sensor_view_model`, `CameraPanel.qml`) come with milestone 2 (task 22). The simulation thread's side builds into `AVIS_WORKBENCH_SIMULATION`, which links `AVIS_WORKBENCH_REPRESENTATION` and `AVIS_WORKBENCH_RENDERING`, so the tests and the stepper (task 21) link the run's code without Qt; the tile cache and fetcher build into the representation library. CMake checks keep Qt and yaml-cpp out of it: the YAML side of the run files (`run_file_model`'s reading and writing) goes through the library's `avis::simulation` readers.
 
 Shader sources aren't part of the application source tree. They're Workbench **data**, kept in the repository's `data/` folder ([11 §13](11-renderer.md#13-shaders-location-and-build)):
 
@@ -265,7 +271,7 @@ See [01 §4.1](01-system-architecture.md#41-workbench). Communication paths:
 | GUI → simulation | `command_queue<simulation_command>` (MPSC) + condition-variable wake. Carries both simulation and presentation commands (§4.1). |
 | Zenoh → simulation | Queues of replies and scene stream messages, drained by `scene_stream` and the coordinator. `scene_stream`'s is a vector behind a mutex held for a push or a swap; the copy and the decoding are outside it |
 | GUI → connections, and back | Posted commands; `connection_state` copies, announced by queued calls (§6.2) |
-| Simulation → GUI | Queued Qt signals (`QMetaObject::invokeMethod(..., Qt::QueuedConnection)`) carrying value types: tree diffs, the selected entity's values with its update stamp and world bounds at up to 20 Hz, the follow target's bounds, the clock's status for the simulation bar when it changes, and scene statistics at 2 Hz ([08 §7](08-scene-management.md#7-ui-synchronisation)) |
+| Simulation → GUI | `gui_sink`, which `ui::simulation_bridge` implements with queued Qt calls (`QMetaObject::invokeMethod(..., Qt::QueuedConnection)`) carrying value types: tree diffs, the selected entity's values with its update stamp and world bounds at up to 20 Hz, the follow target's bounds, staleness changes, the clock's status for the simulation bar when it changes, and scene statistics at 2 Hz ([08 §7](08-scene-management.md#7-ui-synchronisation)). Part B adds the run history (a start, each committed step's samples and markers, markers between steps), the World's and hosts' logs and telemetry, the debug layers (a run's start state and newly known layers), the load's problems and the load replies (`run_details`), each with a default that does nothing |
 | Simulation → renderer | `snapshot_buffer` ([08 §6](08-scene-management.md#6-simulation--render-synchronisation-snapshots)) |
 | GUI → renderer | Latest-value atomics: camera state, viewport size, debug selection, render settings, screenshot requests |
 | Renderer → GUI | Render-graph debug info and GPU timings, about 4 Hz via queued signal |
@@ -441,7 +447,7 @@ The camera is a **presentation concept**: it isn't part of the simulation state 
 - **A host's slot is fixed while it's bound** (A-98). When the open scenario names a bound host differently (another scenario opened, or the id edited), the Workbench disconnects it and connects it again with the new `as_host_id`; this happens only in `stopped`, like any edit. Opening another scenario, a displaced host takes the slot it had there last, else the one at its old position, else the first free one; without a free slot it's disconnected.
 - **A thread of its own.** Scouting, links and requests block, so the network session, discovery and binding run on the *connections* thread (`connection_thread`), which takes the dialog's commands in order and publishes a `connection_state`: the peers found, what's bound with its endpoints, and what couldn't be done. The session opens with the first command that needs it; without a last used World, and with `--demo-scene`, that's when *Connect* is opened. A network that can't be opened is a message in the dialog, not a fatal error. At exit everything is disconnected, within 2 s.
 - **A refresh and what's bound.** A bound process that answers without this session has restarted, and is dropped. One that doesn't answer stays bound: a process paused in a debugger is the coordinator's to judge ([02 §8.1](02-communication.md#81-with-a-process-in-debug-mode)). Binding a World of another World–host API major disconnects the hosts that don't match.
-- **Dependency direction**: the lockstep coordinator, the run-file validation and the panels depend on two small interfaces, `world_endpoint` (describe, connect, load, step, unload, asset) and `host_endpoint` (describe, connect, load, unload, layers), not on Zenoh. `zenoh_endpoints` implements them; tests use fakes (the fake World and fake host of [13 §6](13-build-and-quality.md#6-testing-strategy)). The coordinator holds one `world_endpoint` and a list of `host_endpoint`s, so a second host is a second list entry, not new code.
+- **Dependency direction**: the lockstep coordinator, the run-file validation and the panels depend on two small interfaces, `world_endpoint` (describe, connect, disconnect, load, step, unload, asset, and capture with its payloads, 12.28) and `host_endpoint` (describe, connect, disconnect, load, unload, layers), not on Zenoh. `zenoh_endpoints` implements them; tests use fakes (the fake World and fake host of [13 §6](13-build-and-quality.md#6-testing-strategy)). The coordinator holds one `world_endpoint` and a list of `host_endpoint`s, so a second host is a second list entry, not new code.
 - **The coordinator** is a plain object on the simulation thread. It carries out `tick_controller`'s `send_load`, `send_step` and `send_unload`, and reports what came of them as events, which the loop hands back to the controller: the load finished (with every diagnostic), the step completed (its messages are in the scene stream), the step failed (02 §8's failure, the process, whether a retry can mend it), the unload finished. Replies and heartbeats are queued by the threads that receive them. It owns the inactivity timer (02 §7.2 rule 5) and the per-process status the simulation bar shows.
 - **The tick loop** (`simulation_loop`, 03 §4.2) drives `tick_controller` with the simulation commands and the coordinator's events, and carries out its actions through a `lockstep_run`: the coordinator with its scene stream, sensor observer and watches (`network_run`), or a scripted one in tests. *Start* asks a `run_provider` for a run, which checks the run files and the binding first; its refusal goes on the banner. *Reload run* keeps the run: the controller stops without the unload and starts again, and the World's `load` restarts it at step 0. A committed step is applied in 03 §4.3's order before the controller hears of the commit, and published with the anchor it gives. The loop keeps its own coalescing of presentation republishes (03 §4.4), which also covers the representation's deferred work, and republishes with the controller's anchor.
 

@@ -1088,8 +1088,22 @@ A smoke run of the app with `local_processes.enabled` pointing at the fake start
 **Tests:** against the fake World's scripted capture: the payloads are fetched from the capture keys and drawn; the check view shows both point sets.
 
 ## 12.29 Docs
-- [ ] Update [12](../design/12-workbench.md) wherever the implementation differs: the library targets and `gui_sink`, the endpoints, the run history's limits, the tile budget, the local-process rules.
-- [ ] Update 99's "existing code diverges" note and the [README](README.md); add an **As implemented** section here with the manual checklists' results. The end-to-end run with a real World and Driver Host is task 21.6.
+- [x] Update [12](../design/12-workbench.md) wherever the implementation differs: the library targets and `gui_sink`, the endpoints, the run history's limits, the tile budget, the local-process rules.
+  - *As implemented:* each Part B task added its **As implemented** notes to 12 as it went: the run history's limit and decimation (§11.3), the tile cache and its budget (§12), the local-process rules (§13), and the capture and sensor check (§11.1). This step brought the rest of the main text up to date: the code-placement table (the `AVIS_WORKBENCH_SIMULATION` and `AVIS_WORKBENCH_REPRESENTATION` libraries, the shared `yaml_reading`), the source layout of §2, `gui_sink`'s Part B calls in §4, and the endpoints' methods in §6.2.
+- [x] Update 99's "existing code diverges" note and the [README](README.md); add an **As implemented** section here with the manual checklists' results. The end-to-end run with a real World and Driver Host is task 21.6.
+  - *As implemented:* 99's note now says the Workbench follows 12, with the differences recorded there. The README's open points for task 12 (the library targets, UI testing) are marked resolved. The checklists are summed up in **As implemented** below.
+
+## As implemented
+
+**Tests.** Every Part B step has Catch2 tests against the fake World and fake host (`[workbench]`, `[workbench][unit]`, `[workbench][network]`), and Qt Test cases for its models in `AVIS_WORKBENCH_UI_TESTS`. The Catch2 tests pass in Debug, Release and ASan. The UI tests run in Debug, where all the Part B classes pass. Two Part A classes, `qt_interop_test` and `viewport_renderer_test`, fail in the session these steps were built in, because of its environment rather than the code. They need checking on a desktop session.
+
+**Manual checklists.** Only partly done. The ones that were run are recorded in their steps:
+- 12.5 and 12.7: the viewport, pacing, resizing and minimising, on an RX 7800 XT.
+- 12.13 (the menus): partly. The layout and a QML-warning-free run were checked; the menus and tooltips weren't tried one by one.
+- 12.15 (screenshots): partly. F12 and Ctrl+F12 were checked; the custom 3840 × 2160 screenshot, the debug view and the Alt inspector weren't, because Smart App Control blocked the rebuilt executable.
+- 12.16 (errors and settings): done.
+
+Part B's QML (the run editor, the World and host panels, the debug layers, the timeline and plots, local processes, the viewport's capture menu) was checked only by loading it in the app, with `--demo-scene`, with no QML warnings. This environment can't drive the window, so nothing was checked by hand against the fake World and fake host. That checking moves to the end-to-end run with a real World and Driver Host, task 21.6, together with what's left of 12.13 and 12.15.
 
 ## Acceptance criteria
 - **Part A:**
@@ -1104,8 +1118,8 @@ A smoke run of the app with `local_processes.enabled` pointing at the fake start
 
 ## Open points
 - **Prerequisite tasks.** Part B needs tasks 13 (network), 14 (simulation core) and 15 (run files), and 16 for the world tiles. Part A didn't need them.
-- **Library targets.** Like task 11's `AVIS_WORKBENCH_RENDERING`, the non-Qt parts (`representation/`, `simulation/`) build as static libraries so Catch2 tests and the stepper (task 21) link them.
-- **UI tests.** Qt Test with `QAbstractItemModelTester` covers the models; QML and interaction are covered by manual checklists.
+- **Library targets.** Settled: `AVIS_WORKBENCH_REPRESENTATION` (with the tile cache) and `AVIS_WORKBENCH_SIMULATION` are static libraries without Qt or yaml-cpp, which CMake checks, so Catch2 tests and the stepper (task 21) link them.
+- **UI tests.** Settled: Qt Test with `QAbstractItemModelTester` covers the models; QML and interaction are covered by manual checklists (see **As implemented**).
 - **Interop spike outcome.** Settled by 12.2: on Qt 6.11.1, `afterFrameEnd` follows the submission, so rule 4's direct path is used.
 - **Demo scene.** Settled by 12.6.
 - **Follow camera pose.** Settled by 12.12.

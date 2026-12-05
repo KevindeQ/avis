@@ -217,8 +217,8 @@ Each task document has an **Open points** section. They are collected here so th
 | 11 | Vendoring the Hosek–Wilkie coefficient tables (licence check) or using Preetham. *Preetham for now; Hosek–Wilkie would replace only `sky_model.cpp` and `sky.hlsli`* |
 | 11 | *(Resolved: generated at startup by void-and-cluster)* A blue-noise texture: generated offline or vendored (CC0) |
 | 11 | Meeting 11 §15's frame (12.9 ms measured) and CSM (2.9 ms) targets with 20M points: a lower budget, a separate shadow budget, points without the depth prepass, or the compute point rasteriser |
-| 12 | Non-Qt static libraries for `representation/` and `simulation/` so Catch2 tests and the stepper (21) link them |
-| 12 | UI testing: Qt Test for the models and manual checklists for QML (recommended), or Qt Quick Test |
+| 12 | *(Done: `AVIS_WORKBENCH_REPRESENTATION` and `AVIS_WORKBENCH_SIMULATION`, 12 Part B)* Non-Qt static libraries for `representation/` and `simulation/` so Catch2 tests and the stepper (21) link them |
+| 12 | *(Resolved: Qt Test for the models, manual checklists for QML; 12.29)* UI testing: Qt Test for the models and manual checklists for QML (recommended), or Qt Quick Test |
 | 12 | *(Resolved: rule 4's direct path; on Qt 6.11.1, `afterFrameEnd` follows the submission, 12.2)* The outcome of the `afterFrameEnd` interop spike (12.2), which picks rule 4 or its fallback |
 | 12 | *(Resolved: `simulation/demo_scene`, 12.6)* A built-in demo scene for Part A |
 | 12 | *(Resolved, 12.12)* The follow camera computed by the frame loop from the interpolated instance |
