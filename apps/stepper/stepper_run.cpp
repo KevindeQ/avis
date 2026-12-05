@@ -390,6 +390,15 @@ namespace avis::stepper
                 for (const wsim::committed_event& event : applied.events)
                 {
                     markers.push_back(marker_of(event.event, k));
+                    const sim::marker& marker = markers.back();
+                    log::get(logger_name)
+                        ->debug(
+                            "stepper: step {}: a {} marker{}{}{}",
+                            k,
+                            sim::to_string(marker.kind),
+                            marker.host_id.empty() ? "" : std::format(" for {}", marker.host_id),
+                            marker.name.empty() ? "" : std::format(" ({})", marker.name),
+                            marker.message.empty() ? "" : std::format(": {}", marker.message));
                 }
                 ++outcome_.committed;
                 outcome_.last_step = k;
