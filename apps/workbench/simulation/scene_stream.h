@@ -73,6 +73,7 @@ namespace avis::workbench::simulation
         std::uint64_t sequence = 0;
         std::size_t objects_of = 0; // objects: the host it's about
         scene_message message;
+        std::uint64_t frame_hash = 0; // the XXH3-64 of the frame it came in, for the stepper's hashes (13 §6)
     };
 
     // What else holds a step's commit: the lidar samples the 3D view shows (12.20)
@@ -184,6 +185,7 @@ namespace avis::workbench::simulation
         {
             std::size_t objects_of = 0;
             scene_message message;
+            std::uint64_t frame_hash = 0;
         };
 
         struct source_state

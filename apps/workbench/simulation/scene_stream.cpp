@@ -5,6 +5,7 @@
 #include "avis/network/error.h"
 #include "avis/network/framing.h"
 #include "avis/network/key_expressions.h"
+#include "avis/simulation/run_file_hash.h"
 
 #include <algorithm>
 #include <array>
@@ -268,7 +269,10 @@ namespace avis::workbench::simulation
                 [&](const damage& found)
                 { return found.source == received.source && found.sequence == received.sequence; });
             source.staged.insert_or_assign(
-                received.sequence, staged_message{ .objects_of = received.objects_of, .message = std::move(*message) });
+                received.sequence,
+                staged_message{ .objects_of = received.objects_of,
+                                .message = std::move(*message),
+                                .frame_hash = avis::simulation::content_hash(received.frame.span()) });
         }
     }
 
@@ -410,7 +414,8 @@ namespace avis::workbench::simulation
                     { .source = (*order)[i],
                       .sequence = staged->first,
                       .objects_of = staged->second.objects_of,
-                      .message = std::move(staged->second.message) });
+                      .message = std::move(staged->second.message),
+                      .frame_hash = staged->second.frame_hash });
             }
             source.staged.erase(source.staged.begin(), end);
             source.next = result.sources[i].stream_end;

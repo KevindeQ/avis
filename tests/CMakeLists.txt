@@ -12,7 +12,7 @@ add_executable(AVIS_TESTS)
 # §12.1); they're defined with the apps
 foreach(workbench_library IN ITEMS
 		AVIS_WORKBENCH_RENDERING AVIS_WORKBENCH_REPRESENTATION AVIS_WORKBENCH_SIMULATION AVIS_WORLD_COMPONENTS
-		AVIS_DRIVER_HOST_COMPONENTS)
+		AVIS_DRIVER_HOST_COMPONENTS AVIS_STEPPER_COMPONENTS)
 	if(NOT TARGET ${workbench_library})
 		message(FATAL_ERROR "The tests need the applications' libraries (${workbench_library}): configure with AVIS_INCLUDE_APPS=ON")
 	endif()
@@ -39,10 +39,11 @@ target_link_libraries(AVIS_TESTS
 		AVIS_WORKBENCH_REPRESENTATION
 		AVIS_WORKBENCH_SIMULATION
 
-		# The applications' shared libraries (apps/shared/), and the World's and the Driver Host's components
+		# The applications' shared libraries (apps/shared/), and the World's, the Driver Host's and the stepper's components
 		AVIS_APPLICATION
 		AVIS_DRIVER_HOST_COMPONENTS
 		AVIS_SHADER_LOADING
+		AVIS_STEPPER_COMPONENTS
 		AVIS_WORLD_COMPONENTS
 		AVIS_YAML_READING
 
@@ -278,6 +279,7 @@ target_sources(AVIS_TESTS
 		workbench/rendering/test_shared_frame_ring.cpp
 		workbench/rendering/test_sort_key.cpp
 		workbench/rendering/test_view.cpp
+		stepper/test_stepper.cpp
 		workbench/test_camera_controller.cpp
 		workbench/test_discovery.cpp
 		workbench/test_local_processes.cpp

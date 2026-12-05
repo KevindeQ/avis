@@ -27,8 +27,10 @@ namespace avis::workbench::simulation
         }
         const std::string world_id = run->settings_.peers.world->id();
 
-        run->observer_ =
-            std::make_unique<sensor_observer>(&session, host_ids, sensor_observer_options{ .arrived = activity });
+        run->observer_ = std::make_unique<sensor_observer>(
+            &session,
+            host_ids,
+            sensor_observer_options{ .arrived = activity, .committed = run->settings_.sample_committed });
         auto stream = scene_stream::subscribe(
             session,
             run->settings_.session_id,

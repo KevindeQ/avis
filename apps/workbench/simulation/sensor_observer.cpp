@@ -7,6 +7,7 @@
 #include "avis/scene/components/driver.h"
 #include "avis/scene/components/identity.h"
 #include "avis/scene/components/sensor.h"
+#include "avis/simulation/run_file_hash.h"
 
 #include <Eigen/Geometry>
 
@@ -377,7 +378,7 @@ namespace avis::workbench::simulation
             {
                 continue; // a retry's duplicate of a sample taken already
             }
-            staged_sample staged;
+            staged_sample staged{ .frame_hash = avis::simulation::content_hash(sample.frame.span()) };
             if (auto decoded = network::decode_message<world_host::lidar_points>(sample.frame.span()))
             {
                 if (decoded->second.header.sensor_id == lidar->sensor_id)
@@ -552,6 +553,14 @@ namespace avis::workbench::simulation
                 if (points->header.step_index != result.step_index)
                 {
                     continue; // a leftover; the step went on without it
+                }
+                if (options_.committed)
+                {
+                    options_.committed(
+                        { .host = lidar.host,
+                          .sensor = lidar.name,
+                          .sequence = staged->first,
+                          .frame_hash = staged->second.frame_hash });
                 }
                 if (points->header.status != world_host::sample_status::ok &&
                     points->header.status != world_host::sample_status::degraded)

@@ -164,6 +164,8 @@ namespace avis::workbench::simulation
         std::unordered_map<std::uint64_t, std::filesystem::path> mesh_files;
         std::chrono::milliseconds communication_timeout{ 5000 }; // workbench.yaml → lockstep
         std::chrono::milliseconds long_step_notice{ 2000 };
+        // Each shown lidar's committed samples (sensor_observer_options::committed): the stepper's hashes
+        std::function<void(const committed_sample&)> sample_committed;
     };
 
     class network_run final : public lockstep_run

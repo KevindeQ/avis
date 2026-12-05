@@ -59,10 +59,21 @@ namespace avis::workbench::simulation
         bool shown = false;
     };
 
+    // A shown lidar's sample of a committed step, as apply() takes it
+    struct committed_sample
+    {
+        std::size_t host = 0;
+        std::string_view sensor; // the host setup's name
+        std::uint64_t sequence = 0; // the sample sequence
+        std::uint64_t frame_hash = 0; // the XXH3-64 of its frame
+    };
+
     struct sensor_observer_options
     {
         std::function<void()> arrived; // after each sample, on the thread that received it: the coordinator's activity
         std::uint8_t retention = 1; // sweeps kept per lidar (lidar_points::retention)
+        // In apply(), each readable sample of the step, by lidar and sequence: the stepper's hashes (13 §6)
+        std::function<void(const committed_sample&)> committed;
     };
 
     class sensor_observer final : public commit_condition
@@ -132,6 +143,7 @@ namespace avis::workbench::simulation
         {
             std::optional<network::protocol::world_host::lidar_points> points; // none: it couldn't be read
             std::string problem;
+            std::uint64_t frame_hash = 0;
         };
 
         struct lidar_state
