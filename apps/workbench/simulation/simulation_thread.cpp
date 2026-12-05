@@ -1030,6 +1030,7 @@ namespace avis::workbench::simulation
             log::get(logger_name)
                 ->info("load: {}: {} {}", problem.process, problem.diagnostic.path, problem.diagnostic.message);
         }
+        sink_.load_problems_received(finished.problems);
         if (!finished.ok)
         {
             failure_ = run_failure{ .failure = finished.failure.value_or(lockstep_failure::load_failed),

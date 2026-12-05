@@ -3,6 +3,7 @@
 
 #include "configuration/workbench_configuration.h"
 #include "simulation/connection_thread.h"
+#include "simulation/open_run_provider.h"
 #include "simulation/simulation_thread.h"
 #include "ui/camera_controller.h"
 #include "ui/configuration_store.h"
@@ -14,6 +15,7 @@
 #include "ui/render_debug_model.h"
 #include "ui/render_options_model.h"
 #include "ui/renderer_bridge.h"
+#include "ui/run_editor_model.h"
 #include "ui/scene_tree_model.h"
 #include "ui/screenshot_controller.h"
 #include "ui/selection_model.h"
@@ -111,6 +113,9 @@ class workbench_root : public QObject
     Q_PROPERTY(QStringList pauseOn READ pause_on NOTIFY pause_on_changed)
     // Each host's debug layers (12 §11.2), as View → Debug Layers toggles them
     Q_PROPERTY(QObject* layers READ layers CONSTANT)
+    // The run editor (12.25): the open run's tabs and rows, the File and Edit commands, and the problems list
+    Q_PROPERTY(QObject* runEditor READ run_editor CONSTANT)
+    Q_PROPERTY(QObject* problems READ problems CONSTANT)
 
 public:
     // `configuration_path` is where the configuration is written back, on change and on exit (12 §8). With
@@ -235,6 +240,16 @@ public:
         return &layers_;
     }
 
+    QObject* run_editor() noexcept
+    {
+        return &run_editor_;
+    }
+
+    QObject* problems() noexcept
+    {
+        return run_editor_.problems();
+    }
+
     QObject* log_records() noexcept
     {
         return &log_;
@@ -311,9 +326,11 @@ private:
     // adapter, the shared frame rings, then the completion notifier. A failure is a fatal error (12 §7).
     void start_graphics(const std::optional<avis::workbench::ui::qt_adapter>& adapter);
 
-    // The autosave hook before a lost device closes the Workbench (12 §7): nothing to save until the scenario model
-    // (12.20)
+    // The autosave hook before a fatal error closes the Workbench (12 §7): the run editor's dirty files
     void autosave_scenario();
+
+    // The World's and hosts' load diagnostics, located in the open run, for the problems list
+    void show_load_problems(const std::vector<avis::workbench::simulation::load_problem>& problems);
 
     // workbench.yaml as loaded, with the UI's changes
     const avis::workbench::configuration::workbench_configuration& configuration() const noexcept
@@ -388,6 +405,11 @@ private:
 
     // The hosts' debug layers (12.23)
     avis::workbench::ui::layer_model layers_;
+
+    // The open run (12.25), and what Start asks for a run: the run with the bound processes. The provider outlives the
+    // simulation thread.
+    avis::workbench::ui::run_editor_model run_editor_;
+    avis::workbench::simulation::open_run_provider run_provider_;
 
     // Owns the scene (12.6). Stopped first at shutdown (12 §3.4). Null when it couldn't start.
     std::unique_ptr<avis::workbench::simulation::simulation_thread> simulation_;

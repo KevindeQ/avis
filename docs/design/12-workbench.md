@@ -397,6 +397,36 @@ The camera is a **presentation concept**: it isn't part of the simulation state 
 - **Rebuilding a model**: the model is part of the Driver Host binary. After a rebuild, *Start* restarts a local Driver Host whose binary changed (§13) and rebinds it; a remote host is restarted by the user and rebound at the next load. The World stays up.
 - **Window and spawns**: the window's frame fields show the approximate time next to each frame and accept seconds; spawns and routes are chosen from the world setup, and a spawn can be picked by clicking on the world mesh while stopped (it becomes a `pose` spawn on the ground below the click).
 
+> **As implemented** (task 12.25, `simulation/run_file_model.h`, `simulation/open_run_provider.h`, `ui/run_editor_model.h`, `ui/commands/run_commands.h`):
+> - **Files.** `run_file_model` wraps `run_document` with the File menu:
+>   - *Open* reads the run with `load_run`, and *Save* writes every changed file with `save_run`. A new setup without a path gets one next to the scenario (`<scenario>.world.yaml`, `<host id>.host.yaml`). A scenario never saved needs *Save As*.
+>   - *Save As* saves the current tab's file at a new path. `run_document::set_path` rewrites the references to it, or a host setup's to its meshes, relative to their new folders, and the file is written even when unchanged.
+>   - *Export Run* and *Revert* work on the whole run. *New*, *Open* and *Recent* ask before dropping unsaved edits.
+>   - Opening, saving and exporting wait on the GUI thread, since the files are small.
+>   - The autosave writes `<file>.autosave` for each dirty file. It runs two minutes after the first edit since the last autosave, and on a fatal error (12.16's hook).
+> - **Changed files** are listed above the form with *Accept Changes*. That runs `run_document::accept_changes`: each changed or unpinned pin takes its file's hash, and the files holding those pins become dirty, so the next save writes them. *Start* is refused until then. It's also refused while the run has local errors.
+> - **Undo.** Every edit is a `QUndoCommand` on one `QUndoStack`:
+>   - `setter_command<V>` wraps one setter. Since each setter returns the previous value, redo and undo both apply the value held.
+>   - `insert_command<V>` pairs an add with its remove.
+>   - A setter that refuses makes its command obsolete, so the stack drops it. Undo and redo are edits too, so they're refused while the simulation isn't stopped.
+> - **The form** is a list of typed rows per tab, each keyed by the path its diagnostics use, in sections. `RunEditor.qml` draws them as text fields, check boxes, editable combo boxes and the raw YAML. The rows cover the values `run_document` has setters for, apart from these:
+>   - Added actors and routes are shown read-only.
+>   - The follow camera, the debug layers and the plots stay in the file.
+> - **Parameter forms.** A model's or a sensor's schema gives a row per leaf field, with its type, unit, range, default and description as the hint. Each value is checked as you type with `validate_value`. An edit rewrites the block with yaml-cpp (`ui/parameter_yaml.h`), and an empty value removes the key, so the default applies. The raw block is always the section's last row.
+> - **Frames.** A frame field takes seconds (`12.5s`) and rounds them to the nearest frame. Its hint shows the approximate time. Both need the World's frame count, which `world_entry` doesn't carry yet (15.8), so in practice frames are typed.
+> - **Spawn picking.** *Pick* on a pose row, or *Pick New Spawn*, arms the next viewport click. The camera controller casts the ray through the cursor, and the spawn becomes a `pose` spawn where the ray meets the plane z = 0, facing the view. The pose has no z, so the World puts it on the ground (02a §6.2). The ray isn't cast against the mesh.
+> - **The problems list** (the *Problems* tab) collects these diagnostics:
+>   - the files' parse diagnostics and `validate_local`
+>   - the catalogue checks once a World is bound, with the hosts in scenario order up to the first one without a bound process
+>   - the last load's diagnostics, located with `from_world_diagnostics` and `from_host_diagnostics`. A problem whose process is a scenario host id is that host's. They're reported through the new `gui_sink::load_problems_received`, and an edit clears them.
+>
+>   A click shows the run editor at the row with that path, or the nearest one.
+> - **Start.** `open_run_provider` turns the open run and the connection thread's bindings into a `network_run`:
+>   - It refuses without a run, with the run file model's refusal, without a bound World, or when a scenario host has no bound host in its slot.
+>   - The load requests come from `run_files_protocol.h`, with the debug modes from the describes.
+>   - The meshes go by content hash, with the scenario's `pause_on` and plots.
+>   - `workbench.yaml`'s `lockstep` section isn't read yet, so the communication timeout and the long-step notice keep their defaults (5 s, 2 s).
+
 ### 6.2 Connecting a World and hosts
 - *Connect* runs Zenoh **scouting**, connects to the peers that reply and sends `describe` to each ([02 §2](02-communication.md#2-zenoh-topology-discovery-and-binding)). The dialog lists every World and host found, with id, machine, version, catalogue (worlds, or models), debug mode and whether it's bound to another session; the user picks one World and, for each host id the scenario names, a host. Two peers reporting the same World or host id are shown as a conflict and can't be bound until one is restarted with another id ([02 §2](02-communication.md#2-zenoh-topology-discovery-and-binding)). *Refresh* scouts again.
 - Choosing runs `connect` on each, telling each host the scenario id it takes for the session (`as_host_id`, [02 §5.4](02-communication.md#54-connect--disconnect)); a host's own id can differ. *Start* requires a bound World and every host the scenario names, with matching World–host API majors.

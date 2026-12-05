@@ -6,6 +6,7 @@
 // Every call comes from the simulation thread and must not block.
 
 #include "representation/scene_representation.h"
+#include "simulation/lockstep_coordinator.h"
 #include "simulation/lockstep_status.h"
 #include "simulation/remote_logs.h"
 #include "simulation/run_history.h"
@@ -118,6 +119,9 @@ namespace avis::workbench::simulation
         virtual void layers_started(std::vector<host_layers> /*enabled*/) {}
         virtual void layers_known(host_layers /*known*/) {}
 
+        // A load finished (12.25): the World's and hosts' diagnostics, for the problems list. Also when empty, so the
+        // last load's go.
+        virtual void load_problems_received(std::vector<load_problem> /*problems*/) {}
     protected:
         gui_sink() = default;
         gui_sink(const gui_sink&) = default;

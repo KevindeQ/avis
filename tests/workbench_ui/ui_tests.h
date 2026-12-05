@@ -44,6 +44,9 @@ namespace avis::workbench_ui_tests
 
     // 12.23: ui::layer_model
     std::unique_ptr<QObject> make_layer_model_test();
+
+    // 12.25: ui::run_editor_model, its undo commands and the run file model
+    std::unique_ptr<QObject> make_run_commands_test();
 } // namespace avis::workbench_ui_tests
 
 #endif

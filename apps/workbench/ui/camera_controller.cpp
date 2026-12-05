@@ -9,6 +9,7 @@
 #include <QMouseEvent>
 #include <QWheelEvent>
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -162,7 +163,25 @@ namespace avis::workbench::ui
         }
     }
 
-    void camera_controller::mouse_released(const QMouseEvent& event, const qreal device_pixel_ratio)
+    void camera_controller::click_ray(
+        const rendering::camera& camera,
+        const QPointF& position,
+        const QSizeF& size,
+        Eigen::Vector3f& origin,
+        Eigen::Vector3f& direction)
+    {
+        // View space looks down -Z with +Y up and +X right
+        const float width = std::max(1.0f, static_cast<float>(size.width()));
+        const float height = std::max(1.0f, static_cast<float>(size.height()));
+        const float x = 2.0f * static_cast<float>(position.x()) / width - 1.0f;
+        const float y = 1.0f - 2.0f * static_cast<float>(position.y()) / height;
+        const float tangent = std::tan(camera.vertical_field_of_view * 0.5f);
+        const Eigen::Vector3f view_direction{ x * tangent * width / height, y * tangent, -1.0f };
+        origin = camera.world_from_view.translation();
+        direction = (camera.world_from_view.linear() * view_direction).normalized();
+    }
+
+    void camera_controller::mouse_released(const QMouseEvent& event, const qreal device_pixel_ratio, const QSizeF& size)
     {
         const bool click = event.button() == Qt::LeftButton && buttons_ == Qt::LeftButton && !dragged_;
         buttons_ = event.buttons();
@@ -170,6 +189,18 @@ namespace avis::workbench::ui
         if (!click || frames_ == nullptr)
         {
             return;
+        }
+        if (ground_pick_ && !size.isEmpty())
+        {
+            rendering::camera camera;
+            frames_->update_camera([&](rendering::camera_rig& rig) { camera = rig.camera(); });
+            Eigen::Vector3f origin;
+            Eigen::Vector3f direction;
+            click_ray(camera, event.position(), size, origin, direction);
+            if (ground_pick_(origin, direction))
+            {
+                return;
+            }
         }
         const QPointF pixel = event.position() * device_pixel_ratio;
         if (pixel.x() < 0.0 || pixel.y() < 0.0)

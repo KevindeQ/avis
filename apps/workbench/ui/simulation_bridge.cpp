@@ -125,4 +125,12 @@ namespace avis::workbench::ui
         QMetaObject::invokeMethod(
             this, [this, known = std::move(known)] { Q_EMIT layers_known_received(known); }, Qt::QueuedConnection);
     }
+
+    void simulation_bridge::load_problems_received(std::vector<simulation::load_problem> problems)
+    {
+        QMetaObject::invokeMethod(
+            this,
+            [this, problems = std::move(problems)] { Q_EMIT load_problems_updated(problems); },
+            Qt::QueuedConnection);
+    }
 } // namespace avis::workbench::ui

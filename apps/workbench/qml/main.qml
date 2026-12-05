@@ -96,22 +96,50 @@ ApplicationWindow {
         Menu {
             title: "&File"
 
-            PendingMenuItem { text: "&New"; reason: root.partB }
-            PendingMenuItem { text: "&Open…"; reason: root.partB }
-            PendingMenuItem { text: "&Save"; reason: root.partB }
-            PendingMenuItem { text: "Save &As…"; reason: root.partB }
+            // The open run (04 §2.7, 12.25); New and Open ask first when the run has unsaved edits
+            Action {
+                text: "&New"
+                shortcut: StandardKey.New
+                onTriggered: root.unlessDirty(() => WorkbenchRoot.runEditor.newRun())
+            }
+            Action {
+                text: "&Open…"
+                shortcut: StandardKey.Open
+                onTriggered: root.unlessDirty(() => open_dialog.open())
+            }
+            Action {
+                text: "&Save"
+                shortcut: StandardKey.Save
+                onTriggered: WorkbenchRoot.runEditor.scenarioPath === "" ? save_as_dialog.open()
+                                                                         : WorkbenchRoot.runEditor.save()
+            }
+            Action {
+                // The current tab's file
+                text: "Save &As…"
+                shortcut: StandardKey.SaveAs
+                onTriggered: save_as_dialog.open()
+            }
+            Action {
+                text: "&Export Run…"
+                onTriggered: export_dialog.open()
+            }
+            Action {
+                text: "Re&vert"
+                enabled: WorkbenchRoot.runEditor.scenarioPath !== ""
+                onTriggered: WorkbenchRoot.runEditor.revertRun()
+            }
             Menu {
                 id: recent_menu
                 title: "&Recent"
 
-                // ui.recent_files (12 §8), most recent first; opening one comes with the scenario model (12.20)
+                // ui.recent_files (12 §8), most recent first
                 Instantiator {
                     model: root.settings.recentFiles
-                    delegate: PendingMenuItem {
+                    delegate: MenuItem {
                         required property int index
                         required property string modelData
                         text: (index < 9 ? "&" + (index + 1) + " " : "10 ") + modelData
-                        reason: "Opening scenarios comes with the scenario model (Part B)"
+                        onTriggered: root.unlessDirty(() => WorkbenchRoot.runEditor.openPath(modelData))
                     }
                     onObjectAdded: (index, object) => recent_menu.insertItem(index, object)
                     onObjectRemoved: (index, object) => recent_menu.removeItem(object)
@@ -173,10 +201,24 @@ ApplicationWindow {
         Menu {
             title: "&Edit"
 
-            PendingMenuItem { text: "&Undo"; reason: root.partB }
-            PendingMenuItem { text: "&Redo"; reason: root.partB }
+            // The run editor's one undo stack, across its tabs (04 §2.7)
+            Action {
+                text: WorkbenchRoot.runEditor.canUndo ? "&Undo " + WorkbenchRoot.runEditor.undoText : "&Undo"
+                shortcut: StandardKey.Undo
+                enabled: WorkbenchRoot.runEditor.canUndo
+                onTriggered: WorkbenchRoot.runEditor.undo()
+            }
+            Action {
+                text: WorkbenchRoot.runEditor.canRedo ? "&Redo " + WorkbenchRoot.runEditor.redoText : "&Redo"
+                shortcut: StandardKey.Redo
+                enabled: WorkbenchRoot.runEditor.canRedo
+                onTriggered: WorkbenchRoot.runEditor.redo()
+            }
             MenuSeparator {}
-            PendingMenuItem { text: "&Scenario Settings…"; reason: root.partB }
+            Action {
+                text: "&Run Editor"
+                onTriggered: root.showBottomTab(2)
+            }
         }
 
         Menu {
@@ -719,6 +761,10 @@ ApplicationWindow {
 
                 TabButton { text: "Log" }
                 TabButton { text: "Plots" }
+                TabButton { text: "Run" + (WorkbenchRoot.runEditor.dirty ? " •" : "") }
+                TabButton {
+                    text: "Problems" + (WorkbenchRoot.problems.errors > 0 ? " (" + WorkbenchRoot.problems.errors + ")" : "")
+                }
                 TabButton { text: "Render Debug" }
                 TabButton { text: "Driver" }
             }
@@ -731,6 +777,12 @@ ApplicationWindow {
                 LogPanel {}
 
                 SignalPlots {}
+
+                RunEditor {}
+
+                ProblemsPanel {
+                    onProblemChosen: root.showBottomTab(2)
+                }
 
                 RenderDebugPanel {}
 
@@ -761,6 +813,67 @@ ApplicationWindow {
 
     ExposureDialog {
         id: exposure_dialog
+    }
+
+    // ---- the run's files (12.25) ----
+
+    function showBottomTab(index) {
+        layout_settings.bottomPanel = true
+        bottom_tabs.currentIndex = index
+    }
+
+    // Runs `action` now, or once the user agrees to drop the run's unsaved edits
+    property var pendingAction: null
+    function unlessDirty(action) {
+        if (!WorkbenchRoot.runEditor.dirty) {
+            action()
+            return
+        }
+        root.pendingAction = action
+        discard_dialog.open()
+    }
+
+    MessageDialog {
+        id: discard_dialog
+        title: "Unsaved Changes"
+        text: "The run has unsaved changes."
+        informativeText: "Discard them?"
+        buttons: MessageDialog.Discard | MessageDialog.Cancel
+        onAccepted: {
+            if (root.pendingAction)
+                root.pendingAction()
+            root.pendingAction = null
+        }
+        onButtonClicked: (button, role) => {
+            if (button === MessageDialog.Discard && root.pendingAction) {
+                root.pendingAction()
+            }
+            root.pendingAction = null
+        }
+    }
+
+    FileDialog {
+        id: open_dialog
+        title: "Open Scenario"
+        nameFilters: ["Scenarios (*.yaml *.yml)", "All files (*)"]
+        onAccepted: {
+            WorkbenchRoot.runEditor.open(selectedFile)
+            root.showBottomTab(2)
+        }
+    }
+
+    FileDialog {
+        id: save_as_dialog
+        title: "Save " + (WorkbenchRoot.runEditor.tabs[WorkbenchRoot.runEditor.currentTab] || "Scenario") + " As"
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["YAML (*.yaml *.yml)", "All files (*)"]
+        onAccepted: WorkbenchRoot.runEditor.saveAs(selectedFile)
+    }
+
+    FolderDialog {
+        id: export_dialog
+        title: "Export Run Into"
+        onAccepted: WorkbenchRoot.runEditor.exportRun(selectedFolder)
     }
 
     MessageDialog {

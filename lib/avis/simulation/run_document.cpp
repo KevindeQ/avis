@@ -2,6 +2,8 @@
 
 #include "avis/simulation/run_document.h"
 
+#include "avis/simulation/run_file_hash.h"
+
 #include <algorithm>
 #include <format>
 #include <iterator>
@@ -71,6 +73,21 @@ namespace avis::simulation
             }
             const std::filesystem::path relative{ std::u8string{ written.begin(), written.end() } };
             return (containing_file.parent_path() / relative).lexically_normal();
+        }
+
+        // How a file at `target` is written in a file at `containing_file`: relative to its folder when it can be
+        std::string reference_text(const std::filesystem::path& target, const std::filesystem::path& containing_file)
+        {
+            const std::filesystem::path absolute_target = std::filesystem::absolute(target).lexically_normal();
+            const std::filesystem::path folder =
+                std::filesystem::absolute(containing_file).lexically_normal().parent_path();
+            std::filesystem::path relative = absolute_target.lexically_relative(folder);
+            if (relative.empty())
+            {
+                relative = absolute_target;
+            }
+            const std::u8string text = relative.generic_u8string();
+            return std::string{ text.begin(), text.end() };
         }
     } // namespace
 
@@ -209,6 +226,133 @@ namespace avis::simulation
             host.dirty = false;
         }
         return {};
+    }
+
+    std::size_t run_document::accept_changes()
+    {
+        const std::vector<pin_status> before = check_pins(run_);
+        const std::size_t accepted = simulation::accept_changes(run_);
+        if (accepted == 0)
+        {
+            return 0;
+        }
+        // The pins' files: the scenario holds the setups' pins, a host setup its meshes'
+        for (const pin_status& pin : before)
+        {
+            if (pin.state != pin_state::changed && pin.state != pin_state::unpinned)
+            {
+                continue;
+            }
+            if (pin.path.starts_with("world.") || pin.path.starts_with("hosts["))
+            {
+                touch(scenario_state_);
+                continue;
+            }
+            for (std::size_t i = 0; i < run_.hosts.size(); ++i)
+            {
+                if (pin.path.starts_with(run_.hosts[i].id + "."))
+                {
+                    for (std::size_t j = 0; j < run_.hosts.size(); ++j)
+                    {
+                        if (j == i || same_setup(run_.hosts[i], run_.hosts[j]))
+                        {
+                            touch(host_states_[j]);
+                        }
+                    }
+                    // Its own hash changes when it's written: the scenario's pin follows (15.6)
+                    touch(scenario_state_);
+                    break;
+                }
+            }
+        }
+        return accepted;
+    }
+
+    result<void> run_document::set_path(const document_file file, const std::filesystem::path& path)
+    {
+        if (path.empty())
+        {
+            return std::unexpected{ refused("a file needs a path to be saved") };
+        }
+        const std::filesystem::path target = std::filesystem::absolute(path).lexically_normal();
+        scenario* const s = run_.scenario_file.parsed.value ? &*run_.scenario_file.parsed.value : nullptr;
+        switch (file.kind)
+        {
+        case run_file_kind::scenario:
+            {
+                run_.scenario_file.path = target;
+                run_.scenario_file.text.clear();
+                if (s != nullptr)
+                {
+                    if (run_.world_file && !run_.world_file->path.empty())
+                    {
+                        s->world.path = reference_text(run_.world_file->path, target);
+                    }
+                    for (std::size_t i = 0; i < std::min(s->hosts.size(), run_.hosts.size()); ++i)
+                    {
+                        if (!run_.hosts[i].setup.path.empty())
+                        {
+                            s->hosts[i].setup.path = reference_text(run_.hosts[i].setup.path, target);
+                        }
+                    }
+                }
+                touch(scenario_state_);
+                return {};
+            }
+        case run_file_kind::world_setup:
+            if (!run_.world_file)
+            {
+                return std::unexpected{ refused("the run has no world setup") };
+            }
+            run_.world_file->path = target;
+            run_.world_file->text.clear();
+            if (s != nullptr && !run_.scenario_file.path.empty())
+            {
+                s->world.path = reference_text(target, run_.scenario_file.path);
+            }
+            touch(world_state_);
+            touch(scenario_state_);
+            return {};
+        case run_file_kind::host_setup:
+            {
+                if (file.host >= run_.hosts.size())
+                {
+                    return std::unexpected{ refused(
+                        std::format("there is no host {} (of {})", file.host, run_.hosts.size())) };
+                }
+                const loaded_host first = run_.hosts[file.host];
+                for (std::size_t i = 0; i < run_.hosts.size(); ++i)
+                {
+                    if (i != file.host && !same_setup(first, run_.hosts[i]))
+                    {
+                        continue;
+                    }
+                    loaded_host& host = run_.hosts[i];
+                    host.setup.path = target;
+                    host.setup.text.clear();
+                    if (host.setup.parsed.value)
+                    {
+                        vehicle_files& vehicle = host.setup.parsed.value->vehicle;
+                        if (!host.contact_mesh.path.empty())
+                        {
+                            vehicle.contact_mesh.path = reference_text(host.contact_mesh.path, target);
+                        }
+                        if (host.display_model && vehicle.display_model && !host.display_model->path.empty())
+                        {
+                            vehicle.display_model->path = reference_text(host.display_model->path, target);
+                        }
+                    }
+                    if (s != nullptr && i < s->hosts.size() && !run_.scenario_file.path.empty())
+                    {
+                        s->hosts[i].setup.path = reference_text(target, run_.scenario_file.path);
+                    }
+                    touch(host_states_[i]);
+                }
+                touch(scenario_state_);
+                return {};
+            }
+        }
+        return std::unexpected{ refused("unknown file kind") };
     }
 
     // --- Helpers ---

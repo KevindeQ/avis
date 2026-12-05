@@ -17,6 +17,7 @@
 #include "avis/rhi/resources.h"
 #include "avis/rhi/shared.h"
 #include "avis/runtime.h"
+#include "avis/simulation/run_files_protocol.h"
 #include "avis/threading/parallel_helpers.h"
 
 #include <QCoreApplication>
@@ -31,12 +32,14 @@
 #include <QWindow>
 #include <QWinEventNotifier>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -115,6 +118,7 @@ workbench_root::workbench_root(
     timeline_{ history_ },
     plots_{ history_ },
     layers_{ [this](avis::workbench::simulation::simulation_command command) { post(std::move(command)); } },
+    run_editor_{ avis::runtime::io_context() },
     connections_{ { .refresh =
                         [this]()
                     {
@@ -200,7 +204,51 @@ workbench_root::workbench_root(
             const qint64 current = status.local ? -1 : static_cast<qint64>(status.step);
             timeline_.set_current_step(current);
             plots_.set_current_step(current);
+            run_editor_.set_stopped(status.state == avis::workbench::simulation::clock_state::stopped);
         });
+
+    // The run editor (12.25): what Start uses, the scenario's hosts for the bindings, File → Recent, the load's
+    // problems, and spawn picking on the viewport
+    QObject::connect(
+        &run_editor_,
+        &avis::workbench::ui::run_editor_model::run_changed,
+        this,
+        [this]()
+        {
+            run_provider_.set_run(
+                std::make_shared<const avis::simulation::run_files>(run_editor_.files().document().files()),
+                run_editor_.files().start_refusal());
+        });
+    QObject::connect(
+        &run_editor_,
+        &avis::workbench::ui::run_editor_model::scenario_hosts_changed,
+        this,
+        [this](const QStringList& ids)
+        {
+            if (connection_thread_ == nullptr)
+            {
+                return;
+            }
+            std::vector<std::string> hosts;
+            for (const QString& id : ids)
+            {
+                hosts.push_back(id.toStdString());
+            }
+            connection_thread_->set_scenario_hosts(std::move(hosts));
+        });
+    QObject::connect(
+        &run_editor_,
+        &avis::workbench::ui::run_editor_model::file_used,
+        &settings_,
+        [this](const QString& path) { settings_.add_recent_file(std::filesystem::path{ path.toStdWString() }); });
+    QObject::connect(
+        &simulation_updates_,
+        &avis::workbench::ui::simulation_bridge::load_problems_updated,
+        this,
+        [this](const std::vector<avis::workbench::simulation::load_problem>& problems)
+        { show_load_problems(problems); });
+    camera_.set_ground_pick([this](const Eigen::Vector3f& origin, const Eigen::Vector3f& direction)
+                            { return run_editor_.ground_clicked(origin, direction); });
 
     // The run history (12.22): the timeline and the plots read it, the logs get the World's and hosts' records
     QObject::connect(
@@ -592,8 +640,32 @@ avis::workbench::rendering::screenshot_metadata workbench_root::screenshot_metad
 
 void workbench_root::autosave_scenario()
 {
-    // No scenario model before 12.20: nothing can be dirty
-    avis::log::get("ui")->info("no scenario to autosave");
+    run_editor_.autosave_now();
+}
+
+void workbench_root::show_load_problems(const std::vector<avis::workbench::simulation::load_problem>& problems)
+{
+    const avis::simulation::run_files& run = run_editor_.files().document().files();
+    std::vector<avis::network::protocol::diagnostic> world;
+    std::vector<avis::simulation::diagnostic> located;
+    for (const avis::workbench::simulation::load_problem& problem : problems)
+    {
+        // A host's problems name the host by the scenario's id (02 §5.4); anything else is the World's
+        const auto host = std::ranges::find(run.hosts, problem.process, &avis::simulation::loaded_host::id);
+        if (host != run.hosts.end())
+        {
+            const auto host_problems = avis::simulation::from_host_diagnostics(
+                std::span{ &problem.diagnostic, 1 }, run, static_cast<std::size_t>(host - run.hosts.begin()));
+            located.insert(located.end(), host_problems.begin(), host_problems.end());
+        }
+        else
+        {
+            world.push_back(problem.diagnostic);
+        }
+    }
+    const auto world_problems = avis::simulation::from_world_diagnostics(world, run);
+    located.insert(located.begin(), world_problems.begin(), world_problems.end());
+    run_editor_.set_load_problems(located);
 }
 
 void workbench_root::removeGraphicsDevice()
@@ -835,6 +907,7 @@ void workbench_root::start_connections(const bool demo_scene)
                     if (connection_thread_ != nullptr)
                     {
                         connections_.set_state(connection_thread_->state());
+                        run_editor_.set_connections(connection_thread_->state());
                     }
                 },
                 Qt::QueuedConnection);
@@ -846,6 +919,8 @@ void workbench_root::start_connections(const bool demo_scene)
     }
     connection_thread_ = std::move(*started);
     connections_.set_state(connection_thread_->state());
+    run_editor_.set_connections(connection_thread_->state());
+    run_provider_.set_connections(connection_thread_.get());
 }
 
 void workbench_root::post(avis::workbench::simulation::simulation_command command)
@@ -910,8 +985,11 @@ void workbench_root::start_simulation(const bool demo_scene)
     // Checked when the configuration was read
     settings.pause_on = avis::simulation::pause_set::from_strings(configuration().inspection.pause_on)
                             .value_or(avis::simulation::pause_set{});
-    // The run comes from the run editor's open run and the bound processes (task 12.25): until then Start is refused
-    settings.runs = nullptr;
+    // The run editor's open run with the bound processes (12.25)
+    settings.runs = &run_provider_;
+    run_provider_.set_run(
+        std::make_shared<const avis::simulation::run_files>(run_editor_.files().document().files()),
+        run_editor_.files().start_refusal());
     auto started = avis::workbench::simulation::simulation_thread::start(
         avis::runtime::thread_pool(), assets_, snapshots_, simulation_updates_, std::move(settings));
     if (!started)

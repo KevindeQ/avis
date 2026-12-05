@@ -37,12 +37,17 @@ qt_add_executable(AVIS_WORKBENCH
 	ui/layer_model.h
 	ui/log_model.cpp
 	ui/log_model.h
+	ui/commands/run_commands.h
+	ui/parameter_yaml.cpp
+	ui/parameter_yaml.h
 	ui/render_debug_model.cpp
 	ui/render_debug_model.h
 	ui/render_options_model.cpp
 	ui/render_options_model.h
 	ui/renderer_bridge.cpp
 	ui/renderer_bridge.h
+	ui/run_editor_model.cpp
+	ui/run_editor_model.h
 	ui/scene_tree_model.cpp
 	ui/scene_tree_model.h
 	ui/screenshot_controller.cpp
@@ -74,7 +79,9 @@ set(AVIS_WORKBENCH_QML_FILES
 	qml/LogPanel.qml
 	qml/PanelPlaceholder.qml
 	qml/PendingMenuItem.qml
+	qml/ProblemsPanel.qml
 	qml/RenderDebugPanel.qml
+	qml/RunEditor.qml
 	qml/SceneTree.qml
 	qml/ScreenshotDialog.qml
 	qml/SignalPlots.qml

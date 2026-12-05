@@ -60,7 +60,8 @@ namespace avis::workbench::ui
     {
         if (camera_ != nullptr)
         {
-            camera_->mouse_released(*event, window() != nullptr ? window()->effectiveDevicePixelRatio() : 1.0);
+            camera_->mouse_released(
+                *event, window() != nullptr ? window()->effectiveDevicePixelRatio() : 1.0, QSizeF{ width(), height() });
         }
         event->accept();
     }

@@ -12,6 +12,8 @@
 // - An LMB click without a drag picks: the renderer reads the object id under the cursor, and the selection model
 //   selects it (its owner, for a helper, as scene::selection_target does). Nothing under the cursor clears the
 //   selection.
+// - While a ground pick is set (the run editor's spawn picking, 12.25), a click first casts a ray through the cursor
+//   from the rig's camera and offers it to the pick; when the pick takes it, nothing is selected.
 //
 // GUI thread only.
 
@@ -20,6 +22,7 @@
 #include <QObject>
 #include <QPointF>
 #include <QSet>
+#include <QSizeF>
 
 #include <functional>
 
@@ -58,6 +61,21 @@ namespace avis::workbench::ui
 
         void set_follow_settings(const rendering::follow_settings& settings);
 
+        // A click's ray in the run frame (origin, unit direction); true when it was used. Empty: none.
+        using ground_pick = std::function<bool(const Eigen::Vector3f& origin, const Eigen::Vector3f& direction)>;
+        void set_ground_pick(ground_pick pick)
+        {
+            ground_pick_ = std::move(pick);
+        }
+
+        // The ray through a point of a view of `size` (logical pixels, from the top-left) from `camera`
+        static void click_ray(
+            const rendering::camera& camera,
+            const QPointF& position,
+            const QSizeF& size,
+            Eigen::Vector3f& origin,
+            Eigen::Vector3f& direction);
+
         bool following() const noexcept
         {
             return mode_ == rendering::camera_mode::follow;
@@ -73,8 +91,9 @@ namespace avis::workbench::ui
         // ---- from the Viewport item: positions in logical pixels from its top-left corner ----
         void mouse_pressed(const QMouseEvent& event);
         void mouse_moved(const QMouseEvent& event);
-        // `device_pixel_ratio` maps a click to the picking target's pixels
-        void mouse_released(const QMouseEvent& event, qreal device_pixel_ratio);
+        // `device_pixel_ratio` maps a click to the picking target's pixels; `size` is the item's (the ground pick's
+        // ray)
+        void mouse_released(const QMouseEvent& event, qreal device_pixel_ratio, const QSizeF& size = {});
         void wheel_turned(const QWheelEvent& event);
         // True when the key was used
         bool key_pressed(const QKeyEvent& event);
@@ -101,6 +120,7 @@ namespace avis::workbench::ui
         selection_model& selection_;
         rendering::frame_loop* frames_ = nullptr;
         rendering::follow_settings settings_;
+        ground_pick ground_pick_;
         scene::object_id pending_frame_ = 0; // frame_selection() waits for its values
 
         rendering::camera_mode mode_ = rendering::camera_mode::follow; // the default (04 §2.2: visualization.camera)

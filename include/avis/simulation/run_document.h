@@ -125,6 +125,19 @@ namespace avis::simulation
         // saved run has another number of hosts.
         result<void> apply_save(run_files saved, std::uint64_t at);
 
+        // The changed and unpinned files are accepted (04 §2.6): every such pin takes the hash of the file as read
+        // (accept_changes, run_file_hash.h), and the files holding those pins are marked dirty, so the next save writes
+        // them. Not an edit of the run's values: allowed in every state, and not undoable. Returns how many pins it
+        // set.
+        std::size_t accept_changes();
+
+        // A file is to be saved at `path` (Save As, 04 §2.7): the scenario's references to the setups, or a host
+        // setup's to its meshes, are rewritten relative to their new folders. The file and the files whose references
+        // changed are dirty and are written by the next save even when their values are the same (their text as read
+        // is dropped). Allowed in every state. Fails with logic_error, changing nothing, for a file that isn't there or
+        // an empty path.
+        result<void> set_path(document_file file, const std::filesystem::path& path);
+
         // --- Scenario ---
 
         result<std::string> set_scenario_name(std::string value);

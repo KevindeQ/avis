@@ -11,6 +11,7 @@ qt_add_executable(AVIS_WORKBENCH_UI_TESTS
 	test_qt_interop.cpp
 	test_error_presentation.cpp
 	test_render_debug_model.cpp
+	test_run_commands.cpp
 	test_run_history_models.cpp
 	test_screenshot_controller.cpp
 	test_selection_model.cpp
@@ -44,6 +45,10 @@ qt_add_executable(AVIS_WORKBENCH_UI_TESTS
 	${AVIS_SRC_DIR}/apps/workbench/ui/layer_model.h
 	${AVIS_SRC_DIR}/apps/workbench/ui/log_model.cpp
 	${AVIS_SRC_DIR}/apps/workbench/ui/log_model.h
+	${AVIS_SRC_DIR}/apps/workbench/ui/parameter_yaml.cpp
+	${AVIS_SRC_DIR}/apps/workbench/ui/parameter_yaml.h
+	${AVIS_SRC_DIR}/apps/workbench/ui/run_editor_model.cpp
+	${AVIS_SRC_DIR}/apps/workbench/ui/run_editor_model.h
 	${AVIS_SRC_DIR}/apps/workbench/ui/render_debug_model.cpp
 	${AVIS_SRC_DIR}/apps/workbench/ui/render_debug_model.h
 	${AVIS_SRC_DIR}/apps/workbench/ui/render_options_model.cpp
@@ -116,6 +121,11 @@ target_link_libraries(AVIS_WORKBENCH_UI_TESTS
 target_include_directories(AVIS_WORKBENCH_UI_TESTS
 	PRIVATE
 		${CMAKE_CURRENT_SOURCE_DIR}/..)
+
+# The run editor's tests open copies of the run-file fixtures (docs/tasks/15-scenario.md §15.3)
+target_compile_definitions(AVIS_WORKBENCH_UI_TESTS
+	PRIVATE
+		AVIS_TEST_RUNS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/../data/runs")
 
 qt_deploy_windows(AVIS_WORKBENCH_UI_TESTS ${CMAKE_CURRENT_SOURCE_DIR})
 
