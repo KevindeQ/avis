@@ -47,6 +47,9 @@ namespace avis::workbench_ui_tests
 
     // 12.25: ui::run_editor_model, its undo commands and the run file model
     std::unique_ptr<QObject> make_run_commands_test();
+
+    // 12.26: ui::process_panels, the World and host panels' models
+    std::unique_ptr<QObject> make_process_panels_test();
 } // namespace avis::workbench_ui_tests
 
 #endif

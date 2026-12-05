@@ -27,7 +27,7 @@ namespace avis::workbench::simulation
         std::function<void()> wake)
     {
         auto logs = std::make_unique<remote_logs>(std::move(wake));
-        const auto add = [&](result<std::string> key, std::string source) -> result<void>
+        const auto add = [&](result<std::string> key, std::string source, const bool telemetry = false) -> result<void>
         {
             if (!key)
             {
@@ -36,8 +36,17 @@ namespace avis::workbench::simulation
             remote_logs* const self = logs.get();
             auto subscriber = session.declare_subscriber(
                 *key,
-                [self, source = std::move(source)](const network::message_view sample)
-                { self->receive(source, sample.payload()); });
+                [self, source = std::move(source), telemetry](const network::message_view sample)
+                {
+                    if (telemetry)
+                    {
+                        self->receive_telemetry(source, sample.payload());
+                    }
+                    else
+                    {
+                        self->receive(source, sample.payload());
+                    }
+                });
             if (!subscriber)
             {
                 return std::unexpected{ std::move(subscriber).error() };
@@ -50,9 +59,17 @@ namespace avis::workbench::simulation
         {
             return std::unexpected{ std::move(added).error() };
         }
+        if (auto added = add(network::keys::world_telemetry(session_id, world_id), "world", true); !added)
+        {
+            return std::unexpected{ std::move(added).error() };
+        }
         for (const std::string& host : host_ids)
         {
             if (auto added = add(network::keys::host_log(session_id, host), host); !added)
+            {
+                return std::unexpected{ std::move(added).error() };
+            }
+            if (auto added = add(network::keys::host_telemetry(session_id, host), host, true); !added)
             {
                 return std::unexpected{ std::move(added).error() };
             }
@@ -93,6 +110,34 @@ namespace avis::workbench::simulation
             taken.swap(pending_);
         }
         return { std::make_move_iterator(taken.begin()), std::make_move_iterator(taken.end()) };
+    }
+
+    void remote_logs::receive_telemetry(const std::string_view source, const std::span<const std::byte> frame)
+    {
+        auto decoded = network::decode_message<network::protocol::telemetry>(frame);
+        const std::scoped_lock lock{ mutex_ };
+        if (!decoded)
+        {
+            ++dropped_;
+            return;
+        }
+        const auto found = std::ranges::find(telemetry_, source, &remote_telemetry::source);
+        if (found != telemetry_.end())
+        {
+            found->telemetry = std::move(decoded->second);
+        }
+        else
+        {
+            telemetry_.push_back({ .source = std::string{ source }, .telemetry = std::move(decoded->second) });
+        }
+    }
+
+    std::vector<remote_telemetry> remote_logs::take_telemetry()
+    {
+        std::vector<remote_telemetry> taken;
+        const std::scoped_lock lock{ mutex_ };
+        taken.swap(telemetry_);
+        return taken;
     }
 
     std::size_t remote_logs::dropped() const

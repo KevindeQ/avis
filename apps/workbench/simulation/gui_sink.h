@@ -79,6 +79,15 @@ namespace avis::workbench::simulation
         friend bool operator==(const simulation_status&, const simulation_status&) = default;
     };
 
+    // What a finished load says about the run (12.26, the World and host panels): the World's reply (the run frame,
+    // the step count, the hosts it placed) and each host's (effective parameters, sensors), in scenario order
+    struct run_details
+    {
+        std::optional<network::protocol::world::load_reply> world;
+        std::vector<std::string> host_ids; // the scenario's hosts, in order
+        std::vector<std::optional<network::protocol::host::load_reply>> hosts; // one per host_ids
+    };
+
     class gui_sink
     {
     public:
@@ -122,6 +131,13 @@ namespace avis::workbench::simulation
         // A load finished (12.25): the World's and hosts' diagnostics, for the problems list. Also when empty, so the
         // last load's go.
         virtual void load_problems_received(std::vector<load_problem> /*problems*/) {}
+
+        // A load succeeded (12.26): what the World and the hosts replied, for their panels
+        virtual void run_details_received(run_details /*details*/) {}
+
+        // The World's and hosts' latest telemetry since the last call (02 §5.12), one per source. Never empty.
+        virtual void telemetry_received(std::vector<remote_telemetry> /*telemetry*/) {}
+
     protected:
         gui_sink() = default;
         gui_sink(const gui_sink&) = default;

@@ -12,6 +12,7 @@ qt_add_executable(AVIS_WORKBENCH_UI_TESTS
 	test_error_presentation.cpp
 	test_render_debug_model.cpp
 	test_run_commands.cpp
+	test_process_panels.cpp
 	test_run_history_models.cpp
 	test_screenshot_controller.cpp
 	test_selection_model.cpp
@@ -48,6 +49,8 @@ qt_add_executable(AVIS_WORKBENCH_UI_TESTS
 	${AVIS_SRC_DIR}/apps/workbench/ui/parameter_yaml.cpp
 	${AVIS_SRC_DIR}/apps/workbench/ui/parameter_yaml.h
 	${AVIS_SRC_DIR}/apps/workbench/ui/run_editor_model.cpp
+	${AVIS_SRC_DIR}/apps/workbench/ui/process_panels.cpp
+	${AVIS_SRC_DIR}/apps/workbench/ui/process_panels.h
 	${AVIS_SRC_DIR}/apps/workbench/ui/run_editor_model.h
 	${AVIS_SRC_DIR}/apps/workbench/ui/render_debug_model.cpp
 	${AVIS_SRC_DIR}/apps/workbench/ui/render_debug_model.h
@@ -125,7 +128,8 @@ target_include_directories(AVIS_WORKBENCH_UI_TESTS
 # The run editor's tests open copies of the run-file fixtures (docs/tasks/15-scenario.md §15.3)
 target_compile_definitions(AVIS_WORKBENCH_UI_TESTS
 	PRIVATE
-		AVIS_TEST_RUNS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/../data/runs")
+		AVIS_TEST_RUNS_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/../data/runs"
+		AVIS_WORKBENCH_QML_DIRECTORY="${AVIS_SRC_DIR}/apps/workbench/qml") # the panels' QML, loaded by 12.26's test
 
 qt_deploy_windows(AVIS_WORKBENCH_UI_TESTS ${CMAKE_CURRENT_SOURCE_DIR})
 

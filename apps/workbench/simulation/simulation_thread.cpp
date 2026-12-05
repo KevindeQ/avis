@@ -246,6 +246,10 @@ namespace avis::workbench::simulation
                 {
                     presentation_.world_tiles = value.view;
                 }
+                else if constexpr (std::is_same_v<Command, set_lidar_shown>)
+                {
+                    show_lidar(value);
+                }
                 // The simulation commands returned above
             },
             command);
@@ -271,6 +275,10 @@ namespace avis::workbench::simulation
             if (std::vector<remote_log> logs = run_->take_logs(); !logs.empty())
             {
                 sink_.logs_received(std::move(logs));
+            }
+            if (std::vector<remote_telemetry> telemetry = run_->take_telemetry(); !telemetry.empty())
+            {
+                sink_.telemetry_received(std::move(telemetry));
             }
         }
 
@@ -1052,6 +1060,15 @@ namespace avis::workbench::simulation
         }
         hosts_ = description.hosts;
         applier_.begin_run(scene_, std::move(description));
+        {
+            run_details details{ .world = finished.world, .hosts = finished.hosts };
+            for (const host_layers& host : run_->layers())
+            {
+                details.host_ids.push_back(host.host);
+            }
+            details.hosts.resize(details.host_ids.size());
+            sink_.run_details_received(std::move(details));
+        }
         if (sensor_observer* observer = run_->observer())
         {
             observer->begin_run(scene_);
@@ -1180,6 +1197,32 @@ namespace avis::workbench::simulation
             return;
         }
         observer->show_objects(scene_, index, command.shown);
+    }
+
+    void simulation_loop::show_lidar(const set_lidar_shown& command)
+    {
+        sensor_observer* const observer = run_ ? run_->observer() : nullptr;
+        if (observer == nullptr)
+        {
+            return;
+        }
+        const std::vector<host_layers> hosts = run_->layers();
+        const auto found = std::ranges::find(hosts, command.host, &host_layers::host);
+        const auto index = static_cast<std::size_t>(std::distance(hosts.begin(), found));
+        if (found == hosts.end() || index >= observer->host_count())
+        {
+            log::get(logger_name)
+                ->debug("simulation: '{}' isn't a host of the run: its lidar isn't shown", command.host);
+            return;
+        }
+        // Held from the first step not sent yet: one in flight already went out without waiting for it
+        const std::uint64_t first_held = controller_.in_flight_step() ?
+                                             *controller_.in_flight_step() + 1 :
+                                             (controller_.committed_step() ? *controller_.committed_step() + 1 : 0);
+        if (!observer->show(scene_, index, command.sensor, command.shown, first_held))
+        {
+            log::get(logger_name)->debug("simulation: '{}' has no lidar named '{}'", command.host, command.sensor);
+        }
     }
 
     void simulation_loop::apply_sun()
@@ -1326,6 +1369,13 @@ namespace avis::workbench::simulation
                       .value = static_cast<double>(phase.microseconds) / 1000.0,
                       .unit = "ms" });
             }
+        }
+
+        for (const network::protocol::world::source_range& range : result.sources)
+        {
+            history.samples.push_back(
+                { .signal = std::format("stream.{}.messages", range.source.empty() ? "world" : range.source),
+                  .value = static_cast<double>(range.stream_end - range.stream_first) });
         }
 
         std::vector<avis::simulation::marker> markers;

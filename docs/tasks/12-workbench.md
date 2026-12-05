@@ -1038,10 +1038,23 @@ flowchart LR
 ## 12.26 World and host panels
 12 §6.
 
-- [ ] `WorldPanel.qml` (*World* tab): connection details and debug mode, the world catalogue, GPU and features, the run frame (anchor cell, WGS84 origin), tile residency and prefetch (telemetry), the per-step timing breakdown (actors, advance wait, compose, contacts, sensors, observe wait, publishing), the scene stream rate.
-- [ ] `HostPanel.qml` (one tab per host): connection, `build_id`, debug mode, the model and its effective parameters, the sensors with their effective parameters and keys (and the *Show in 3D* toggle of 12.20), privileged requests used this run (marked) and switched off, the actuation delay when not 0, the debug layers (12.23), the per-step timings (advance, observe, publishing).
+- [x] `WorldPanel.qml` (*World* tab): connection details and debug mode, the world catalogue, GPU and features, the run frame (anchor cell, WGS84 origin), tile residency and prefetch (telemetry), the per-step timing breakdown (actors, advance wait, compose, contacts, sensors, observe wait, publishing), the scene stream rate.
+  - *As implemented:* `ui/process_panels` builds both panels as sections of label and value rows, which `PanelSections.qml` draws. The run frame and step count come from the World's `load` reply, through the new `gui_sink::run_details_received`. The telemetry comes from `remote_logs`, which now subscribes to the telemetry keys too and keeps each source's latest (`gui_sink::telemetry_received`); `tiles.*` and `prefetch.*` counters are listed first. The timing breakdown is the last step's `timing.world.*` samples from the run history, with their total. The stream rate is the new `stream.{source}.messages` history signal, from the step result's source ranges, shown as the last step's count and a 100-step average. The panels rebuild at most 4 times a second.
+- [x] `HostPanel.qml` (one tab per host): connection, `build_id`, debug mode, the model and its effective parameters, the sensors with their effective parameters and keys (and the *Show in 3D* toggle of 12.20), privileged requests used this run (marked) and switched off, the actuation delay when not 0, the debug layers (12.23), the per-step timings (advance, observe, publishing).
+  - *As implemented:* a tab per scenario host after the *World* tab, marked *(unbound)* until bound. Before a load the panel shows the host setup's model, parameters and sensors; after it, the host's `load` reply (effective parameters, loaded sensors with `sensor_id` and key, the privileged requests switched on, marked). *Show in 3D* is a check box on each lidar's row, sent as the new `set_lidar_shown` command and sent again after each load, since the observer is the run's. The debug layers are a filter of 12.23's layer model on the host's rows. The timings are the last step's `timing.{host}.*` samples.
 
 **Tests:** a manual checklist against the fake World and fake host, recorded in **As implemented**; the models behind the panels with Qt Test.
+
+*As implemented:* `test_process_panels.cpp` has 5 cases:
+- The World panel unbound, bound (connection, catalogue, GPU), after a load (run frame), with telemetry (tiles and prefetch first), with two steps of history (the last step's timings and total, the stream's count and average), and cleared when a run starts.
+- The host panels from the run's setups, then bound (rows kept, `build_id`), then loaded (effective parameters, sensor keys, the lidar's toggle, the used privileged request marked, the switched-off one listed), with only the host's own timings, and replaced by another scenario's hosts. `QAbstractItemModelTester` watches the model.
+- *Show in 3D* posting `set_lidar_shown`, sent again after the next load and not after it's turned off.
+- The host's layer filter (only its rows, toggling through it, kept across rebuilds).
+- `HostPanel.qml` loaded with a row's roles: one *Show in 3D* box and a box per layer.
+
+`test_run_history.cpp` adds a case for `remote_logs`' telemetry (the latest per source, no wake, an undecodable sample dropped).
+
+The manual checklist against the fake World and fake host wasn't done: this environment can't drive the window. It's still to do, with the end-to-end run of task 21.6.
 
 ## 12.27 Local processes
 12 §13, D-241.

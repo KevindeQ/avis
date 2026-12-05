@@ -11,6 +11,7 @@
 #include "ui/error_reporter.h"
 #include "ui/inspector_model.h"
 #include "ui/layer_model.h"
+#include "ui/process_panels.h"
 #include "ui/log_model.h"
 #include "ui/render_debug_model.h"
 #include "ui/render_options_model.h"
@@ -116,6 +117,8 @@ class workbench_root : public QObject
     // The run editor (12.25): the open run's tabs and rows, the File and Edit commands, and the problems list
     Q_PROPERTY(QObject* runEditor READ run_editor CONSTANT)
     Q_PROPERTY(QObject* problems READ problems CONSTANT)
+    // The World and host panels (12.26): world, hosts
+    Q_PROPERTY(QObject* processPanels READ process_panels CONSTANT)
 
 public:
     // `configuration_path` is where the configuration is written back, on change and on exit (12 §8). With
@@ -248,6 +251,11 @@ public:
     QObject* problems() noexcept
     {
         return run_editor_.problems();
+    }
+
+    QObject* process_panels() noexcept
+    {
+        return &process_panels_;
     }
 
     QObject* log_records() noexcept
@@ -405,6 +413,9 @@ private:
 
     // The hosts' debug layers (12.23)
     avis::workbench::ui::layer_model layers_;
+
+    // The World panel and the host panels (12.26)
+    avis::workbench::ui::process_panels process_panels_;
 
     // The open run (12.25), and what Start asks for a run: the run with the bound processes. The provider outlives the
     // simulation thread.

@@ -154,6 +154,15 @@ namespace avis::workbench::simulation
         representation::world_tile_view view;
     };
 
+    // A host's lidar shown in 3D or not (12 §11.1, the host panel's Show in 3D): a shown lidar holds the commit. The
+    // choice is kept by host and sensor name, across loads.
+    struct set_lidar_shown
+    {
+        std::string host;
+        std::string sensor;
+        bool shown = false;
+    };
+
     using simulation_command = std::variant<
         start_simulation,
         pause_simulation,
@@ -179,7 +188,8 @@ namespace avis::workbench::simulation
         set_lidar_view,
         set_debug_layers,
         set_objects_shown,
-        set_world_tile_view>;
+        set_world_tile_view,
+        set_lidar_shown>;
 
     // True for the commands that drive the clock
     constexpr bool is_simulation_command(const simulation_command& command) noexcept

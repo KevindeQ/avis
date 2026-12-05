@@ -148,4 +148,9 @@ namespace avis::workbench::simulation
     {
         return logs_ ? logs_->take() : std::vector<remote_log>{};
     }
+
+    std::vector<remote_telemetry> network_run::take_telemetry()
+    {
+        return logs_ ? logs_->take_telemetry() : std::vector<remote_telemetry>{};
+    }
 } // namespace avis::workbench::simulation

@@ -228,6 +228,7 @@ namespace avis::workbench::simulation
         // layers it has on), after step 0 and at each pause; posting the layers the GUI hasn't heard of
         void set_layers(const set_debug_layers& command);
         void show_objects(const set_objects_shown& command);
+        void show_lidar(const set_lidar_shown& command);
 
         // The run's sun from world_tiles, or the scenario's override of it, into the environment (12 §12)
         void apply_sun();

@@ -47,6 +47,7 @@ qt_add_executable(AVIS_WORKBENCH
 	ui/renderer_bridge.cpp
 	ui/renderer_bridge.h
 	ui/run_editor_model.cpp
+	ui/process_panels.cpp
 	ui/run_editor_model.h
 	ui/scene_tree_model.cpp
 	ui/scene_tree_model.h
@@ -82,6 +83,9 @@ set(AVIS_WORKBENCH_QML_FILES
 	qml/ProblemsPanel.qml
 	qml/RenderDebugPanel.qml
 	qml/RunEditor.qml
+	qml/WorldPanel.qml
+	qml/HostPanel.qml
+	qml/PanelSections.qml
 	qml/SceneTree.qml
 	qml/ScreenshotDialog.qml
 	qml/SignalPlots.qml

@@ -92,6 +92,12 @@ namespace avis::workbench::simulation
             return {};
         }
 
+        // The World's and hosts' latest telemetry since the last call (02 §5.12)
+        virtual std::vector<remote_telemetry> take_telemetry()
+        {
+            return {};
+        }
+
         // Each host's debug layers to publish (12 §11.2), in scenario order: the scenario's visualization.layers, then
         // what set_layers changed. A load (a reload too) sends them.
         virtual std::vector<host_layers> layers() const
@@ -202,6 +208,7 @@ namespace avis::workbench::simulation
         }
 
         std::vector<remote_log> take_logs() override;
+        std::vector<remote_telemetry> take_telemetry() override;
         std::vector<host_layers> layers() const override;
         result<void> set_layers(std::string_view host, std::vector<std::string> enabled) override;
 

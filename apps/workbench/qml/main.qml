@@ -5,7 +5,7 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 
 // The Workbench's window (12 §6): the menus, the scene tree, the viewport, the inspector, the simulation bar and the
-// bottom tabs (Log, Render Debug, Driver). The panels are shown and hidden from View; the window's geometry and the
+// bottom tabs (Log, Plots, Run, Problems, Render Debug, World, a tab per host). The panels are shown and hidden from View; the window's geometry and the
 // panel layout persist with QSettings (12 §8), the menus' choices in workbench.yaml (the controller writes them). The
 // fatal errors have a native dialog, shown by the controller; the banner over the viewport is the non-modal one (12 §7).
 ApplicationWindow {
@@ -766,7 +766,15 @@ ApplicationWindow {
                     text: "Problems" + (WorkbenchRoot.problems.errors > 0 ? " (" + WorkbenchRoot.problems.errors + ")" : "")
                 }
                 TabButton { text: "Render Debug" }
-                TabButton { text: "Driver" }
+                TabButton { text: WorkbenchRoot.processPanels.world.title }
+                Repeater {
+                    model: WorkbenchRoot.processPanels.hosts
+                    TabButton {
+                        required property string host
+                        required property bool bound
+                        text: host + (bound ? "" : " (unbound)")
+                    }
+                }
             }
 
             StackLayout {
@@ -786,8 +794,16 @@ ApplicationWindow {
 
                 RenderDebugPanel {}
 
-                PanelPlaceholder {
-                    text: "No Driver: the Workbench shows a local scene. The Driver's connection, plug-ins and timings come with Part B."
+                WorldPanel {}
+
+                Repeater {
+                    model: WorkbenchRoot.processPanels.hosts
+                    HostPanel {
+                        // The model's roles
+                        required host
+                        required sections
+                        required layers
+                    }
                 }
             }
         }

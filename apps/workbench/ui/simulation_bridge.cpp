@@ -133,4 +133,18 @@ namespace avis::workbench::ui
             [this, problems = std::move(problems)] { Q_EMIT load_problems_updated(problems); },
             Qt::QueuedConnection);
     }
+
+    void simulation_bridge::run_details_received(simulation::run_details details)
+    {
+        QMetaObject::invokeMethod(
+            this, [this, details = std::move(details)] { Q_EMIT run_details_updated(details); }, Qt::QueuedConnection);
+    }
+
+    void simulation_bridge::telemetry_received(std::vector<simulation::remote_telemetry> telemetry)
+    {
+        QMetaObject::invokeMethod(
+            this,
+            [this, telemetry = std::move(telemetry)] { Q_EMIT telemetry_updated(telemetry); },
+            Qt::QueuedConnection);
+    }
 } // namespace avis::workbench::ui

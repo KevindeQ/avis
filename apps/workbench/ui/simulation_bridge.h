@@ -45,6 +45,8 @@ namespace avis::workbench::ui
         void layers_started(std::vector<simulation::host_layers> enabled) override;
         void layers_known(simulation::host_layers known) override;
         void load_problems_received(std::vector<simulation::load_problem> problems) override;
+        void run_details_received(simulation::run_details details) override;
+        void telemetry_received(std::vector<simulation::remote_telemetry> telemetry) override;
 
         // ---- GUI thread ----
 
@@ -102,6 +104,9 @@ namespace avis::workbench::ui
         void layers_known_received(const avis::workbench::simulation::host_layers& known);
         // A load's diagnostics (12.25)
         void load_problems_updated(const std::vector<avis::workbench::simulation::load_problem>& problems);
+        // What a successful load's replies say, and the latest telemetry (12.26)
+        void run_details_updated(const avis::workbench::simulation::run_details& details);
+        void telemetry_updated(const std::vector<avis::workbench::simulation::remote_telemetry>& telemetry);
 
     private:
         std::optional<scene::reflected_entity> selected_;

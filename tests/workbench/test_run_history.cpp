@@ -192,3 +192,34 @@ TEST_CASE("remote logs: records are tagged by source and taken in order", "[work
     CHECK(taken.front().record.message == "2");
     CHECK(logs.dropped() == 3);
 }
+
+TEST_CASE("remote logs: telemetry keeps each source's latest and wakes no one", "[workbench][unit]")
+{
+    int wakes = 0;
+    simulation::remote_logs logs{ [&] { ++wakes; } };
+    const auto telemetry_frame = [](const double resident)
+    {
+        protocol::telemetry telemetry;
+        telemetry.counters.push_back({ .name = "tiles.resident", .value = resident });
+        auto encoded = avis::network::encode_message(0, telemetry);
+        REQUIRE(encoded);
+        const auto bytes = encoded->span();
+        return std::vector<std::byte>{ bytes.begin(), bytes.end() };
+    };
+
+    logs.receive_telemetry("world", telemetry_frame(1.0));
+    logs.receive_telemetry("host-a", telemetry_frame(5.0));
+    logs.receive_telemetry("world", telemetry_frame(2.0));
+    logs.receive_telemetry("world", std::vector<std::byte>(4, std::byte{ 0x7f }));
+    CHECK(wakes == 0);
+    CHECK(logs.dropped() == 1);
+
+    std::vector<simulation::remote_telemetry> taken = logs.take_telemetry();
+    REQUIRE(taken.size() == 2);
+    const auto world = std::ranges::find(taken, std::string{ "world" }, &simulation::remote_telemetry::source);
+    REQUIRE(world != taken.end());
+    REQUIRE(world->telemetry.counters.size() == 1);
+    CHECK(world->telemetry.counters[0].value == 2.0);
+    CHECK(logs.take_telemetry().empty());
+    CHECK(logs.take().empty()); // telemetry isn't a log record
+}

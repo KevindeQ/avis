@@ -118,6 +118,9 @@ workbench_root::workbench_root(
     timeline_{ history_ },
     plots_{ history_ },
     layers_{ [this](avis::workbench::simulation::simulation_command command) { post(std::move(command)); } },
+    process_panels_{ history_,
+                     layers_,
+                     [this](avis::workbench::simulation::simulation_command command) { post(std::move(command)); } },
     run_editor_{ avis::runtime::io_context() },
     connections_{ { .refresh =
                         [this]()
@@ -218,6 +221,7 @@ workbench_root::workbench_root(
             run_provider_.set_run(
                 std::make_shared<const avis::simulation::run_files>(run_editor_.files().document().files()),
                 run_editor_.files().start_refusal());
+            process_panels_.set_run(run_editor_.files().document().files());
         });
     QObject::connect(
         &run_editor_,
@@ -258,6 +262,7 @@ workbench_root::workbench_root(
         [this](const avis::workbench::simulation::history_start& start)
         {
             history_.clear(start.delta_time);
+            process_panels_.run_started();
             timeline_.reset();
             plots_.started(start.plots);
             log_filter_.set_step(-1);
@@ -271,6 +276,7 @@ workbench_root::workbench_root(
             history_.append(step);
             timeline_.appended(step.markers.size());
             plots_.appended();
+            process_panels_.step_appended();
         });
     QObject::connect(
         &simulation_updates_,
@@ -304,6 +310,19 @@ workbench_root::workbench_root(
             }
             log_.append(std::move(records));
         });
+
+    // The World and host panels (12.26): what the loads replied and the latest telemetry
+    QObject::connect(
+        &simulation_updates_,
+        &avis::workbench::ui::simulation_bridge::run_details_updated,
+        &process_panels_,
+        [this](const avis::workbench::simulation::run_details& details) { process_panels_.set_run_details(details); });
+    QObject::connect(
+        &simulation_updates_,
+        &avis::workbench::ui::simulation_bridge::telemetry_updated,
+        &process_panels_,
+        [this](const std::vector<avis::workbench::simulation::remote_telemetry>& telemetry)
+        { process_panels_.add_telemetry(telemetry); });
 
     // The debug layers (12.23): a run's start state, then the layers the hosts make known
     QObject::connect(
@@ -908,6 +927,7 @@ void workbench_root::start_connections(const bool demo_scene)
                     {
                         connections_.set_state(connection_thread_->state());
                         run_editor_.set_connections(connection_thread_->state());
+                        process_panels_.set_connections(connection_thread_->state());
                     }
                 },
                 Qt::QueuedConnection);
@@ -920,6 +940,7 @@ void workbench_root::start_connections(const bool demo_scene)
     connection_thread_ = std::move(*started);
     connections_.set_state(connection_thread_->state());
     run_editor_.set_connections(connection_thread_->state());
+    process_panels_.set_connections(connection_thread_->state());
     run_provider_.set_connections(connection_thread_.get());
 }
 

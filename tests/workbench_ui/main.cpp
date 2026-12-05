@@ -43,7 +43,8 @@ int main(int argc, char* argv[])
                                   &avis::workbench_ui_tests::make_connection_model_test,
                                   &avis::workbench_ui_tests::make_run_history_models_test,
                                   &avis::workbench_ui_tests::make_layer_model_test,
-                                  &avis::workbench_ui_tests::make_run_commands_test })
+                                  &avis::workbench_ui_tests::make_run_commands_test,
+                                  &avis::workbench_ui_tests::make_process_panels_test })
     {
         const std::unique_ptr<QObject> test = make_test();
         const char* const name = test->metaObject()->className();
