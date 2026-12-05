@@ -7,6 +7,8 @@ add_library(AVIS_STEPPER_COMPONENTS OBJECT
 	command_line.h
 	record_hashes.cpp
 	record_hashes.h
+	record_timings.cpp
+	record_timings.h
 	stepper_configuration.cpp
 	stepper_configuration.h
 	stepper_run.cpp

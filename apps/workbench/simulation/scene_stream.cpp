@@ -272,7 +272,8 @@ namespace avis::workbench::simulation
                 received.sequence,
                 staged_message{ .objects_of = received.objects_of,
                                 .message = std::move(*message),
-                                .frame_hash = avis::simulation::content_hash(received.frame.span()) });
+                                .frame_hash = avis::simulation::content_hash(received.frame.span()),
+                                .frame_size = received.frame.span().size() });
         }
     }
 
@@ -415,7 +416,8 @@ namespace avis::workbench::simulation
                       .sequence = staged->first,
                       .objects_of = staged->second.objects_of,
                       .message = std::move(staged->second.message),
-                      .frame_hash = staged->second.frame_hash });
+                      .frame_hash = staged->second.frame_hash,
+                      .frame_size = staged->second.frame_size });
             }
             source.staged.erase(source.staged.begin(), end);
             source.next = result.sources[i].stream_end;

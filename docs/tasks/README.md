@@ -234,7 +234,7 @@ Each task document has an **Open points** section. They are collected here so th
 | 13 | *(Resolved: `connect` confirms a link that the Workbench's default autoconnect makes; Worlds and hosts set `autoconnect: []`; 02 §2)* Zenoh 1.10 can't add endpoints to an open session |
 | 13 | *(Done in 12.18)* `session::query_all` (every reply with its replier's Zenoh id) for the Workbench's discovery (task 12), replacing the two-Worlds test's direct zenoh-cpp query |
 | 13 | *(Recorded in 02 §1)* Declarations before the first query: the Workbench retries a `describe` or `connect` that gets `no_reply` (task 12); the Driver Host queries the World once after declaring its sample subscribers (done in 20.6) |
-| 13 | Zenoh's transport-level shared memory for heap payloads: keep Zenoh's default or turn it off (task 21) |
+| 13 | *(Resolved in task 21.5: Zenoh's default is kept, and shared memory is on in `world.yaml` and `driver_host.yaml`)* Zenoh's transport-level shared memory for heap payloads: keep Zenoh's default or turn it off (task 21) |
 | 13 | *(Recorded in 02 §4, §5.4, §6.7 and 02a §4.5)* The host scene stream's version, the `reply_status` of `disconnect`, `unload` and `layers`, the `sun`'s types, untagged kind parameters |
 | 13 | The QOI reference images of the specification, checked in under `tests/data/qoi/` with their licence |
 | 14 | *(Resolved: in `AVIS_LIB`; 03's code placement updated)* `tick_controller` and `pause_set` in `AVIS_LIB` (proposed) or in the Workbench's simulation library |

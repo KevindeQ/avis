@@ -13,6 +13,7 @@
 #include "avis/log.h"
 #include "avis/runtime.h"
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <format>
@@ -101,7 +102,13 @@ int wmain(const int argc, wchar_t* argv[])
     const stepper::run_outcome outcome = stepper::run_stepper(*options, *configuration);
     if (outcome.code == stepper::exit_code::ok)
     {
-        log->info("stepper: stopped after {} committed step(s): {}", outcome.committed, outcome.message);
+        const double seconds = std::chrono::duration<double>(outcome.stepping_time).count();
+        log->info(
+            "stepper: stopped after {} committed step(s): {}; stepping took {:.2f} s ({:.1f} steps/s)",
+            outcome.committed,
+            outcome.message,
+            seconds,
+            seconds > 0.0 ? static_cast<double>(outcome.committed) / seconds : 0.0);
     }
     else
     {

@@ -12,7 +12,7 @@ zenoh:
       enabled: true                         # answer scouting requests
       autoconnect: []                       # never initiate; the Workbench scouts and connects
   shared_memory:
-    enabled: false                          # 02 §2.1; on once the World and the hosts run end to end (task 21)
+    enabled: true                           # 02 §2.1: samples to local peers without a copy; remote ones as usual
     provider_size: 256MiB                   # the shared-memory pool; a full pool falls back to the heap
 runtime:
   io_threads: 1

@@ -63,13 +63,14 @@ def _yaml_path(path: Path) -> str:
     return '"' + path.as_posix() + '"'
 
 
-def _zenoh(listen: list[str], connect: list[str]) -> str:
+def _zenoh(listen: list[str], connect: list[str], shared_memory: bool = False) -> str:
     return (
         "zenoh:\n"
         "  mode: peer\n"
         f"  listen: {_yaml_list(listen)}\n"
         f"  connect: {_yaml_list(connect)}\n"
         "  scouting: { multicast: { enabled: false } }\n"
+        + ("  shared_memory: { enabled: true }\n" if shared_memory else "")
     )
 
 
@@ -81,6 +82,7 @@ def world_configuration(
     connect: list[str],
     datasets_roots: list[Path] | None = None,
     file_name: str = "world.yaml",
+    shared_memory: bool = False,
 ) -> Path:
     path = directory / file_name
     roots = "[" + ", ".join(_yaml_path(root) for root in worlds_roots) + "]"
@@ -89,7 +91,7 @@ def world_configuration(
         f"world_id: {world_id}\n"
         f"worlds: {{ roots: {roots} }}\n"
         f"datasets: {{ roots: {datasets} }}\n"
-        + _zenoh(listen, connect)
+        + _zenoh(listen, connect, shared_memory)
         + "logging: { level: info, file: world.log, console: true }\n",
         encoding="utf-8",
     )
@@ -97,13 +99,18 @@ def world_configuration(
 
 
 def driver_host_configuration(
-    directory: Path, host_id: str, listen: list[str], connect: list[str], observe_delay_ms: int = 0
+    directory: Path,
+    host_id: str,
+    listen: list[str],
+    connect: list[str],
+    observe_delay_ms: int = 0,
+    shared_memory: bool = False,
 ) -> Path:
     path = directory / "driver_host.yaml"
     testing = f"testing: {{ observe_delay: {observe_delay_ms}ms }}\n" if observe_delay_ms > 0 else ""
     path.write_text(
         f"host_id: {host_id}\n"
-        + _zenoh(listen, connect)
+        + _zenoh(listen, connect, shared_memory)
         + "logging: { level: info, file: driver_host.log, console: true }\n"
         + "tile_cache: { path: tiles }\n"
         + testing,
@@ -112,10 +119,10 @@ def driver_host_configuration(
     return path
 
 
-def stepper_configuration(directory: Path, connect: list[str]) -> Path:
+def stepper_configuration(directory: Path, connect: list[str], shared_memory: bool = False) -> Path:
     path = directory / "stepper.yaml"
     path.write_text(
-        _zenoh([], connect)
+        _zenoh([], connect, shared_memory)
         + "logging: { level: info, file: stepper.log, console: true }\n"
         + "lockstep: { communication_timeout: 10s, bind_timeout: 30s, unload_timeout: 10s }\n",
         encoding="utf-8",

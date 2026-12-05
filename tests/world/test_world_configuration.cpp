@@ -39,7 +39,7 @@ zenoh:
       enabled: true                         # answer scouting requests
       autoconnect: []                       # never initiate; the Workbench scouts and connects
   shared_memory:
-    enabled: false                          # 02 §2.1; on once the World and the hosts run end to end (task 21)
+    enabled: true                           # 02 §2.1: samples to local peers without a copy; remote ones as usual
     provider_size: 256MiB                   # the shared-memory pool; a full pool falls back to the heap
 lockstep:
   host_communication_timeout: 5s
@@ -88,7 +88,7 @@ TEST_CASE("the design's example world.yaml parses to the values it gives", "[wor
     CHECK(configuration->zenoh.mode == avis::network::session_mode::peer);
     CHECK(configuration->zenoh.scouting.multicast_enabled);
     CHECK(configuration->zenoh.scouting.autoconnect == std::vector<std::string>{});
-    CHECK_FALSE(configuration->zenoh.shared_memory.enabled);
+    CHECK(configuration->zenoh.shared_memory.enabled);
     CHECK(configuration->zenoh.shared_memory.provider_size == std::size_t{ 256 } << 20);
     CHECK(configuration->lockstep.host_communication_timeout == 5s);
     CHECK(configuration->lockstep.long_step_notice == 2s);
@@ -120,6 +120,8 @@ TEST_CASE("the checked-in data/world.yaml parses", "[world][unit]")
     defaults.world_roots = configuration->world_roots;
     defaults.dataset_roots = configuration->dataset_roots;
     defaults.runtime.logging.file = configuration->runtime.logging.file;
+    // On in the deployed file since task 21.5; off without it, so a missing key never reserves the pool
+    defaults.zenoh.shared_memory.enabled = true;
     CHECK(*configuration == defaults);
     // The log file is resolved next to the file
     CHECK(

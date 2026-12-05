@@ -66,6 +66,7 @@ namespace avis::workbench::simulation
         std::string_view sensor; // the host setup's name
         std::uint64_t sequence = 0; // the sample sequence
         std::uint64_t frame_hash = 0; // the XXH3-64 of its frame
+        std::size_t frame_size = 0; // its frame's bytes, header included
     };
 
     struct sensor_observer_options
@@ -144,6 +145,7 @@ namespace avis::workbench::simulation
             std::optional<network::protocol::world_host::lidar_points> points; // none: it couldn't be read
             std::string problem;
             std::uint64_t frame_hash = 0;
+            std::size_t frame_size = 0;
         };
 
         struct lidar_state

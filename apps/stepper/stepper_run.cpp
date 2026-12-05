@@ -97,13 +97,18 @@ namespace avis::stepper
             // The sensor observer's committed samples, during commit()
             void sample(const wsim::committed_sample& committed)
             {
-                if (options_.hashes != nullptr && committing_)
+                if (!committing_ || (options_.hashes == nullptr && options_.timings == nullptr))
                 {
-                    options_.hashes->sample(
-                        *committing_,
-                        std::format("{}/{}", host_name(committed.host), committed.sensor),
-                        committed.sequence,
-                        committed.frame_hash);
+                    return;
+                }
+                const std::string name = std::format("{}/{}", host_name(committed.host), committed.sensor);
+                if (options_.hashes != nullptr)
+                {
+                    options_.hashes->sample(*committing_, name, committed.sequence, committed.frame_hash);
+                }
+                if (options_.timings != nullptr)
+                {
+                    options_.timings->sample(name, committed.frame_size);
                 }
             }
 
@@ -235,6 +240,11 @@ namespace avis::stepper
                     const protocol::world::step_request request{ .step_index = step.step,
                                                                  .simulation_time_ns = step.simulation_time.count(),
                                                                  .delta_time_ns = step.delta_time.count() };
+                    step_sent_ = now;
+                    if (!first_step_sent_)
+                    {
+                        first_step_sent_ = now;
+                    }
                     if (const result<void> sent = run_->step(request, now); !sent)
                     {
                         finish(
@@ -298,6 +308,10 @@ namespace avis::stepper
                 {
                     options_.hashes->begin_run();
                 }
+                if (options_.timings != nullptr)
+                {
+                    options_.timings->begin_run();
+                }
                 log->info("stepper: loaded, {} steps", finished.step_count);
                 carry_out(controller_.load_completed(true, finished.step_count, now), "load completed");
             }
@@ -315,6 +329,13 @@ namespace avis::stepper
                 {
                     finish(exit_code::lockstep_failure, std::format("step {}: {}", k, messages.error().message));
                     return;
+                }
+                if (options_.timings != nullptr)
+                {
+                    for (const wsim::stream_message& message : *messages)
+                    {
+                        options_.timings->stream(source_name(message.source), message.frame_size);
+                    }
                 }
                 if (options_.hashes != nullptr)
                 {
@@ -352,6 +373,17 @@ namespace avis::stepper
                 if (options_.hashes != nullptr)
                 {
                     options_.hashes->committed(step);
+                }
+                if (options_.timings != nullptr)
+                {
+                    options_.timings->committed(
+                        step,
+                        step_sent_ ? std::chrono::duration_cast<std::chrono::microseconds>(now - *step_sent_) :
+                                     std::chrono::microseconds{ 0 });
+                }
+                if (first_step_sent_)
+                {
+                    outcome_.stepping_time = now - *first_step_sent_;
                 }
 
                 std::vector<sim::marker> markers;
@@ -460,6 +492,8 @@ namespace avis::stepper
             bool woken_ = false; // guarded by mutex_
 
             std::optional<clock::time_point> wake_at_;
+            std::optional<clock::time_point> step_sent_; // the last step request's send
+            std::optional<clock::time_point> first_step_sent_;
             std::optional<sim::step_index> committing_; // the step whose samples observer->apply() reports
             bool finished_ = false;
             bool failure_ended_ = false; // finished by a step failure
@@ -535,6 +569,16 @@ namespace avis::stepper
             }
             hashes = std::move(*created);
         }
+        std::unique_ptr<record_timings> timings;
+        if (options.record_timings)
+        {
+            auto created = record_timings::create(*options.record_timings);
+            if (!created)
+            {
+                return failed(exit_code::startup, created.error().message);
+            }
+            timings = std::move(*created);
+        }
 
         // The World and the hosts, bound as the Workbench binds them
         network::session_configuration network = configuration.zenoh;
@@ -576,6 +620,7 @@ namespace avis::stepper
             { .steps = options.steps,
               .until_marker = options.until_marker,
               .unload_timeout = configuration.lockstep.unload_timeout,
-              .hashes = hashes.get() });
+              .hashes = hashes.get(),
+              .timings = timings.get() });
     }
 } // namespace avis::stepper

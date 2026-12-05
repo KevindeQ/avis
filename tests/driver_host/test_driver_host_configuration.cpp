@@ -30,7 +30,7 @@ host_id: host-a
 zenoh:
   mode: peer
   scouting: { multicast: { enabled: true, autoconnect: [] } }
-  shared_memory: { enabled: false }
+  shared_memory: { enabled: true }
 runtime:
   io_threads: 1
   parallel_workers: 0
@@ -72,7 +72,7 @@ TEST_CASE("the design's example driver_host.yaml parses to the values it gives",
     CHECK(configuration->zenoh.mode == avis::network::session_mode::peer);
     CHECK(configuration->zenoh.scouting.multicast_enabled);
     CHECK(configuration->zenoh.scouting.autoconnect == std::vector<std::string>{});
-    CHECK_FALSE(configuration->zenoh.shared_memory.enabled);
+    CHECK(configuration->zenoh.shared_memory.enabled);
     CHECK(configuration->runtime.io.threads == 1);
     CHECK(configuration->runtime.parallel.workers == 0);
     CHECK(configuration->runtime.logging.default_level == avis::log_level::info);
@@ -85,7 +85,7 @@ TEST_CASE("the design's example driver_host.yaml parses to the values it gives",
     CHECK(configuration->watchdog.hang_dump_after == 60s);
 }
 
-TEST_CASE("the checked-in data/driver_host.yaml parses to the defaults", "[driver_host][unit]")
+TEST_CASE("the checked-in data/driver_host.yaml parses to the defaults, with shared memory on", "[driver_host][unit]")
 {
     const std::filesystem::path data{ AVIS_TEST_DATA_DIRECTORY };
     const auto configuration = load_driver_host_configuration(data / "driver_host.yaml");
@@ -94,6 +94,8 @@ TEST_CASE("the checked-in data/driver_host.yaml parses to the defaults", "[drive
     // With its paths resolved next to the file
     driver_host_configuration defaults;
     resolve_paths(defaults, data);
+    // On in the deployed file since task 21.5; off without it, so a missing key never reserves the pool
+    defaults.zenoh.shared_memory.enabled = true;
     CHECK(*configuration == defaults);
     CHECK(configuration->tile_cache.path == (data / "cache/tiles").lexically_normal());
     CHECK(configuration->runtime.logging.file == (data / "logs/driver_host.log").lexically_normal());

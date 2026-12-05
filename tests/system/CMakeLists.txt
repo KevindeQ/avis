@@ -41,10 +41,11 @@ if(AVIS_BUILD_TEST_MODELS)
 	set(AVIS_SYSTEM_DETERMINISM_VARIANT --variant)
 endif()
 
-# 21.3: the lane follower on the synthetic world, 600 steps, three runs compared per process
+# 21.3: the lane follower on the synthetic world, 600 steps, the runs compared per process; 21.5: one with shared memory
 avis_add_system_test(system_determinism_synthetic determinism.py
 	--scenario "${CMAKE_CURRENT_SOURCE_DIR}/runs/synthetic_lane_follower.avis.yaml"
 	--worlds-root "${AVIS_SRC_DIR}/tests/data/worlds"
+	--shared-memory
 	${AVIS_SYSTEM_DETERMINISM_VARIANT})
 set_tests_properties(system_determinism_synthetic PROPERTIES LABELS "system;gpu")
 
@@ -58,6 +59,22 @@ avis_add_system_test(system_determinism_kitti360 determinism.py
 set_tests_properties(system_determinism_kitti360 PROPERTIES LABELS "system;gpu;local")
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
 	set_tests_properties(system_determinism_kitti360 PROPERTIES DISABLED TRUE)
+endif()
+
+# 21.5: the performance baseline, with shared memory on and off: it measures (each run's performance.txt), it never
+# fails on a number. The KITTI-360 one is the recorded baseline: local, and disabled in Debug builds like its
+# determinism test.
+avis_add_system_test(system_performance_synthetic performance.py
+	--scenario "${CMAKE_CURRENT_SOURCE_DIR}/runs/synthetic_lane_follower.avis.yaml"
+	--worlds-root "${AVIS_SRC_DIR}/tests/data/worlds")
+set_tests_properties(system_performance_synthetic PROPERTIES LABELS "system;gpu;performance")
+avis_add_system_test(system_performance_kitti360 performance.py
+	--scenario "${CMAKE_CURRENT_SOURCE_DIR}/runs/kitti360_lane_follower.avis.yaml"
+	--worlds-root "${AVIS_SYSTEM_TEST_WORLDS_ROOT}"
+	--world-id kitti360_2013_05_28_drive_0000)
+set_tests_properties(system_performance_kitti360 PROPERTIES LABELS "system;gpu;local;performance")
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+	set_tests_properties(system_performance_kitti360 PROPERTIES DISABLED TRUE)
 endif()
 
 # 21.4: faults, debug mode and lost processes, which need the Driver Host's test models (and its testing section)

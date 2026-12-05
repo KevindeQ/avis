@@ -7,7 +7,7 @@
 | Namespace | `avis::stepper` |
 | Targets | `AVIS_STEPPER` (executable `avis_stepper.exe`, 00 §4.3); `apps/CMakeLists.txt` adds `stepper` |
 | New sources | `apps/stepper/main.cpp`, `stepper_session.*`; `tools/data-trace/src/data_trace/hashdiff/` (`avis-hashdiff` entry point); `tests/system/` (CTest scripts); `tests/driver_host/test_models/` (the fault test models, built only with `AVIS_BUILD_TEST_MODELS`) |
-| Tests | CTest: `system_determinism_synthetic`, `system_determinism_kitti360` (local only), `system_model_faults`, `system_debug_mode`, `system_world_lost`, `system_host_lost` |
+| Tests | CTest: `system_determinism_synthetic`, `system_determinism_kitti360` (local only), `system_model_faults`, `system_debug_mode`, `system_world_lost`, `system_host_lost`, `system_performance_synthetic`, `system_performance_kitti360` (local only) |
 | Prerequisites | [Task 12 Part B](12-workbench.md) (the coordinator, scene stream and run history, in `AVIS_WORKBENCH_SIMULATION`), [Task 15](15-scenario.md), [Task 18](18-world-builder.md) (the synthetic and the first KITTI-360 world), [Task 19](19-world.md), [Task 20](20-driver-host.md) |
 
 The stepper is the Workbench's side of the protocol without UI or rendering (13 §6): it binds a World and hosts, loads run files and steps them as fast as they go, for determinism tests and CI. With it, the cross-process tests of 13 §6 become CTest scripts: the same run twice, compared per process with `avis-hashdiff`; model faults; debug mode; lost processes. The task ends with the milestone-1 run in the Workbench, recorded as a checklist.
@@ -120,8 +120,42 @@ flowchart LR
 ## 21.5 Shared memory and performance
 02 §2.1, 02a §5.5, D-235, D-301.
 
-- [ ] With task 13.6's outcome: if shared memory is supported, run `system_determinism_synthetic` with `zenoh.shared_memory.enabled: true` on World and host and compare against the run without it — identical hashes (D-235); then decide the default in `data/world.yaml` and `data/driver_host.yaml` and record it.
-- [ ] Measure on the development machine (AMD RX 7800 XT, D-301), with the stepper at `max`: steps per second for the KITTI-360 run, the World's phase timings (actors, advance wait, compose, contacts, sensors, observe wait, publishing) and the host's, and the scene stream bytes per step. Record them; no target is set by the design for the step rate, so these are the baseline for later milestones.
+- [x] With task 13.6's outcome: if shared memory is supported, run `system_determinism_synthetic` with `zenoh.shared_memory.enabled: true` on World and host and compare against the run without it — identical hashes (D-235); then decide the default in `data/world.yaml` and `data/driver_host.yaml` and record it.
+  *As implemented:* `determinism.py --shared-memory` adds a fourth run, *shared_memory*, which CMake passes to `system_determinism_synthetic`. In it, every process has `zenoh.shared_memory.enabled: true`: the World, the host and the stepper (the Workbench's side). All three hash files are identical to the first run's, in Debug and Release. Each session with shared memory now logs, when it closes, what shared memory carried: buffers taken from its pool, buffers on the heap because the pool was full, and samples received in shared memory (`network::session::close`; the counters are the process's). The test checks those lines, so a run that silently fell back to copies fails. In the synthetic run the World took 362 sample buffers from its pool (none on the heap). The host received all 362 in shared memory, and the stepper its 61 lidar samples. **Decision: on.** `data/world.yaml`, `data/driver_host.yaml` and 01 §7's examples now have `enabled: true`. A missing key still means off, so a configuration without it never reserves the 256 MiB pool. The Workbench's `workbench.yaml` has no `zenoh` section and stays off, so it gets copies. The measurement below found no change in the step rate either way at milestone 1: a 1.5 MB lidar sample every fifth step costs little next to the stalls. The 13.6 spike's 40× lower latency for a 6 MB sample is for milestone 2's cameras. Zenoh's transport-level optimisation for heap payloads, which comes with the switch, keeps Zenoh's default: the runs with shared memory on include it, and were neither different nor slower.
+- [x] Measure on the development machine (AMD RX 7800 XT, D-301), with the stepper at `max`: steps per second for the KITTI-360 run, the World's phase timings (actors, advance wait, compose, contacts, sensors, observe wait, publishing) and the host's, and the scene stream bytes per step. Record them; no target is set by the design for the step rate, so these are the baseline for later milestones.
+  *As implemented:* the stepper's `--record-timings <file>` (`record_timings.h`) writes a CSV, `run,step,process,item,value`, for each committed step:
+  - the stepper's own items: `step_us`, from the step request's send to its commit; `stream_bytes.{source}` and `stream_messages.{source}`, the scene stream frames the step holds, headers included; `sample_bytes.{host}/{sensor}`, the observed lidar frames;
+  - every phase timing of the step result, for `world` and each host.
+
+  For this, the Workbench's `stream_message` and `committed_sample` gained `frame_size`. The stepper's last line now also gives the stepping time and the steps per second. `tests/system/performance.py` runs a scenario with shared memory on and off and writes each run's summary to `performance.txt`: mean, median, p95 and max over steps 1 onwards, with step 0 apart. It is registered as `system_performance_synthetic` and `system_performance_kitti360` (label `performance`; the KITTI-360 one is local and disabled in Debug). They measure and never fail on a number.
+
+  The baseline is the KITTI-360 run (`kitti360_lane_follower`, 6251 steps at 20 ms, HDL-64E roof lidar at 10 Hz, `ideal_objects`, GNSS/IMU), in Release, on the RX 7800 XT with driver 32.0.32029.2010 and Windows 11 build 26300. Three runs with shared memory on gave 108.7, 122.9 and 117.8 steps/s; two with it off gave 125.5 and 126.9. That is about 50 s for the drive, after a 12 s step 0. One run's figures, with shared memory on (ms per step, steps 1–6250: mean / median / p95 / max; step 0 apart):
+
+  | Process | Phase | Mean | Median | p95 | Max | Step 0 |
+  |---|---|---|---|---|---|---|
+  | World | loading (tiles) | 1.08 | 0.01 | 0.02 | 1295 | 10 909 |
+  | World | actors | 0.001 | 0.001 | 0.002 | 0.02 | 0.002 |
+  | World | advance (wait) | 1.10 | 0.31 | 8.2 | 37.8 | 0.70 |
+  | World | compose | 0.002 | 0.001 | 0.003 | 0.008 | 0.008 |
+  | World | contacts | 0.18 | 0.14 | 0.27 | 3.8 | 2.7 |
+  | World | sensors | 0.46 | 0.02 | 2.0 | 82.8 | 1149 |
+  | World | observe (wait) | 2.13 | 0.65 | 12.8 | 75.0 | 8.6 |
+  | World | publishing | 0.023 | 0.021 | 0.034 | 0.12 | 0.22 |
+  | Host | advance | 0.59 | 0.15 | 0.27 | 37.5 | 0.01 |
+  | Host | samples | 0.19 | 0.02 | 0.94 | 1.45 | 0.68 |
+  | Host | observe | 0.75 | 0.42 | 0.74 | 60.7 | 1.5 |
+  | Host | publishing | 0.011 | 0.011 | 0.016 | 0.08 | 0.03 |
+  | Stepper | request to commit | 6.33 | 1.55 | 17.2 | 1328 | 12 071 |
+
+  Scene stream per step: the World 0.77 KiB in 3.1 messages on average (1.6 KiB at most; 43 KiB at step 0), and the host 0.15 KiB in one message. Lidar: 1.46 MiB per sample. With shared memory off, the figures are within run-to-run noise of these.
+
+  What the numbers say, for later milestones:
+  - **The step rate is set by stalls, not by work.** The median step takes 1.5 ms, but 15–17 % of steps take over 10 ms, and they hold about two thirds of the time in steps. Their times cluster at 12–18 ms, about the Windows timer tick (15.6 ms). They show up in the World's waits for the host, which are far longer than the host's own phases (p95 8–13 ms against under 1 ms), so something on the way sleeps or waits on a timeout.
+  - **Tile loads stall the run.** Seven steps loaded tiles synchronously, taking 1.3 s at most and 6.6 s in all.
+  - **The stepper's own share is about 13 s of the 50 s.** That is the time between a commit and the next request, about 2 ms per step: applying the commit and decoding the lidar sample.
+  - On the synthetic run (601 steps, VLP-16), Release gives 190–260 steps/s, with the same 16 ms stalls.
+
+*As implemented — tests:* `system_determinism_synthetic` with its shared-memory run, `system_performance_synthetic` and `system_performance_kitti360`, in Debug and Release (the KITTI-360 ones in Release). In `AVIS_TESTS`: `--record-timings` on the command line, and a stepper run's timings file, with each step's time and each source's stream bytes and messages. The configuration tests now expect shared memory on in the checked-in `world.yaml` and `driver_host.yaml`.
 
 ## 21.6 The milestone-1 run in the Workbench
 00 §3, 04b §12 (R1–R3), 12 §11.

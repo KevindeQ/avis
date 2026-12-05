@@ -378,7 +378,8 @@ namespace avis::workbench::simulation
             {
                 continue; // a retry's duplicate of a sample taken already
             }
-            staged_sample staged{ .frame_hash = avis::simulation::content_hash(sample.frame.span()) };
+            staged_sample staged{ .frame_hash = avis::simulation::content_hash(sample.frame.span()),
+                                  .frame_size = sample.frame.span().size() };
             if (auto decoded = network::decode_message<world_host::lidar_points>(sample.frame.span()))
             {
                 if (decoded->second.header.sensor_id == lidar->sensor_id)
@@ -560,7 +561,8 @@ namespace avis::workbench::simulation
                         { .host = lidar.host,
                           .sensor = lidar.name,
                           .sequence = staged->first,
-                          .frame_hash = staged->second.frame_hash });
+                          .frame_hash = staged->second.frame_hash,
+                          .frame_size = staged->second.frame_size });
                 }
                 if (points->header.status != world_host::sample_status::ok &&
                     points->header.status != world_host::sample_status::degraded)

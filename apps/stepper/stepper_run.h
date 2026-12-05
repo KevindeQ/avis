@@ -17,6 +17,7 @@
 #include "simulation/lockstep_run.h"
 #include "stepper/command_line.h"
 #include "stepper/record_hashes.h"
+#include "stepper/record_timings.h"
 #include "stepper/stepper_configuration.h"
 
 #include "avis/network/session.h"
@@ -48,6 +49,7 @@ namespace avis::stepper
         std::uint64_t committed = 0; // steps committed
         std::optional<std::uint64_t> last_step; // the last committed step
         std::optional<simulation::marker> marker; // the marker it stopped at
+        std::chrono::nanoseconds stepping_time{ 0 }; // from the first step's send to the last commit
     };
 
     struct run_options
@@ -56,6 +58,7 @@ namespace avis::stepper
         std::optional<simulation::pause_set> until_marker;
         std::chrono::milliseconds unload_timeout{ 5000 };
         record_hashes* hashes = nullptr; // optional; outlives the call
+        record_timings* timings = nullptr; // optional; outlives the call
     };
 
     // One run with the bound processes in `settings`, on `session`

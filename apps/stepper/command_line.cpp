@@ -187,6 +187,15 @@ namespace avis::stepper
                 options.record_hashes = std::filesystem::path{ **value };
                 return true;
             }
+            if (auto value = take(L"--record-timings"))
+            {
+                if (!*value)
+                {
+                    return std::unexpected{ std::move(*value).error() };
+                }
+                options.record_timings = std::filesystem::path{ **value };
+                return true;
+            }
             if (auto value = take(L"--log-level"))
             {
                 if (!*value)
@@ -247,7 +256,7 @@ namespace avis::stepper
     {
         return "usage: avis_stepper --scenario <file> [--world <id>] [--host <scenario id>=<process id>]...\n"
                "                    [--steps N | --until-marker <kind>[,<kind>...]] [--connect <endpoint>]...\n"
-               "                    [--configuration stepper.yaml] [--record-hashes <file>]\n"
+               "                    [--configuration stepper.yaml] [--record-hashes <file>] [--record-timings <file>]\n"
                "                    [--log-level trace|debug|info|warn|error] [--help]\n"
                "\n"
                "Binds a World and the scenario's hosts, loads the run and steps it as fast as it goes.\n"
@@ -260,6 +269,7 @@ namespace avis::stepper
                "  --connect        a Zenoh endpoint to connect to, besides scouting (repeatable)\n"
                "  --configuration  the configuration file (default: stepper.yaml next to the executable)\n"
                "  --record-hashes  write per-step hashes of the step results, stream messages and samples to <file>\n"
+               "  --record-timings write per-step phase timings and stream and sample bytes to <file> (CSV)\n"
                "  --log-level      the level of every logger\n"
                "\n"
                "Exit codes: 0 at the end of data or the requested stop; 2 a command-line error; 3 a configuration or\n"

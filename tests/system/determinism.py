@@ -5,12 +5,15 @@ the same run several times with a World, a Driver Host and the stepper as proces
 the runs are on the same GPU and driver.
 
     determinism.py --bin <build>/bin --work <directory> --scenario <run file> --worlds-root <directory>…
-                   [--world-id <id>] [--variant] [--observe-delay-ms N] [--steps N]
+                   [--world-id <id>] [--variant] [--observe-delay-ms N] [--shared-memory] [--steps N]
 
 Runs, each in its own directory under --work (emptied first):
 - first, second: the World started first, then the host, then the stepper;
 - with --variant, reordered: the host started first, then the World, and the host sleeps --observe-delay-ms before each
-  observe (driver_host.yaml's testing.observe_delay, a test build's), so arrival order and timing differ.
+  observe (driver_host.yaml's testing.observe_delay, a test build's), so arrival order and timing differ;
+- with --shared-memory, shared_memory: every process with zenoh.shared_memory.enabled (02 §2.1, D-235), so the World's
+  sensor samples reach the host and the stepper (the Workbench's side) in shared memory. Each process must log that
+  shared memory carried them: the World buffers taken from its pool, the host and the stepper samples received.
 Each later run is compared with the first.
 
 Exit codes: 0 identical, 1 a difference or a failed run (with the processes' output), 77 skipped: the World refused the
@@ -20,6 +23,7 @@ load with gpu_unsupported, or --world-id is in none of the roots.
 from argparse import ArgumentParser
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import shutil
 import sys
 
@@ -37,6 +41,7 @@ class RunPlan:
     label: str
     host_first: bool
     observe_delay_ms: int
+    shared_memory: bool = False
 
 
 def make_parser() -> ArgumentParser:
@@ -48,6 +53,7 @@ def make_parser() -> ArgumentParser:
     parser.add_argument("--world-id", help="the world the run needs; the test is skipped when no root has it")
     parser.add_argument("--variant", action="store_true", help="also a run in the other order with a slow host")
     parser.add_argument("--observe-delay-ms", type=int, default=20, help="the slow host's sleep before observe")
+    parser.add_argument("--shared-memory", action="store_true", help="also a run with shared memory on World and host")
     parser.add_argument("--steps", type=int, help="stop after this many steps instead of at the end of data")
     return parser
 
@@ -66,6 +72,7 @@ def run_once(settings, binaries: system.Binaries, plan: RunPlan) -> Path:
         settings.worlds_root,
         listen=[world_endpoint],
         connect=[host_endpoint] if plan.host_first else [],
+        shared_memory=plan.shared_memory,
     )
     system.driver_host_configuration(
         directory,
@@ -73,8 +80,9 @@ def run_once(settings, binaries: system.Binaries, plan: RunPlan) -> Path:
         listen=[host_endpoint],
         connect=[] if plan.host_first else [world_endpoint],
         observe_delay_ms=plan.observe_delay_ms,
+        shared_memory=plan.shared_memory,
     )
-    system.stepper_configuration(directory, connect=[world_endpoint, host_endpoint])
+    system.stepper_configuration(directory, connect=[world_endpoint, host_endpoint], shared_memory=plan.shared_memory)
 
     world = system.Process(
         "world",
@@ -132,9 +140,43 @@ def run_once(settings, binaries: system.Binaries, plan: RunPlan) -> Path:
     for name in HASH_FILES:
         if not (directory / name).is_file():
             raise system.SystemTestError(f"run '{plan.label}': {name} wasn't written")
+    if plan.shared_memory:
+        check_shared_memory(plan, directory)
     summary = [line for line in result.output.splitlines() if "stepper: stopped after" in line]
     print(f"run '{plan.label}': {summary[-1].split('] ')[-1] if summary else 'done'}")
     return directory
+
+
+SHARED_MEMORY_LINE = re.compile(
+    r"shared memory: (\d+) buffer\(s\) taken from the pool, (\d+) on the heap \(the pool was full\), "
+    r"(\d+) sample\(s\) received in shared memory"
+)
+
+
+def check_shared_memory(plan: RunPlan, directory: Path) -> None:
+    """
+    The World and the host log what shared memory carried when their sessions close (network::session::close): the
+    World must have taken its samples' buffers from its pool, and the host and the stepper received them in shared memory
+    """
+    counts = {}
+    for name in ("world", "driver_host", "stepper"):
+        output = (directory / f"{name}.out").read_text(encoding="utf-8", errors="replace")
+        found = SHARED_MEMORY_LINE.findall(output)
+        if not found:
+            raise system.SystemTestError(
+                f"run '{plan.label}': {name} didn't log what shared memory carried\n"
+                + system.processes_report(directory, [name])
+            )
+        counts[name] = tuple(int(value) for value in found[-1])
+    world_allocated, world_fell_back, _ = counts["world"]
+    _, _, host_received = counts["driver_host"]
+    _, _, stepper_received = counts["stepper"]
+    print(
+        f"run '{plan.label}': the World took {world_allocated} buffer(s) from its pool ({world_fell_back} on the heap); "
+        f"received in shared memory: {host_received} by the host, {stepper_received} by the stepper"
+    )
+    if world_allocated == 0 or host_received == 0 or stepper_received == 0:
+        raise system.SystemTestError(f"run '{plan.label}': shared memory wasn't used")
 
 
 def gpu_line(directory: Path) -> str:
@@ -187,6 +229,8 @@ def run(arguments: list[str]) -> None:
     plans = [RunPlan("first", False, 0), RunPlan("second", False, 0)]
     if settings.variant:
         plans.append(RunPlan("reordered", True, settings.observe_delay_ms))
+    if settings.shared_memory:
+        plans.append(RunPlan("shared_memory", False, 0, shared_memory=True))
     directories = [run_once(settings, binaries, plan) for plan in plans]
 
     print(f"GPU: {gpu_line(directories[0])}")

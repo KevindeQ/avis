@@ -111,7 +111,9 @@ Sensor samples ([02a §5](02a-world-host-protocol.md#5-sensor-samples)) and tile
 | Copies after the publisher writes the payload | none: the subscriber reads the mapped buffer in place | the payload goes through the socket, and the subscriber reassembles it |
 | Receiver CPU for 100 samples | ≤ 16 ms (the timer's resolution) | 330–590 ms |
 
-The switch stays `false` in `world.yaml` and `driver_host.yaml` until the World and the Driver Host run end to end (task 21). The measurement is the hidden test `[.shared_memory_benchmark]` in `tests/network/test_network_shared_memory.cpp`.
+The switch stayed `false` in `world.yaml` and `driver_host.yaml` until the World and the Driver Host ran end to end (task 21.5 switched it on). The measurement is the hidden test `[.shared_memory_benchmark]` in `tests/network/test_network_shared_memory.cpp`.
+
+> **As implemented** (task 21.5): shared memory is **on** in the deployed `world.yaml` and `driver_host.yaml`; a missing key still means off. `system_determinism_synthetic` has a run with it on in the World, the host and the stepper, and every process's hashes are identical to the run without it (D-235). Each session with shared memory logs, when it closes, the buffers it took from its pool, those that went on the heap because the pool was full, and the samples it received in shared memory. In that run the World's 362 samples all went through its pool, the host received them all in shared memory and the stepper its 61 lidar samples. At milestone 1 it doesn't change the step rate: the KITTI-360 run gives about 120 steps/s either way (task 21.5's baseline), since a 1.5 MB lidar sample every fifth step costs little next to the step's stalls. Zenoh's transport-level optimisation for heap payloads keeps Zenoh's default.
 
 > **As implemented** (task 21.3): a subscriber asks whether a sample arrived in shared memory (for the process-wide counters) only when its session has shared memory enabled. zenoh-c logs an error for every payload it's asked about that isn't in shared memory, and a session without it never receives one.
 

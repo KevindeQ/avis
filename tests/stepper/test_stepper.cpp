@@ -10,6 +10,7 @@
 #include "simulation/zenoh_endpoints.h"
 #include "stepper/command_line.h"
 #include "stepper/record_hashes.h"
+#include "stepper/record_timings.h"
 #include "stepper/stepper_configuration.h"
 #include "stepper/stepper_run.h"
 
@@ -25,6 +26,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -194,6 +196,7 @@ TEST_CASE("stepper: the command line", "[stepper][unit]")
               L"ci.yaml",
               L"--record-hashes",
               L"out.tsv",
+              L"--record-timings=timings.csv",
               L"--log-level",
               L"debug" });
         REQUIRE(options);
@@ -203,6 +206,7 @@ TEST_CASE("stepper: the command line", "[stepper][unit]")
         CHECK(options->connect == std::vector<std::string>{ "tcp/10.0.0.2:7447", "tcp/10.0.0.3:7447" });
         CHECK(options->configuration == std::filesystem::path{ "ci.yaml" });
         CHECK(options->record_hashes == std::filesystem::path{ "out.tsv" });
+        CHECK(options->record_timings == std::filesystem::path{ "timings.csv" });
         CHECK(options->level == avis::log_level::debug);
     }
 
@@ -222,6 +226,7 @@ TEST_CASE("stepper: the command line", "[stepper][unit]")
         REQUIRE(options);
         CHECK(options->help);
         CHECK(stepper::usage().find("--record-hashes") != std::string_view::npos);
+        CHECK(stepper::usage().find("--record-timings") != std::string_view::npos);
     }
 
     SECTION("errors")
@@ -325,16 +330,22 @@ TEST_CASE_METHOD(
         CHECK(lines[step * 5 + 4].sequence == step);
     }
 
-    // A second run of the same scripts hashes the same
+    // A second run of the same scripts hashes the same; it records its timings too
+    const std::filesystem::path timings_path = directory.path() / "timings.csv";
     {
         const std::filesystem::path again = directory.path() / "again.tsv";
         auto hashes = stepper::record_hashes::create(again);
         REQUIRE(hashes);
+        auto timings = stepper::record_timings::create(timings_path);
+        REQUIRE(timings);
         const stepper::run_outcome outcome = stepper::run_steps(
-            bench.session(), bench.settings(), { .steps = 10, .unload_timeout = 2000ms, .hashes = hashes->get() });
+            bench.session(),
+            bench.settings(),
+            { .steps = 10, .unload_timeout = 2000ms, .hashes = hashes->get(), .timings = timings->get() });
         INFO(outcome.message);
         CHECK(outcome.code == stepper::exit_code::ok);
         CHECK(outcome.committed == 10);
+        CHECK(outcome.stepping_time > std::chrono::nanoseconds{ 0 });
         const std::vector<hash_line> second = read_hash_lines(again);
         REQUIRE(second.size() == 50);
         for (std::size_t index = 0; index < second.size(); ++index)
@@ -343,6 +354,34 @@ TEST_CASE_METHOD(
             CHECK(second[index].name == lines[index].name);
             CHECK(second[index].hash == lines[index].hash);
         }
+    }
+
+    // Per step: the step's time, then each source's stream bytes and messages (two each, header included)
+    std::ifstream timings_file{ timings_path };
+    std::string line;
+    REQUIRE(std::getline(timings_file, line));
+    CHECK(line == "run,step,process,item,value");
+    std::map<std::uint64_t, std::map<std::string, std::uint64_t>> values;
+    while (std::getline(timings_file, line))
+    {
+        std::vector<std::string> fields;
+        for (const auto field : std::views::split(line, ','))
+        {
+            fields.emplace_back(field.begin(), field.end());
+        }
+        REQUIRE(fields.size() == 5);
+        CHECK(fields[0] == "1");
+        values[std::stoull(fields[1])][fields[2] + " " + fields[3]] = std::stoull(fields[4]);
+    }
+    REQUIRE(values.size() == 10);
+    for (const auto& [step, items] : values)
+    {
+        INFO("step " << step);
+        CHECK(items.contains("stepper step_us"));
+        CHECK(items.at("stepper stream_messages.world") == 2);
+        CHECK(items.at("stepper stream_messages.host-a") == 2);
+        CHECK(items.at("stepper stream_bytes.world") > 2 * 24);
+        CHECK(items.at("stepper stream_bytes.host-a") > 2 * 24);
     }
 }
 

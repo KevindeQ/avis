@@ -274,7 +274,7 @@ zenoh:
       enabled: true                         # answer scouting requests
       autoconnect: []                       # never initiate; the Workbench scouts and connects
   shared_memory:
-    enabled: false                          # 02 §2.1; on once the World and the hosts run end to end (task 21)
+    enabled: true                           # 02 §2.1: samples to local peers without a copy; remote ones as usual
     provider_size: 256MiB                   # the shared-memory pool; a full pool falls back to the heap
 lockstep:
   host_communication_timeout: 5s
@@ -303,7 +303,7 @@ host_id: host-a
 zenoh:
   mode: peer
   scouting: { multicast: { enabled: true, autoconnect: [] } }
-  shared_memory: { enabled: false }
+  shared_memory: { enabled: true }
 runtime:
   io_threads: 1
   parallel_workers: 0

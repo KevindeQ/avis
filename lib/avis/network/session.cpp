@@ -646,6 +646,18 @@ namespace avis::network
             undeclare();
         }
 
+        // What shared memory carried, so a run can tell it was used (task 21.5); the counters are the process's
+        if (state_->shared_memory)
+        {
+            const detail::shared_memory_counters& counters = detail::shared_memory_statistics();
+            log::get("network")->info(
+                "shared memory: {} buffer(s) taken from the pool, {} on the heap (the pool was full), {} sample(s) "
+                "received in shared memory",
+                counters.allocated.load(std::memory_order_relaxed),
+                counters.fell_back.load(std::memory_order_relaxed),
+                counters.received.load(std::memory_order_relaxed));
+        }
+
         const detail::zenoh_error_capture capture;
         zenoh::ZResult status = Z_OK;
         state_->session.close(zenoh::Session::SessionCloseOptions::create_default(), &status);

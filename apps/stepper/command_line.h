@@ -5,7 +5,7 @@
 //
 //     avis_stepper --scenario <file> [--world <id>] [--host <scenario id>=<process id>]...
 //                  [--steps N | --until-marker <kind>[,<kind>...]] [--connect <endpoint>]...
-//                  [--configuration stepper.yaml] [--record-hashes <file>]
+//                  [--configuration stepper.yaml] [--record-hashes <file>] [--record-timings <file>]
 //                  [--log-level trace|debug|info|warn|error] [--help]
 //
 // "--option <value>" and "--option=<value>" are both accepted. --host and --connect add up; for the other options the
@@ -36,6 +36,7 @@ namespace avis::stepper
         std::vector<std::string> connect; // --connect: Zenoh endpoints, added to the configuration's
         std::optional<std::filesystem::path> configuration; // --configuration
         std::optional<std::filesystem::path> record_hashes; // --record-hashes
+        std::optional<std::filesystem::path> record_timings; // --record-timings
         std::optional<log_level> level; // --log-level
         bool help = false; // --help, -h, /?
     };
