@@ -32,3 +32,9 @@ class PackFormatError(RuntimeError):
     """
     Raised when a pack file, a blob file, a payload or a sequence pack's manifest doesn't follow its format
     """
+
+
+class HashFileError(RuntimeError):
+    """
+    Raised when a --record-hashes file can't be read, or two runs' hash files can't be paired
+    """

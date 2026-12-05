@@ -148,6 +148,8 @@ There are no per-application switches: the Workbench, World, Driver Host and ste
 | `avis-pack-inspect` | `tools/world-builder` (second entry point; data-trace can't depend on the world builder's readers) | Print a pack's or world asset pack's manifest, verify hashes, dump records, export a frame or tile to PNG/PLY/glTF for checking. *As implemented (task 18.10), for world asset packs:* the manifest's summary, per-tile quality, every tile file's hash against the index, files outside the index, faces per class and `filled` faces, actors and routes; `--export z/x/y [--lod L] --output file.ply\|.glb` writes one tile. Exit 1 when a check fails. Sequence packs aren't inspected yet. |
 | `avis-hashdiff` | `tools/avis-hashdiff` | Compare two `--record-hashes` outputs and report the first diverging step (determinism checks) |
 
+> **As implemented** (task 21.2): `avis-hashdiff` is a second entry point of `data-trace` (`tools/data-trace/src/data_trace/hashdiff/`, `uv run avis-hashdiff <run-a> <run-b> [--camera-and-lidar compare|ignore]`), not a project of its own. A run is a hash file or a directory of them, paired by file name; per process it reports `identical` or the first differing line (item, both hashes, the item's kind), noting when it's a sample, which is comparable only on the same GPU and driver. Exit 0 identical, 1 different, 2 an error.
+
 Tools follow the existing `data-trace` layout (`pyproject.toml`, `src/<package>`, `tests/`, `uv_build` backend) and use `pytest`. They're not embedded in the applications (idea.md: no scripting role).
 
 ## 6. Testing strategy

@@ -15,6 +15,7 @@ dependencies = [
 
 [project.scripts]
 dt = "data_trace.main_cli:main"
+avis-hashdiff = "data_trace.hashdiff.main:main"
 
 [dependency-groups]
 dev = [
