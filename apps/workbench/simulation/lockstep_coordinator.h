@@ -150,7 +150,9 @@ namespace avis::workbench::simulation
         // step again is the retry (see above).
         result<void> step(const network::protocol::world::step_request& request, clock::time_point now);
 
-        // Unloads the World and every host; what's in flight is forgotten. unload_finished follows.
+        // Unloads the World and every host; what's in flight is forgotten. unload_finished follows. A peer lost while
+        // it unloads after a failed step (a lost World's step query fails at the moment its token goes) is reported as
+        // that step's step_failed, which a fault's report replaces.
         void unload(clock::time_point now);
 
         // Sends `layers` to host `host` (02 §5.9, allowed in every bound state; it takes effect from the host's next
@@ -304,6 +306,7 @@ namespace avis::workbench::simulation
         std::uint64_t step_count_ = 0;
         std::optional<flight> flight_;
         std::size_t unloads_pending_ = 0;
+        std::optional<std::uint64_t> unloading_failed_step_; // the failed step in flight when the unload started
         std::vector<std::string> unload_problems_;
 
         mutable std::mutex mutex_;

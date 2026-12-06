@@ -647,6 +647,10 @@ namespace avis::driver_host
             {
                 return;
             }
+            if (has_run())
+            {
+                log->info("unloading the run, as asked");
+            }
             unload_run([this, query = std::move(query)]() mutable
                        { answer(query, control::unload_reply{}); }); // with nothing loaded, an ok no-op
         }

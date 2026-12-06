@@ -300,7 +300,10 @@ namespace avis::workbench::simulation
 
     void lockstep_coordinator::unload(const clock::time_point now)
     {
+        const std::optional<std::uint64_t> failed_step =
+            flight_ && flight_->failed ? std::optional{ flight_->request.step_index } : std::nullopt;
         restart(now);
+        unloading_failed_step_ = failed_step;
         phase_ = run_phase::unloading;
         unload_problems_.clear();
         unloads_pending_ = 1 + hosts_.size();
@@ -322,6 +325,7 @@ namespace avis::workbench::simulation
     {
         ++generation_;
         flight_.reset();
+        unloading_failed_step_.reset();
         run_.reset();
         world_reply_.reset();
         host_replies_.assign(hosts_.size(), std::nullopt);
@@ -805,6 +809,17 @@ namespace avis::workbench::simulation
         case run_phase::ready:
         case run_phase::stepping:
             fail_step(failure, peer.id, message, events);
+            break;
+        case run_phase::unloading:
+            log::get(logger_name)->warn("lockstep: {}", message);
+            if (unloading_failed_step_)
+            {
+                events.emplace_back(step_failed{ .step = unloading_failed_step_,
+                                                 .failure = failure,
+                                                 .process = peer.id,
+                                                 .message = message });
+                unloading_failed_step_.reset();
+            }
             break;
         default:
             log::get(logger_name)->warn("lockstep: {}", message);

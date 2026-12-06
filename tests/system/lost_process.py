@@ -96,12 +96,12 @@ def run(arguments: list[str]) -> None:
         if settings.lost == "world":
             if "world_lost" not in output:
                 problems.append("the stepper didn't report world_lost")
-            # The host notices the World's token go
+            # The host notices the World's token go, or the stepper's unload, after the failed step, comes first
             deadline = time.monotonic() + 30.0
             host_text = ""
             while time.monotonic() < deadline:
                 host_text, _ = system.new_output(rig.host.output_path, host_offset)
-                if "the World is gone: unloading the run" in host_text:
+                if any(line in host_text for line in ("the World is gone: unloading the run", "unloading the run, as asked")):
                     break
                 time.sleep(0.1)
             else:

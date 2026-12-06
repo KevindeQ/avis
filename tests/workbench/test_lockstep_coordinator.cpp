@@ -987,6 +987,10 @@ namespace
 
         any_sender_of<world::unload_reply> unload() override
         {
+            if (unload_unanswered)
+            {
+                return stdexec::just_stopped();
+            }
             return stdexec::just(world::unload_reply{});
         }
 
@@ -998,6 +1002,7 @@ namespace
         int loads = 0;
         int steps = 0;
         bool silent = false;
+        bool unload_unanswered = false; // the unload stays in flight
         std::uint64_t index_offset = 0;
         std::string missing_host;
         std::optional<avis::error> step_error;
@@ -1191,6 +1196,32 @@ TEST_CASE("lockstep: the coordinator's rules with scripted endpoints", "[workben
             REQUIRE(coordinator.step(step_request(0), t0)); // the retry
             CHECK(first_of<step_completed>(coordinator.update(t0)));
             CHECK(the_world->steps == 2);
+        }
+
+        SECTION("a World lost while it unloads after a failed step is reported for that step")
+        {
+            the_world->step_error =
+                avis::network::make_error(avis::network::network_error_kind::no_reply, "no queryable");
+            the_world->unload_unanswered = true;
+            REQUIRE(coordinator.step(step_request(3), t0));
+            REQUIRE(first_of<step_failed>(coordinator.update(t0)));
+            coordinator.unload(t0); // as the stepper does after a failure
+            coordinator.report_world_liveliness(false);
+            const auto lost = first_of<step_failed>(coordinator.update(t0));
+            REQUIRE(lost);
+            CHECK(lost->failure == lockstep_failure::world_lost);
+            CHECK(lost->step == 3u);
+            CHECK(lost->process == "world-0");
+        }
+
+        SECTION("a World lost while it unloads after a completed step isn't a failure")
+        {
+            the_world->unload_unanswered = true;
+            REQUIRE(coordinator.step(step_request(0), t0));
+            REQUIRE(first_of<step_completed>(coordinator.update(t0)));
+            coordinator.unload(t0);
+            coordinator.report_world_liveliness(false);
+            CHECK_FALSE(first_of<step_failed>(coordinator.update(t0)));
         }
 
         SECTION("silence: due after the communication timeout")
