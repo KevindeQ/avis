@@ -30,14 +30,16 @@ namespace avis::driver_host::model_library
     {
         state_.time_ns += delta_time_ns;
         state_.discontinuity = false;
-        const double wanted =
-            std::clamp(command.acceleration, -parameters_.maximum_deceleration, parameters_.maximum_acceleration);
+        const double direction = command.reverse_gear ? -1.0 : 1.0; // of travel, in the gear
+        const double wanted = direction * std::clamp(direction * command.acceleration,
+                                                     -parameters_.maximum_deceleration,
+                                                     parameters_.maximum_acceleration);
         const double steering_target =
             std::clamp(command.steering_angle, -parameters_.maximum_steering_angle, parameters_.maximum_steering_angle);
         const Eigen::Vector3d forward = state_.pose.orientation * Eigen::Vector3d::UnitX();
         const double level = forward.head<2>().norm(); // how much of a distance along the vehicle is horizontal
 
-        double speed = parameters_.reverse ? state_.speed : std::max(state_.speed, 0.0);
+        double speed = parameters_.reverse ? state_.speed : direction * std::max(direction * state_.speed, 0.0);
         double steering = state_.steering_angle;
         double acceleration = 0.0;
         Eigen::Vector3d& position = state_.pose.position;
@@ -56,7 +58,7 @@ namespace avis::driver_host::model_library
             // Braking ends at standstill
             double distance = speed * seconds + 0.5 * wanted * seconds * seconds;
             acceleration = wanted;
-            if (!parameters_.reverse && speed + wanted * seconds < 0.0)
+            if (!parameters_.reverse && direction * (speed + wanted * seconds) < 0.0)
             {
                 distance = -0.5 * speed * speed / wanted;
                 acceleration = 0.0;

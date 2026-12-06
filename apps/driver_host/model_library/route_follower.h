@@ -12,6 +12,8 @@
 #include <Eigen/Core>
 
 #include <cstddef>
+#include <limits>
+#include <numbers>
 #include <optional>
 #include <span>
 #include <vector>
@@ -28,6 +30,15 @@ namespace avis::driver_host::model_library
         double distance = 0.0; // m, horizontally, to the point
     };
 
+    // Where project() looks: the arc lengths between `from` and `to` (a leg, between two cusps), and whether the
+    // vehicle drives it backwards (it prefers the segments that point against its heading then)
+    struct projection_window
+    {
+        double from = -std::numeric_limits<double>::infinity();
+        double to = std::numeric_limits<double>::infinity();
+        bool backwards = false;
+    };
+
     class route_follower
     {
     public:
@@ -39,10 +50,16 @@ namespace avis::driver_host::model_library
         // are apart horizontally. A point above or at its predecessor is dropped.
         static result<route_follower> create(std::span<const Eigen::Vector3d> points);
 
-        // The vehicle's projection, measured horizontally: the nearest among the segments within 90° of its heading,
-        // and among all where there's none. The first one searches the whole route, each following one near the one
-        // before it. The lowest arc length wins at equal distance.
-        route_projection project(const model::pose& vehicle);
+        // The vehicle's projection, measured horizontally: the nearest among the segments within 90° of its heading
+        // (of its back, driving backwards), and among all where there's none. The first one searches the whole route,
+        // each following one near the one before it, and all within the window. The lowest arc length wins at equal
+        // distance.
+        route_projection project(const model::pose& vehicle, const projection_window& window = {});
+
+        // Where the route turns back on itself, by more than `least_turn` between a segment and the next: the arc
+        // lengths of those points, in order. A recorded drive has them where the car reversed, as at a three-point
+        // turn; they split the route into legs that are driven forwards and backwards in turn.
+        std::vector<double> cusps(double least_turn = 2.0 * std::numbers::pi / 3.0) const;
 
         // Searches the whole route again, after a jump
         void reset() noexcept

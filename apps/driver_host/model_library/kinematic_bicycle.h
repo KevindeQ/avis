@@ -38,7 +38,10 @@ namespace avis::driver_host::model_library
     struct bicycle_command
     {
         double steering_angle = 0.0; // rad, the road-wheel angle to steer to, left positive
-        double acceleration = 0.0; // m/s²
+        double acceleration = 0.0; // m/s², along the vehicle's x axis
+        // The reverse gear: without `reverse`, the speed stays at or below standstill, and a positive acceleration
+        // brakes it to standstill; in the forward gear it stays at or above
+        bool reverse_gear = false;
     };
 
     class kinematic_bicycle
@@ -60,7 +63,8 @@ namespace avis::driver_host::model_library
         void reset(const model::vehicle_state& state) noexcept;
 
         // Moves over the interval: the steering goes to the command's angle at its rate, the speed changes by the
-        // acceleration and stops at standstill (without `reverse`), and the vehicle keeps its tilt
+        // acceleration and stops at standstill (without `reverse`, from either side as the gear has it), and the
+        // vehicle keeps its tilt
         void move(const bicycle_command& command, std::int64_t delta_time_ns) noexcept;
 
         // Where the wheels touch the ground: to ask `ground` about

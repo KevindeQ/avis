@@ -179,6 +179,17 @@ TEST_CASE("a bicycle brakes to standstill", "[driver_host][unit]")
     CHECK_THAT(abrupt.state().pose.position.x(), WithinAbs(0.125, 1e-9));
     CHECK(abrupt.state().speed == 0.0);
 
+    // In the reverse gear: backwards from standstill, and braked to it from behind
+    kinematic_bicycle backing = bicycle_at(pose_at(0.0, 0.0), 0.0, 0.0, parameters);
+    backing.move({ .acceleration = -2.0, .reverse_gear = true }, 1'000'000'000);
+    CHECK_THAT(backing.state().speed, WithinAbs(-2.0, 1e-12));
+    CHECK_THAT(backing.state().pose.position.x(), WithinAbs(-1.0, 1e-9));
+    backing.move({ .acceleration = 4.0, .reverse_gear = true }, 1'000'000'000);
+    CHECK(backing.state().speed == 0.0);
+    CHECK_THAT(backing.state().pose.position.x(), WithinAbs(-1.5, 1e-9));
+    backing.move({ .acceleration = 4.0, .reverse_gear = true }, 1'000'000'000);
+    CHECK(backing.state().speed == 0.0); // it doesn't go forwards in the reverse gear
+
     parameters.reverse = true;
     kinematic_bicycle back = bicycle_at(pose_at(0.0, 0.0), 1.0, 0.0, parameters);
     back.move({ .acceleration = -4.0 }, 1'000'000'000);
@@ -367,6 +378,43 @@ TEST_CASE("a route needs finite points that are apart", "[driver_host][unit]")
     CHECK_FALSE(route_follower::create(points{ { 1.0, 1.0, 0.0 }, { 1.0, 1.0, 5.0 } }));
     CHECK_FALSE(
         route_follower::create(points{ { 1.0, 1.0, 0.0 }, { std::numeric_limits<double>::quiet_NaN(), 1.0, 5.0 } }));
+}
+
+TEST_CASE("a route's cusps split it into legs, and a projection stays within one", "[driver_host][unit]")
+{
+    // 30 m east, 10 m back west on the same line, and 20 m east again: a turn of 180° at x = 30 and at x = 20
+    std::vector<Eigen::Vector3d> points;
+    for (int x = 0; x <= 30; x += 2)
+    {
+        points.emplace_back(x, 0.0, 0.0);
+    }
+    for (int x = 28; x >= 20; x -= 2)
+    {
+        points.emplace_back(x, 0.0, 0.0);
+    }
+    for (int x = 22; x <= 40; x += 2)
+    {
+        points.emplace_back(x, 0.0, 0.0);
+    }
+    auto created = route_follower::create(points);
+    REQUIRE(created);
+    route_follower& route = *created;
+    REQUIRE(route.cusps() == std::vector<double>{ 30.0, 40.0 });
+    CHECK(route.cusps(pi).empty()); // no turn is more than 180°
+
+    // The same place on each leg, with the vehicle facing east all along
+    const model::pose here = pose_at(25.0, 0.5, 0.0);
+    CHECK_THAT(route.project(here, { .from = 0.0, .to = 30.0 }).arc_length, WithinAbs(25.0, 1e-9));
+    route.reset();
+    const route_projection backwards = route.project(here, { .from = 30.0, .to = 40.0, .backwards = true });
+    CHECK_THAT(backwards.arc_length, WithinAbs(35.0, 1e-9));
+    CHECK_THAT(backwards.lateral, WithinAbs(-0.5, 1e-9)); // to the right of the westward leg
+    route.reset();
+    CHECK_THAT(route.project(here, { .from = 40.0 }).arc_length, WithinAbs(45.0, 1e-9));
+
+    // Beyond a leg's end, its projection stays at the end
+    route.reset();
+    CHECK_THAT(route.project(pose_at(33.0, 0.0, 0.0), { .from = 0.0, .to = 30.0 }).arc_length, WithinAbs(30.0, 1e-9));
 }
 
 TEST_CASE("a route's projection stays on its leg near a U-turn", "[driver_host][unit]")

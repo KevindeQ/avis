@@ -16,11 +16,13 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -32,6 +34,7 @@ using namespace avis::driver_host;
 using namespace avis::driver_host::model_testing;
 using Catch::Approx;
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::WithinAbs;
 
 namespace
 {
@@ -290,19 +293,117 @@ TEST_CASE("The lane follower drives past what isn't in its way", "[driver_host][
     CHECK(bench.output().events.events().empty());
 }
 
-TEST_CASE("The lane follower's corridor is its half-width plus corridor_margin", "[driver_host][unit]")
+TEST_CASE("The lane follower passes an object in its corridor's margin slowly", "[driver_host][unit]")
 {
     fake_world world = make_flat_world();
-    world.add_object(car_at(60.0, -2.1)); // parked, its near edge 1.2 m right of the route
-    const auto bumper_with = [&](std::string parameters)
+    world.add_object(car_at(60.0, -1.9)); // parked, its near edge 1.0 m right of the route, 0.12 m from the car's side
+    // The slowest while beside it, and where it gets to
+    const auto pass_with = [&](std::string parameters)
     {
         model_bench bench{ info_of("example_lane_follower"), world, at_start(world, std::move(parameters)) };
-        run(bench, *world.find_route("recorded_drive"), 40.0);
-        return bench.state().pose.position.x() + front;
+        REQUIRE(bench.load().has_value());
+        double slowest = std::numeric_limits<double>::infinity();
+        for (int step = 0; step < 2000 && bench.state().pose.position.x() < 140.0; ++step)
+        {
+            REQUIRE(bench.step().has_value());
+            const double x = bench.state().pose.position.x();
+            if (x + front > 58.0 && x - 0.7 < 62.0)
+            {
+                slowest = std::min(slowest, bench.state().speed);
+            }
+        }
+        return std::pair{ slowest, bench.state().pose.position.x() };
     };
 
-    CHECK(bumper_with("") > 149.0); // 0.88 + 0.2 = 1.08 m
-    CHECK(bumper_with("corridor_margin: 0.4\n") < 57.1); // 1.28 m: it's in the way
+    const auto [slow, past] = pass_with(""); // 0.88 + 0.2 = 1.08 m: within the margin
+    CHECK(slow < 2.2);
+    CHECK(slow > 1.0);
+    CHECK(past >= 140.0);
+    const auto [fast, past_too] = pass_with("corridor_margin: 0.1\n"); // 0.98 m: outside
+    CHECK(fast > 7.0);
+    CHECK(past_too >= 140.0);
+    CHECK(pass_with("corridor_margin: 0.4\n").first < 2.2); // within it as well, not in the way
+}
+
+TEST_CASE("The lane follower reverses along a leg of its route between two cusps", "[driver_host][unit]")
+{
+    // 30 m east, 10 m back west on the same line, then forwards to the north, on a quarter circle of 3 m radius at
+    // first: tighter than the car can turn (3.8 m), so it steers standing to its full lock at the second cusp
+    fake_world world = make_flat_world();
+    model::route route{ .name = "recorded_drive" };
+    for (int x = 0; x <= 30; x += 2)
+    {
+        route.points.emplace_back(x, 0.0, 0.0);
+    }
+    for (int x = 28; x >= 20; x -= 2)
+    {
+        route.points.emplace_back(x, 0.0, 0.0);
+    }
+    for (int i = 1; i <= 6; ++i)
+    {
+        const double angle = std::numbers::pi / 12.0 * i;
+        route.points.emplace_back(20.0 + 3.0 * std::sin(angle), 3.0 - 3.0 * std::cos(angle), 0.0);
+    }
+    for (int y = 5; y <= 21; y += 2)
+    {
+        route.points.emplace_back(23.0, y, 0.0);
+    }
+    const Eigen::Vector3d end = route.points.back();
+    route.length = 60.0;
+    route.poses = { { .time_ns = 0, .pose = { .position = route.points[0] } }, // at 8 m/s
+                    { .time_ns = 250'000'000, .pose = { .position = route.points[1] } } };
+    world.add_route(route);
+    model_bench bench{ info_of("example_lane_follower"), world, at_start(world) };
+    REQUIRE(bench.load().has_value());
+
+    double farthest_east = 0.0; // before it reverses
+    double farthest_west = 1e9; // while it does
+    double fastest_back = 0.0;
+    double farthest_aside = 0.0; // until it drives off north
+    bool reversed = false;
+    bool north = false;
+    for (int step = 0; step < 3000; ++step) // 60 s
+    {
+        REQUIRE(bench.step().has_value());
+        const model::vehicle_state& state = bench.state();
+        if (state.speed < -0.01)
+        {
+            reversed = true;
+            fastest_back = std::min(fastest_back, state.speed);
+        }
+        north = north || (reversed && state.speed > 0.01);
+        if (!north)
+        {
+            farthest_aside = std::max(farthest_aside, std::abs(state.pose.position.y()));
+            farthest_aside = std::max(farthest_aside, std::abs(heading_of(state.pose))); // it never turns round
+        }
+        if (!reversed)
+        {
+            farthest_east = std::max(farthest_east, state.pose.position.x());
+        }
+        else if (!north)
+        {
+            farthest_west = std::min(farthest_west, state.pose.position.x());
+        }
+        else
+        {
+            CHECK(std::abs(state.steering_angle) > 0.55); // off at full lock, from standstill
+            break;
+        }
+    }
+    REQUIRE(north);
+    for (int step = 0; step < 2000 && std::abs(bench.state().speed) >= 1e-3; ++step)
+    {
+        REQUIRE(bench.step().has_value());
+    }
+    CHECK(reversed);
+    CHECK_THAT(farthest_east, WithinAbs(30.0, 1.0)); // it stops at the first cusp
+    CHECK_THAT(farthest_west, WithinAbs(20.0, 1.0)); // and at the second
+    CHECK(fastest_back > -2.3); // the PID overshoots a little
+    CHECK(farthest_aside < 0.05);
+    CHECK((bench.state().pose.position - end).head<2>().norm() < 1.0); // the route's end
+    CHECK(std::abs(bench.state().speed) < 1e-3);
+    CHECK(bench.output().events.events().empty());
 }
 
 TEST_CASE("The lane follower follows a slower car, and goes on once it's gone", "[driver_host][unit]")
@@ -367,7 +468,8 @@ TEST_CASE("The lane follower shows what it does", "[driver_host][unit]")
     CHECK(belief.drawings("planner/corridor").size() == 2);
     const auto lookahead = belief.drawings("planner/lookahead");
     REQUIRE(lookahead.size() == 2);
-    CHECK((lookahead[0].points[1] - bench.state().pose.position).head<2>().norm() == Approx(6.0).margin(0.1));
+    const double expected = std::clamp(0.75 * bench.state().speed, 2.5, 6.0); // braking for the car, it looks less far
+    CHECK((lookahead[0].points[1] - bench.state().pose.position).head<2>().norm() == Approx(expected).margin(0.1));
     const auto candidates = belief.drawings("planner/candidates");
     REQUIRE(candidates.size() == 17);
     CHECK(std::ranges::count(candidates, 4.0f, [](const recorded_drawing& one) { return one.style.size; }) == 1);

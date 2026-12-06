@@ -44,7 +44,7 @@ namespace avis::driver_host::model_library
         return follower;
     }
 
-    route_projection route_follower::project(const model::pose& vehicle)
+    route_projection route_follower::project(const model::pose& vehicle, const projection_window& window)
     {
         std::size_t first = 0;
         std::size_t end = points_.size() - 1;
@@ -53,8 +53,20 @@ namespace avis::driver_host::model_library
             first = segment_at(*last_ - search_back);
             end = segment_at(*last_ + search_ahead) + 1;
         }
+        // Within the window: the segments from the one at its start to the last that starts before its end
+        const std::size_t window_first = segment_at(window.from);
+        const auto window_end = static_cast<std::size_t>(
+            std::max<std::ptrdiff_t>(std::ranges::lower_bound(arc_lengths_, window.to) - arc_lengths_.begin(), 1));
+        first = std::max(first, window_first);
+        end = std::min(end, window_end);
+        if (first >= end)
+        {
+            first = window_first; // the last projection was elsewhere
+            end = std::max(window_end, first + 1);
+        }
         const Eigen::Vector2d position = vehicle.position.head<2>();
-        const Eigen::Vector2d forward = (vehicle.orientation * Eigen::Vector3d::UnitX()).head<2>();
+        const Eigen::Vector2d forward =
+            (window.backwards ? -1.0 : 1.0) * (vehicle.orientation * Eigen::Vector3d::UnitX()).head<2>();
 
         route_projection best;
         bool best_aligned = false;
@@ -86,6 +98,23 @@ namespace avis::driver_host::model_library
         }
         last_ = best.arc_length;
         return best;
+    }
+
+    std::vector<double> route_follower::cusps(const double least_turn) const
+    {
+        std::vector<double> found;
+        for (std::size_t i = 1; i + 1 < points_.size(); ++i)
+        {
+            const Eigen::Vector2d before = (points_[i] - points_[i - 1]).head<2>();
+            const Eigen::Vector2d after = (points_[i + 1] - points_[i]).head<2>();
+            const double turn =
+                std::abs(std::atan2(before.x() * after.y() - before.y() * after.x(), before.dot(after)));
+            if (turn > least_turn)
+            {
+                found.push_back(arc_lengths_[i]);
+            }
+        }
+        return found;
     }
 
     std::size_t route_follower::segment_at(const double arc_length) const noexcept

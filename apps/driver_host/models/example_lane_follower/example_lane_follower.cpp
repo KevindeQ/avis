@@ -36,8 +36,8 @@ namespace avis::driver_host::models::example_lane_follower
         constexpr std::string_view schema = R"(avis_parameters: 1
 fields:
   target_speed: { type: number, default: 8.0, minimum: 0.0, maximum: 40.0, unit: m/s, description: "Cruise speed" }
-  lookahead:    { type: number, default: 6.0, minimum: 1.0, unit: m, description: "Pure-pursuit look-ahead distance" }
-  corridor_margin: { type: number, default: 0.2, minimum: 0.0, unit: m, description: "Room kept on each side of the vehicle: what's farther from the route than half the vehicle's width plus this isn't in its way" }
+  lookahead:    { type: number, default: 6.0, minimum: 1.0, unit: m, description: "Pure-pursuit look-ahead distance, at most: 0.75 s of driving, and at least 2.5 m" }
+  corridor_margin: { type: number, default: 0.2, minimum: 0.0, unit: m, description: "Room it likes on each side: an object that reaches only this near the vehicle's sides slows it to 2 m/s to pass, one that reaches nearer stops it" }
   objects:      { type: enum, values: [ideal_objects, none], default: ideal_objects }
   pid:
     type: map
@@ -58,6 +58,7 @@ fields:
         // The vehicle: data/vehicles/compact_car_contact.glb
         constexpr model_library::bicycle_parameters car{ .wheelbase = 2.6, .track = 1.5 };
         constexpr double front = 3.5; // m from the rear axle to the bumper
+        constexpr double rear = 0.7; // m from the rear axle to the back
         constexpr double half_width = 0.88; // m
 
         constexpr double least_gap = 3.0; // m to an object when it stands
@@ -66,6 +67,14 @@ fields:
         constexpr double clearance = 3.0; // m: what's that much above or below the route isn't in the way
         constexpr std::size_t candidate_count = 17;
         constexpr double price_per_metre = 100.0; // of distance that's needed and not there, against m/s too slow
+        constexpr double reverse_speed = 2.0; // m/s at most, backwards
+        constexpr double squeeze_speed = 2.0; // m/s at most, past an object in the corridor's margin
+        constexpr double cusp_reach = 1.0; // m: standing this near a cusp, it drives the next leg
+        constexpr double standstill = 0.05; // m/s
+        constexpr double before_cusp = 1e-6; // m: an arc length just before a cusp, on its leg's last segment
+        constexpr double steered = 0.05; // rad: at a cusp, it waits until its steering is this near the command
+        constexpr double lookahead_time = 0.75; // s: slower, it looks less far ahead than `lookahead`
+        constexpr double least_lookahead = 2.5; // m
 
         constexpr std::string_view corridor_layer = "planner/corridor";
         constexpr std::string_view lookahead_layer = "planner/lookahead";
@@ -77,6 +86,16 @@ fields:
         {
             return speed * reaction_time + speed * speed / (2.0 * comfortable_deceleration);
         }
+
+        // A stretch of the route between two cusps (route_follower::cusps), or a cusp and an end: the legs are driven
+        // forwards and backwards in turn
+        struct leg
+        {
+            double from = 0.0; // m, arc length
+            double to = 0.0;
+            bool reverse = false;
+            bool cusp = false; // it ends at a cusp, not at the route's end
+        };
 
         // Something on the route to stop behind
         struct obstacle
@@ -113,12 +132,14 @@ fields:
             double height = 0.0; // of the route there
         };
 
-        // Of the corners between `start` and `end`; the last segment goes on beyond the route's end. nullopt when the
-        // whole box is behind `start`.
+        // Of the corners between `start` and `end`; the last segment goes on beyond the route's end. With `closed`,
+        // `end` is just before a cusp, and a corner beyond the leg's last segment isn't on it. nullopt when the whole box
+        // is behind `start` or beyond the cusp.
         std::optional<place_on_route> locate(
             const model_library::route_follower& route,
             const double start,
             const double end,
+            const bool closed,
             const model::ideal_object& object)
         {
             const std::span<const Eigen::Vector3d> points = route.points();
@@ -147,7 +168,12 @@ fields:
                     const double length = arc_lengths[segment + 1] - arc_lengths[segment];
                     const double least =
                         segment == first ? std::max((start - arc_lengths[segment]) / length, 0.0) : 0.0;
-                    double t = std::max(offset.dot(line) / line.squaredNorm(), least);
+                    const double along = offset.dot(line) / line.squaredNorm();
+                    if (closed && segment == last && along > 1.0)
+                    {
+                        continue; // beyond the cusp
+                    }
+                    double t = std::max(along, least);
                     if (segment + 2 < points.size())
                     {
                         t = std::min(t, 1.0);
@@ -271,6 +297,18 @@ fields:
                     return std::unexpected{ route.error() };
                 }
                 route_ = std::move(*route);
+                legs_.clear();
+                double from = 0.0;
+                bool reverse = false;
+                for (const double cusp : route_->cusps())
+                {
+                    legs_.push_back({ .from = from, .to = cusp, .reverse = reverse, .cusp = true });
+                    from = cusp;
+                    reverse = !reverse;
+                }
+                legs_.push_back({ .from = from, .to = route_->length(), .reverse = reverse });
+                leg_ = 0;
+                steering_ = false;
                 bicycle_.reset(initial);
                 speed_control_.reset();
                 command_.reset({ .steering_angle = initial.steering_angle });
@@ -296,40 +334,74 @@ fields:
             result<void> observe(const model::observation&) override
             {
                 const model::vehicle_state& vehicle = bicycle_.state();
-                const model_library::route_projection here = route_->project(vehicle.pose);
+                model_library::route_projection here = project(vehicle);
+
+                // Standing at a cusp: the next leg, the other way
+                if (leg_ + 1 < legs_.size() && legs_[leg_].to - here.arc_length < cusp_reach &&
+                    std::abs(vehicle.speed) < standstill)
+                {
+                    ++leg_;
+                    speed_control_.reset();
+                    steering_ = true;
+                    here = project(vehicle);
+                }
+                const leg& on = legs_[leg_];
+                const double sign = on.reverse ? -1.0 : 1.0;
+                const double speed = sign * vehicle.speed; // along the leg
+                double target_speed = on.reverse ? std::min(target_speed_, reverse_speed) : target_speed_;
 
                 // How far it looks: as far as the target speed needs
-                const double look = front + least_gap + distance_needed(target_speed_) + 5.0;
-                const auto found = find_obstacles(here.arc_length, look);
+                const double look = (on.reverse ? rear : front) + least_gap + distance_needed(target_speed) + 5.0;
+                const auto found = find_obstacles(here.arc_length, look, on);
                 if (!found)
                 {
                     return std::unexpected{ found.error() };
                 }
-                const std::vector<obstacle>& obstacles = *found;
+                const std::vector<obstacle>& obstacles = found->obstacles;
+                if (found->squeeze)
+                {
+                    target_speed = std::min(target_speed, squeeze_speed);
+                }
 
                 const obstacle& nearest = *std::ranges::min_element(obstacles, {}, &obstacle::available);
-                const speed_plan plan = plan_speed(target_speed_, nearest.available());
+                const speed_plan plan = plan_speed(target_speed, nearest.available());
 
-                const double error = plan.best().speed - vehicle.speed;
-                model_library::bicycle_command command{
-                    .acceleration = speed_control_.update(error, static_cast<double>(context_.timestep_ns()) * 1e-9)
-                };
-                if (plan.chosen > 0)
+                const double lookahead = std::clamp(lookahead_time * std::abs(speed), least_lookahead, lookahead_);
+                const Eigen::Vector3d target = point_on(on, here.arc_length + lookahead);
+                const double steering = model_library::pure_pursuit(vehicle.pose, target, car.wheelbase);
+
+                // At a cusp it steers standing, before it drives off
+                const double reachable = std::clamp(steering, -car.maximum_steering_angle, car.maximum_steering_angle);
+                steering_ = steering_ && std::abs(reachable - vehicle.steering_angle) > steered;
+                const double error = plan.best().speed - speed;
+                double acceleration = 0.0;
+                if (steering_)
+                {
+                    speed_control_.reset();
+                }
+                else
+                {
+                    acceleration = speed_control_.update(error, static_cast<double>(context_.timestep_ns()) * 1e-9);
+                }
+                if (plan.chosen > 0 && speed > plan.best().speed) // braking: slower, it may drive off towards the gap
                 {
                     for (const obstacle& each : obstacles)
                     {
-                        command.acceleration = std::min(command.acceleration, -each.deceleration_needed(vehicle.speed));
+                        acceleration = std::min(acceleration, -each.deceleration_needed(speed));
                     }
                 }
-                const Eigen::Vector3d target = route_->point_at(here.arc_length + lookahead_);
-                command.steering_angle = model_library::pure_pursuit(vehicle.pose, target, car.wheelbase);
+                const model_library::bicycle_command command{
+                    .steering_angle = steering,
+                    .acceleration = sign * acceleration,
+                    .reverse_gear = on.reverse,
+                };
                 command_.push(command);
 
-                tell_braking(nearest, plan, command, vehicle);
+                tell_braking(nearest, plan, acceleration, speed);
                 context_.signals().signal("control.steering", command.steering_angle, "rad");
                 context_.signals().signal("control.speed_error", error, "m/s");
                 context_.signals().signal("planner.cost", plan.best().cost);
-                draw(vehicle, here.arc_length, look, target, plan, nearest.available());
+                draw(vehicle, here.arc_length, look, target, plan, nearest.available(), on);
                 return {};
             }
 
@@ -360,14 +432,42 @@ fields:
                 return {};
             }
 
-            // The route's end, and the objects in the corridor
-            result<std::vector<obstacle>> find_obstacles(const double arc_length, const double look)
+            // The vehicle's projection, on the leg it drives
+            model_library::route_projection project(const model::vehicle_state& vehicle)
             {
-                std::vector<obstacle> obstacles{ { .gap = route_->length() - arc_length } };
+                const leg& on = legs_[leg_];
+                return route_->project(vehicle.pose, { .from = on.from, .to = on.to, .backwards = on.reverse });
+            }
+
+            // The route's point at an arc length; beyond a cusp, on the line of the leg's last segment
+            Eigen::Vector3d point_on(const leg& on, const double arc_length) const
+            {
+                if (!on.cusp || arc_length <= on.to)
+                {
+                    return route_->point_at(arc_length);
+                }
+                const std::size_t last = route_->segment_at(on.to - before_cusp);
+                const Eigen::Vector3d along = (route_->points()[last + 1] - route_->points()[last]).normalized();
+                return route_->point_at(on.to) + (arc_length - on.to) * along;
+            }
+
+            struct in_the_way
+            {
+                std::vector<obstacle> obstacles; // the leg's end, and the objects to stop behind
+                bool squeeze = false; // an object reaches into the corridor's margin only
+            };
+
+            // The leg's end, and the objects in the corridor up to it
+            result<in_the_way> find_obstacles(const double arc_length, const double look, const leg& on)
+            {
+                in_the_way found{ .obstacles = { { .gap = on.to - arc_length } } };
                 if (!sees_objects_)
                 {
-                    return obstacles;
+                    return found;
                 }
+                const bool closed = on.cusp && arc_length + look >= on.to - before_cusp;
+                const double end = closed ? on.to - before_cusp : arc_length + look;
+                const double ahead = on.reverse ? rear : front;
                 const auto objects = context_.privileged().ideal_objects(
                     { .range = static_cast<float>(look), .frame = model::object_frame::run, .noise = object_noise_ });
                 if (!objects)
@@ -380,33 +480,35 @@ fields:
                     {
                         continue;
                     }
-                    const auto place = locate(*route_, arc_length, arc_length + look, object);
+                    const auto place = locate(*route_, arc_length, end, closed, object);
                     if (!place || place->right > corridor_half_width_ || place->left < -corridor_half_width_ ||
                         std::abs(object.centre.z() - place->height) > 0.5 * object.extent.z() + clearance)
                     {
                         continue;
                     }
-                    obstacles.push_back(
-                        { .gap = place->from - arc_length - front - least_gap,
+                    if (place->right > half_width || place->left < -half_width)
+                    {
+                        found.squeeze = true; // it passes, slowly
+                        continue;
+                    }
+                    found.obstacles.push_back(
+                        { .gap = place->from - arc_length - ahead - least_gap,
                           .speed = std::max(object.velocity.cast<double>().dot(place->direction), 0.0),
                           .track_id = object.track_id });
                 }
-                return obstacles;
+                return found;
             }
 
-            // Once per object
+            // Once per object; the acceleration and the speed along the leg
             void tell_braking(
-                const obstacle& nearest,
-                const speed_plan& plan,
-                const model_library::bicycle_command& command,
-                const model::vehicle_state& vehicle)
+                const obstacle& nearest, const speed_plan& plan, const double acceleration, const double speed)
             {
                 if (plan.chosen == 0 || !nearest.track_id)
                 {
                     braking_for_.reset();
                     return;
                 }
-                if (braking_for_ != nearest.track_id && command.acceleration < 0.0 && vehicle.speed > 0.0)
+                if (braking_for_ != nearest.track_id && acceleration < 0.0 && speed > 0.0)
                 {
                     braking_for_ = nearest.track_id;
                     context_.events().event(
@@ -419,19 +521,20 @@ fields:
                 }
             }
 
-            // The route from one arc length to another, `lateral` to its left
-            std::vector<Eigen::Vector3d> line_along(const double from, const double to, const double lateral) const
+            // The leg from one arc length to another, `lateral` to its left
+            std::vector<Eigen::Vector3d>
+                line_along(const leg& on, const double from, const double to, const double lateral) const
             {
                 std::vector<Eigen::Vector3d> line;
                 const auto count = std::max(static_cast<int>(std::ceil(to - from)), 1); // a metre each, or less
                 for (int i = 0; i <= count; ++i)
                 {
                     const double at = from + (to - from) * i / count;
-                    const std::size_t segment = route_->segment_at(at);
+                    const std::size_t segment = route_->segment_at(on.cusp ? std::min(at, on.to - before_cusp) : at);
                     const Eigen::Vector3d along = route_->points()[segment + 1] - route_->points()[segment];
                     const Eigen::Vector2d left = Eigen::Vector2d{ -along.y(), along.x() }.normalized();
                     line.push_back(
-                        route_->point_at(at) + Eigen::Vector3d{ lateral * left.x(), lateral * left.y(), drawn_above });
+                        point_on(on, at) + Eigen::Vector3d{ lateral * left.x(), lateral * left.y(), drawn_above });
                 }
                 return line;
             }
@@ -442,15 +545,17 @@ fields:
                 const double look,
                 const Eigen::Vector3d& target,
                 const speed_plan& plan,
-                const double available)
+                const double available,
+                const leg& on)
             {
                 model::debug_draw& debug = context_.debug();
-                const double end = std::min(arc_length + look, std::max(route_->length(), arc_length + front));
+                const double ahead = on.reverse ? rear : front;
+                const double end = std::min(arc_length + look, std::max(on.to, arc_length + ahead));
                 if (debug.enabled(corridor_layer))
                 {
                     const model::draw_style style{ .color = { 90, 170, 255, 255 } };
-                    debug.polyline(corridor_layer, line_along(arc_length, end, corridor_half_width_), style);
-                    debug.polyline(corridor_layer, line_along(arc_length, end, -corridor_half_width_), style);
+                    debug.polyline(corridor_layer, line_along(on, arc_length, end, corridor_half_width_), style);
+                    debug.polyline(corridor_layer, line_along(on, arc_length, end, -corridor_half_width_), style);
                 }
                 if (debug.enabled(lookahead_layer))
                 {
@@ -475,7 +580,7 @@ fields:
                                                                                    model::color{ 230, 60, 50, 255 };
                         debug.polyline(
                             candidates_layer,
-                            line_along(arc_length + front, arc_length + front + candidate.needed, lateral),
+                            line_along(on, arc_length + ahead, arc_length + ahead + candidate.needed, lateral),
                             { .color = color, .size = i == plan.chosen ? 4.0f : 2.0f });
                     }
                 }
@@ -491,6 +596,9 @@ fields:
             std::array<bool, 256> ignored_{}; // by class
 
             std::optional<model_library::route_follower> route_;
+            std::vector<leg> legs_; // at least one
+            std::size_t leg_ = 0; // the one it drives
+            bool steering_ = false; // standing at a cusp until its steering is the next leg's
             model_library::kinematic_bicycle bicycle_;
             model_library::pid speed_control_;
             model_library::delayed<model_library::bicycle_command> command_;
