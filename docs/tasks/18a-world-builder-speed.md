@@ -6,7 +6,7 @@
 | Design | [04b — World Conversion](../design/04b-world-conversion.md) §5 (removal, free-space carving), §6 (surface, LODs), §8.2–§8.3 (classes, reflectivity), §10 (determinism); D-252, D-256, D-263, D-268 ([99](../design/99-decisions-and-open-questions.md)) |
 | Packages | `avis_world` (`tools/world-builder/`) |
 | Files touched (expected) | `src/avis_world/`: `cli.py`, `parallel.py`, `removal.py`, `stages/dynamic_removal.py`, `surface.py`, `stages/surface.py`, `tsdf.py`, `mesh.py`, `stages/reflectivity.py`, `stages/classes.py`, `lod.py`, `pack.py`, `stages/base.py`. New: `timing.py`, `checkpoint.py`, `configurations/kitti360_short.yaml`, `scripts/benchmark_build.py`, `scripts/profile_job.py`; data-trace's `resources/kitti360_short_ingest.yaml` |
-| Data | The first world (`D:/Data/avis/worlds/kitti360_2013_05_28_drive_0000`, manifest hash `91663df48c967a28` since 21.6); a short benchmark world built from 150 frames of the same sequence (not checked in); `tests/data/worlds/synthetic/` only if an output-changing step changes the LODs |
+| Data | The first world (`D:/Data/avis/worlds/kitti360_2013_05_28_drive_0000`, manifest hash `0f044df325abcab0` since 21.6); a short benchmark world built from 150 frames of the same sequence (not checked in); `tests/data/worlds/synthetic/` only if an output-changing step changes the LODs |
 | Tests | pytest in `tools/world-builder/tests/`; the determinism test (18.8) after every step |
 | Prerequisites | Task 18 done; the KITTI-360 sequence pack of 18.10 at `D:/Data/avis/packs/2013_05_28_drive_0000_sync`. Profiling tools that run without being dependencies: `py-spy` (`uv tool run py-spy`) |
 
@@ -81,8 +81,8 @@ flowchart LR
   Each summary is appended to `D:/Data/avis/benchmarks/world_builder.jsonl` (outside the repository), so runs can be compared later. `--compare <earlier run>` prints both side by side, stage by stage.
 - [ ] **Baseline**, before any change, with today's code (timed from outside the process until 18a.2 exists, then again with 18a.2's timers):
   - the short world with 1, 4 and 8 workers;
-  - the full world with 8 workers, once. Its hash must be `91663df48c967a28`, the 21.6 rebuild's; if it isn't, stop and find out why.
-  - *When this was written,* the tree held uncommitted 21.6 changes that alter the output: carving keeps fused points of ground classes, and the TSDF's `lateral_voxels` goes from 1.5 to 3.0. If they're committed before the baseline, the baseline is the first build after them, and its hash replaces `91663df48c967a28` throughout this document.
+  - the full world with 8 workers, once. Its hash must be `0f044df325abcab0`, the 21.6 rebuild's; if it isn't, stop and find out why.
+  - *Since this was written,* 21.6's mesh-contact fix changed the output (carving keeps fused points of ground classes, the TSDF's `lateral_voxels` went from 1.5 to 3.0, faces past their points take a wider class vote, and pieces of the mesh under 0.1 m² are dropped); `0f044df325abcab0` is the first build after it.
   - Record the numbers in the **Results** table.
 
 **Tests:** none in pytest. The benchmark script is checked by hand on the synthetic configuration that `tests/test_determinism.py` builds.
@@ -249,7 +249,7 @@ flowchart LR
 04b §10, §11, §12.
 
 - [ ] Rebuild the first world with 8 workers through `scripts/benchmark_build.py`, compare every stage with the baseline (18a.1), and record the result in the **Results** table and in 18.10's **As implemented**.
-- [ ] If only hash-neutral steps were taken, the manifest hash must still be `91663df48c967a28`. If an output-changing step was kept, re-pin the new hash where 21.6 pinned it:
+- [ ] If only hash-neutral steps were taken, the manifest hash must still be `0f044df325abcab0`. If an output-changing step was kept, re-pin the new hash where 21.6 pinned it:
   - `data/runs/worlds/kitti360_0000.yaml`, then re-pin the example run (`avis_tests "[.generate_example_run]"`);
   - `tests/simulation/test_example_run.cpp`;
   - the system tests' world setup (`tests/system/runs/`);
@@ -276,7 +276,7 @@ flowchart LR
 | Commit | Change | Short world, 8 workers | Full world, 8 workers | Peak memory | Manifest hash |
 |---|---|---|---|---|---|
 | (baseline, 18.10) | – | – | 91 min (read from the log) | – | `fcc74e8b2bfcf58b` |
-| (baseline, 21.6) | – | | | | `91663df48c967a28` |
+| (baseline, 21.6) | – | | | | `0f044df325abcab0` |
 
 ## Acceptance criteria
 - Every build writes a timings file with each stage's and sub-step's time, the workers' busy share and peak memory, and none of it reaches the pack.

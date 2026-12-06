@@ -50,7 +50,7 @@ def packed_offset(offsets: np.ndarray) -> np.ndarray:
 @dataclass(frozen=True)
 class TsdfSettings:
     truncation_voxels: float = 3.0  # 04b §6.2
-    lateral_voxels: float = 1.5  # how far beside its normal line a sample writes
+    lateral_voxels: float = 3.0  # how far beside its normal line a sample writes (1.5 left the near road rough, task 21.6)
     block_voxels: int = 32  # marching cubes runs per block of this many voxels a side
     chunk: int = 8192  # samples integrated at once (memory only; the result doesn't depend on it)
 

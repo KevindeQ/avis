@@ -329,7 +329,7 @@ TEST_CASE_METHOD(
         INFO(pin.path);
         CHECK(pin.state == pin_state::matches);
     }
-    CHECK(run.world_file->parsed.value->world.manifest_hash == std::optional<std::uint64_t>{0x91663df48c967a28ull});
+    CHECK(run.world_file->parsed.value->world.manifest_hash == std::optional<std::uint64_t>{0x0f044df325abcab0ull});
 
     // Canonical form: each file is what saving it would write
     CHECK(run.scenario_file.text == format_scenario(scenario));

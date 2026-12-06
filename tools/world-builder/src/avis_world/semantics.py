@@ -1,7 +1,9 @@
 """Classes on faces (04b §8.2, D-253; 04a §5).
 
 - **Vote**: each face takes a majority vote of the labelled static points within one voxel of its centroid,
-  each point weighted like the TSDF (``cos θ / r²``). Movable classes don't vote (their points should be
+  each point weighted like the TSDF (``cos θ / r²``). A face with no labelled point that near, where the mesh
+  reaches past its points (the TSDF writes ``lateral_voxels`` beside each one), takes the vote within
+  ``reach_voxels`` instead. Movable classes don't vote (their points should be
   gone; a leftover isn't the static mesh). No votes, or a winner under half of them, is ``unknown``; equal
   weights go by a fixed priority that puts obstacle classes first (structures, street furniture,
   vegetation, then other ground, then driving surfaces), so a doubtful face never becomes ground by accident.
@@ -32,12 +34,13 @@ GROUP_PRIORITY = ("structure", "street_furniture", "vegetation", "other_ground",
 @dataclass(frozen=True)
 class SemanticsSettings:
     min_share: float = 0.5  # a winner under this share of the votes is unknown
+    reach_voxels: float = 4.0  # the vote's radius for a face with no point within one voxel (the TSDF's reach + 1)
     near_m: float = 30.0  # the geometric fallback's "near the trajectory", horizontally
     low_m: float = 1.0  # its "low": within this of the trajectory's height …
     low_grade: float = 0.05  # … plus this much per metre of distance from it
 
     def as_dict(self) -> dict:
-        return {"vote_radius": "1 voxel", "weights": "as the TSDF", "min_share": self.min_share,
+        return {"vote_radius": "1 voxel", "vote_radius_without_points": f"{self.reach_voxels:g} voxels", "weights": "as the TSDF", "min_share": self.min_share,
                 "tie_priority": list(GROUP_PRIORITY), "fallback": {"near_m": self.near_m, "low_m": self.low_m,
                                                                    "low_grade": self.low_grade}}
 
@@ -57,6 +60,7 @@ class VoteReport:
     voted: int = 0
     unknown: int = 0
     ties: int = 0
+    without_points: np.ndarray | None = None  # per face: no voting point within the radius (not in as_dict)
 
     def as_dict(self) -> dict:
         return {"voted": self.voted, "unknown": self.unknown, "ties": self.ties}
@@ -72,11 +76,13 @@ def vote(face_centroids: np.ndarray, radius: float, points: np.ndarray, classes:
     ranks = priority_ranks(table)
     votes = ranks[classes.astype(np.int64)] < 255  # movable classes and ids outside the table don't vote
     points, classes, weights = points[votes], classes[votes].astype(np.int64), weights[votes]
+    report.without_points = np.ones(len(face_centroids), dtype=bool)
     if len(points) == 0 or len(face_centroids) == 0:
         report.unknown = len(face_centroids)
         return result, report
     neighbours = cKDTree(points).query_ball_point(face_centroids, radius)
     counts = np.fromiter((len(n) for n in neighbours), dtype=np.int64, count=len(neighbours))
+    report.without_points = counts == 0
     if counts.sum() == 0:
         report.unknown = len(face_centroids)
         return result, report
@@ -158,6 +164,13 @@ def classify_tile(mesh: TileMesh, points: np.ndarray | None, classes: np.ndarray
     if points is not None:
         centroids = mesh.positions[mesh.triangles].mean(axis=1)
         face_classes, report = vote(centroids, mesh.voxel, points, classes, weights, table, settings)
+        beyond = np.flatnonzero(report.without_points)
+        if len(beyond):
+            far_classes, far = vote(centroids[beyond], settings.reach_voxels * mesh.voxel, points, classes, weights,
+                                    table, settings)
+            face_classes[beyond] = far_classes
+            report.voted += far.voted
+            report.unknown -= far.voted
         face_classes[filled] = unknown
         statistics.update(report.as_dict())
     else:

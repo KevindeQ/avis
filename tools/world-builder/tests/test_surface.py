@@ -224,8 +224,9 @@ def test_the_kerb_top_stays_ground_and_its_side_is_steep(same_band):
     for mesh in surface.tiles.values():
         slope, centre = slopes_deg(mesh.positions, mesh.triangles), centroids(mesh)
         side = (np.abs(centre[:, 1] - layout["kerb_y"]) < 0.04) & (centre[:, 2] > 0.04) & (centre[:, 2] < 0.11)
-        top = (centre[:, 1] > layout["kerb_y"] + 0.15) & (centre[:, 1] < layout["kerb_y"] + 2.5)
-        road = (centre[:, 1] < layout["kerb_y"] - 0.15) & ~((mesh.flags & FILLED) > 0)
+        top = (centre[:, 1] > layout["kerb_y"] + 0.2) & (centre[:, 1] < layout["kerb_y"] + 2.5)
+        road = (centre[:, 1] < layout["kerb_y"] - 0.2) & ~((mesh.flags & FILLED) > 0)
+        # the edges round off within the TSDF's lateral reach (3 voxels) and a voxel
         assert side.sum() > 100 and np.all(slope[side] > 30.0)  # an obstacle by the slope rule (18.7)
         assert np.all(slope[top] < 30.0) and np.all(slope[road] < 30.0)
         assert np.abs(np.median(centre[top, 2]) - KERB_HEIGHT) < 0.01 and np.abs(np.median(centre[road, 2])) < 0.01
@@ -246,6 +247,24 @@ def test_faces_seen_in_one_sweep_only_are_dropped():
     xs = centroids(mesh)[:, 0]
     assert mesh.statistics["unseen_dropped"] > 0
     assert np.all(xs < centre[0] + 0.5) and np.any(xs < centre[0] - 2.5)
+
+
+def test_a_speck_over_the_road_is_dropped():
+    """Road-class fused points a few centimetres over the road made specks the car's floor touched (task 21.6)."""
+    frame = tile_frame(TILE_A)
+    centre = frame.origin
+    x, y = grid(np.arange(centre[0] - 3, centre[0] + 3, SPACING), np.arange(centre[1] - 2, centre[1] + 2, SPACING))
+    road = np.column_stack([x, y, np.zeros(len(x))])
+    x, y = grid(np.arange(centre[0] - 0.04, centre[0] + 0.04, SPACING), np.arange(centre[1] - 0.04, centre[1] + 0.04, SPACING))
+    speck = np.column_stack([x, y, np.full(len(x), 0.4)])
+    points = np.vstack([road, speck])
+    normals, weights = oriented_weights(points, np.tile([0.0, 0.0, 1.0], (len(points), 1)), np.array([centre + [0, 0, 1.8]]))
+    surface = build_surface(points, normals, weights, [points, points], np.array([centre]), WORKING)
+    mesh = surface.tiles[TILE_A]
+    assert mesh.statistics["small_pieces_dropped"] > 0
+    assert surface.statistics["small_pieces_dropped"] == mesh.statistics["small_pieces_dropped"]
+    assert np.abs(centroids(mesh)[:, 2]).max() < 0.1
+    assert areas(mesh).sum() > 20.0
 
 
 def test_ear_clipping_and_flips_triangulate_a_concave_polygon():

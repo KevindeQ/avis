@@ -88,6 +88,22 @@ def compact(positions: np.ndarray, triangles: np.ndarray) -> tuple[np.ndarray, n
     return positions[used], inverse.reshape(-1, 3)
 
 
+def small_components(positions: np.ndarray, triangles: np.ndarray, min_area_m2: float) -> np.ndarray:
+    """Which faces belong to a piece of the mesh, its faces joined through shared vertices, under ``min_area_m2``."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    if len(triangles) == 0:
+        return np.zeros(0, dtype=bool)
+    edges = _edges(triangles)
+    graph = coo_matrix((np.ones(len(edges)), (edges[:, 0], edges[:, 1])), shape=(len(positions), len(positions)))
+    count, labels = connected_components(graph, directed=False)
+    piece = labels[triangles[:, 0]]
+    p = positions[triangles]
+    area = 0.5 * np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
+    return np.bincount(piece, weights=area, minlength=count)[piece] < min_area_m2
+
+
 def _edges(triangles: np.ndarray) -> np.ndarray:
     """Every directed edge (m·3 × 2): triangle i's edges are rows 3i, 3i+1, 3i+2 ((a,b), (b,c), (c,a))."""
     return triangles[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)

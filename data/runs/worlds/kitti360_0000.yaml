@@ -2,7 +2,7 @@ avis_world_setup: 1
 name: KITTI-360 drive 0000, frames 250–1450
 world:
   id: kitti360_2013_05_28_drive_0000
-  manifest_hash: 91663df48c967a28
+  manifest_hash: 0f044df325abcab0
 window:
   frames:
     start: 250

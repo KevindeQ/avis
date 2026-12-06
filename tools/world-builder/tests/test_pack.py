@@ -273,6 +273,21 @@ def test_the_vote_follows_the_rules():
     assert classes[0] == 0
 
 
+def test_a_face_past_its_points_takes_the_vote_within_the_tsdfs_reach():
+    # small_mesh's voxel is 0.1 m: face 0 has road 0.05 m away, face 1 only a sidewalk point 0.3 m away
+    mesh = small_mesh()
+    o = mesh.frame.origin
+    points = o + np.array([[2 / 3 + 0.05, 1 / 3, 0.0], [1 / 3 - 0.3, 2 / 3, 0.0], [2 / 3 + 0.08, 1 / 3, 0.0]])
+    statistics = classify_tile(mesh, points, np.array([ROAD, SIDEWALK, SIDEWALK]), np.array([1.0, 1.0, 0.5]),
+                               np.zeros((0, 3)), TABLE)
+    assert mesh.classes.tolist() == [ROAD, SIDEWALK]
+    assert statistics["voted"] == 2 and statistics["unknown"] == 0
+    # Beyond the reach (4 voxels) it stays unknown, so the geometric fallback decides
+    points[1] = o + [1 / 3 - 0.45, 2 / 3, 0.0]
+    classify_tile(mesh, points, np.array([ROAD, SIDEWALK, SIDEWALK]), np.array([1.0, 1.0, 0.5]), np.zeros((0, 3)), TABLE)
+    assert mesh.classes[0] == ROAD and mesh.classes[1] != SIDEWALK
+
+
 def test_filled_faces_take_their_neighbours_class():
     # A strip of quads: 0–1 road, 2–5 filled, 6–7 sidewalk (two triangles per quad)
     top, bottom = np.arange(5), np.arange(5, 10)

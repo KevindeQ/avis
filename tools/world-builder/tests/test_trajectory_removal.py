@@ -212,6 +212,7 @@ def test_the_movable_classes_can_be_configured(tmp_path):
 A = np.array([10.05, 0.05, 1.05])
 B = np.array([10.05, 5.05, 1.05])
 C = np.array([6.05, -4.05, 1.05])
+D = A + 0.02  # in A's voxel, but road
 
 
 def through(point, factor):
@@ -226,7 +227,7 @@ def carving_scene() -> Scene:
         1: np.array([through(A, 2.0), through(A, 2.1), through(B, 2.0), through(C, 2.2)]),
         2: np.array([through(A, 2.05), C]),
     }
-    scene.fused = (np.array([A, B, C]), np.array([ROAD, ROAD, ROAD]))
+    scene.fused = (np.array([A, B, C, D]), np.array([POLE, POLE, POLE, ROAD]))
     return scene
 
 
@@ -246,11 +247,12 @@ def test_only_later_rays_carve_a_sweeps_point(carving_context):
     assert sweeps[2].removed[1] == 0  # C: three rays, but from earlier sweeps
 
 
-def test_every_ray_carves_a_fused_point(carving_context):
-    removal = carving_context.results["dynamic_removal"]
-    assert fused_reasons(carving_context) == {tuple(A): CARVED, tuple(B): 0, tuple(C): CARVED}
+def test_every_ray_carves_a_fused_point_but_not_the_ground(carving_context):
+    assert fused_reasons(carving_context) == {
+        tuple(A): CARVED, tuple(B): 0, tuple(C): CARVED, tuple(round(float(v), 3) for v in D): 0}
     settings = carving_context.settings["dynamic_removal"]["free_space"]
     assert (settings["min_rays"], settings["min_sweeps"], settings["voxel_m"]) == (3, 2, 0.1)
+    assert settings["kept"] == "fused points of ground classes"
 
 
 def test_carving_counts_rays_and_sweeps():

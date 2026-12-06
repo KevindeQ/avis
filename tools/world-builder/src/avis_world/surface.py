@@ -8,7 +8,9 @@ returns of each sweep, and the trajectory, and returns one ``TileMesh`` per leaf
 2. **TSDF fusion and marching cubes** (``avis_world.tsdf``) over the points within ``overlap_m`` of the
    tile, in the tile's anchor frame.
 3. Faces **seen in fewer than ``min_sweeps`` sweeps** are dropped (a sweep sees a face when it has a
-   kept return within about one truncation distance of it).
+   kept return within about one truncation distance of it), and so are **pieces of the mesh smaller than
+   ``min_piece_m2``**, its faces joined through shared vertices: specks a few centimetres across that float
+   over the road (task 21.6).
 4. **Holes in the road** are filled and flagged (``mesh.fill_road_holes``), before cutting, so a hole
    across a border is filled the same way by both tiles when it lies within both overlaps.
 5. The mesh is **cut along the tile's border planes**.
@@ -27,7 +29,7 @@ import numpy as np
 from avis_world.geo import CellId
 from avis_world.mesh import (
     FILLED, HoleSettings, SeenCells, TileMesh, compact, cut_to_tile, faces_seen, fill_road_holes, seen_counts,
-    zip_border,
+    small_components, zip_border,
 )
 from avis_world.parallel import SERIAL, TilePool
 from avis_world.tiling import SIDES, TileFrame, edge_neighbour, move_directions, move_points, owned_tiles, tile_frame
@@ -42,6 +44,7 @@ class SurfaceSettings:
     voxel: dict = field(default_factory=lambda: dict(DEFAULT_VOXEL))
     overlap_m: float = 5.0  # points within this of a tile are reconstructed with it (a parked car's length)
     min_sweeps: int = 2  # a face is kept only if seen in at least this many sweeps
+    min_piece_m2: float = 0.1  # a piece of the mesh smaller than this is dropped (specks over the road, task 21.6)
     min_points: int = 10  # a tile owning fewer static points isn't built
     min_range_m: float = 1.0  # the 1/r² weight's range is at least this
     min_cos: float = 0.05  # the cos θ weight is at least this
@@ -60,6 +63,7 @@ class SurfaceSettings:
             "method": "tsdf", "voxel_m": dict(self.voxel), "bands_m": {"near": 15.0, "middle": 40.0},
             **self.tsdf.as_dict(), "weights": "1/r^2 * cos(theta), r and theta from the nearest sensor position",
             "min_range_m": self.min_range_m, "min_cos": self.min_cos, "min_sweeps": self.min_sweeps,
+            "min_piece_m2": self.min_piece_m2,
             "overlap_m": self.overlap_m, "min_points": self.min_points,
             "zip_tolerance_voxels": self.zip_tolerance_voxels, "road_holes": self.holes.as_dict(),
         }
@@ -102,6 +106,10 @@ def reconstruct_tile(frame: TileFrame, points: np.ndarray, normals: np.ndarray, 
         keep = faces_seen(positions, triangles, seen) >= settings.min_sweeps
         statistics["unseen_dropped"] = int(np.count_nonzero(~keep))
         triangles = triangles[keep]
+    if len(triangles):
+        small = small_components(positions, triangles, settings.min_piece_m2)
+        statistics["small_pieces_dropped"] = int(np.count_nonzero(small))
+        triangles = triangles[~small]
     if len(triangles):
         positions, triangles = compact(positions, triangles)
     flags = np.zeros(len(triangles), dtype=np.uint8)
@@ -199,6 +207,7 @@ def build_surface(points: np.ndarray, normals: np.ndarray, weights: np.ndarray, 
         "tiles_per_band": {name: sum(1 for mesh in tiles.values() if mesh.band == name) for name, _ in BANDS},
         "triangles": int(sum(len(mesh.triangles) for mesh in tiles.values())),
         "filled_triangles": int(sum(np.count_nonzero(mesh.flags & FILLED) for mesh in tiles.values())),
+        "small_pieces_dropped": int(sum(mesh.statistics.get("small_pieces_dropped", 0) for mesh in tiles.values())),
         "road_holes": {key: sum(mesh.statistics["road_holes"][key] for mesh in tiles.values())
                        for key in ("filled", "too_large", "not_ground", "failed")},
         "zip": zipped,

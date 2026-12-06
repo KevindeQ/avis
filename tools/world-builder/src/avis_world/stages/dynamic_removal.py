@@ -53,6 +53,14 @@ class Removal:
         return statistics
 
 
+def ground_classes(classes: np.ndarray) -> np.ndarray:
+    """Which labelled points are of a ground class: free-space carving keeps them (04b §5)."""
+    ground = np.zeros(256, dtype=bool)
+    for info in load_class_table().classes:
+        ground[info.id] = info.ground
+    return ground[np.asarray(classes, dtype=np.uint8)]
+
+
 def lidar_ids(inputs) -> list[str]:
     """The sensors among a stage's inputs: channels named by a sensor id alone."""
     return [item.name for item in inputs if item.kind == "channel" and "." not in item.name]
@@ -129,14 +137,14 @@ class DynamicRemoval(Stage):
                 sweep.removed[transient[start:start + len(sweep.points)]] |= CARVED
                 start += len(sweep.points)
             if fused is not None:
-                removal.fused_removed[transient[start:]] |= CARVED
+                removal.fused_removed[transient[start:] & ~ground_classes(fused.classes)] |= CARVED
 
         context.results[self.stage] = removal
         settings = {"methods": list(methods), "movable_classes": sorted(movable), "deskew": "instantaneous"}
         if "boxes" in methods:
             settings["boxes"] = asdict(self.box_settings)
         if "free_space" in methods:
-            settings["free_space"] = self.carving_settings.as_dict()
+            settings["free_space"] = {**self.carving_settings.as_dict(), "kept": "fused points of ground classes"}
         settings["statistics"] = removal.statistics()
         context.settings[self.stage] = settings
 
