@@ -213,7 +213,7 @@ flowchart LR
 
 **Open points.**
 - *`unknown` is 38 % of the faces.* The vote takes the labelled points within one voxel (5 cm near the drive), which misses many faces of a mesh whose vertices are smoothed by the TSDF. A larger vote radius, or votes carried along the face's normal, should be tried before the classes are judged in the Workbench.
-- *LOD time.* The pack stage takes about 37 min, mostly level 17's stalled passes. A compiled simplifier, or dropping small disconnected fragments at coarse levels, would cut it, and level 17 would then meet its budget.
+- *LOD time.* The pack stage takes about 37 min, mostly level 17's stalled passes. A compiled simplifier, or dropping small disconnected fragments at coarse levels, would cut it, and level 17 would then meet its budget. *The build's speed as a whole is [task 18a](18a-world-builder-speed.md).*
 - *No tile quality*, since KITTI-360's poses state no sigma (as in 18.7).
 - *Size.* 1.83 GB for 1 200 frames (about 16 MB per leaf tile with its LODs), with vertices as `f32` positions and normals. Fine for one world; a longer sequence may want quantised vertices or a mesh compression extension.
 
