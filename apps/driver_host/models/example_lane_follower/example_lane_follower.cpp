@@ -37,6 +37,7 @@ namespace avis::driver_host::models::example_lane_follower
 fields:
   target_speed: { type: number, default: 8.0, minimum: 0.0, maximum: 40.0, unit: m/s, description: "Cruise speed" }
   lookahead:    { type: number, default: 6.0, minimum: 1.0, unit: m, description: "Pure-pursuit look-ahead distance" }
+  corridor_margin: { type: number, default: 0.2, minimum: 0.0, unit: m, description: "Room kept on each side of the vehicle: what's farther from the route than half the vehicle's width plus this isn't in its way" }
   objects:      { type: enum, values: [ideal_objects, none], default: ideal_objects }
   pid:
     type: map
@@ -59,7 +60,6 @@ fields:
         constexpr double front = 3.5; // m from the rear axle to the bumper
         constexpr double half_width = 0.88; // m
 
-        constexpr double corridor_half_width = half_width + 0.4; // m
         constexpr double least_gap = 3.0; // m to an object when it stands
         constexpr double reaction_time = 1.0; // s
         constexpr double comfortable_deceleration = 2.0; // m/s²
@@ -242,6 +242,7 @@ fields:
                 context_{ context },
                 target_speed_{ parameters.number("target_speed") },
                 lookahead_{ parameters.number("lookahead") },
+                corridor_half_width_{ half_width + parameters.number("corridor_margin") },
                 sees_objects_{ parameters.text("objects") == "ideal_objects" },
                 ignored_names_{ parameters.texts("ignored_classes") },
                 object_noise_{ noise_of(parameters) },
@@ -380,7 +381,7 @@ fields:
                         continue;
                     }
                     const auto place = locate(*route_, arc_length, arc_length + look, object);
-                    if (!place || place->right > corridor_half_width || place->left < -corridor_half_width ||
+                    if (!place || place->right > corridor_half_width_ || place->left < -corridor_half_width_ ||
                         std::abs(object.centre.z() - place->height) > 0.5 * object.extent.z() + clearance)
                     {
                         continue;
@@ -448,8 +449,8 @@ fields:
                 if (debug.enabled(corridor_layer))
                 {
                     const model::draw_style style{ .color = { 90, 170, 255, 255 } };
-                    debug.polyline(corridor_layer, line_along(arc_length, end, corridor_half_width), style);
-                    debug.polyline(corridor_layer, line_along(arc_length, end, -corridor_half_width), style);
+                    debug.polyline(corridor_layer, line_along(arc_length, end, corridor_half_width_), style);
+                    debug.polyline(corridor_layer, line_along(arc_length, end, -corridor_half_width_), style);
                 }
                 if (debug.enabled(lookahead_layer))
                 {
@@ -483,6 +484,7 @@ fields:
             model::context& context_;
             double target_speed_;
             double lookahead_;
+            double corridor_half_width_; // m
             bool sees_objects_;
             std::vector<std::string> ignored_names_;
             std::optional<model::object_noise> object_noise_; // absent: none

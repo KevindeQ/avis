@@ -290,6 +290,21 @@ TEST_CASE("The lane follower drives past what isn't in its way", "[driver_host][
     CHECK(bench.output().events.events().empty());
 }
 
+TEST_CASE("The lane follower's corridor is its half-width plus corridor_margin", "[driver_host][unit]")
+{
+    fake_world world = make_flat_world();
+    world.add_object(car_at(60.0, -2.1)); // parked, its near edge 1.2 m right of the route
+    const auto bumper_with = [&](std::string parameters)
+    {
+        model_bench bench{ info_of("example_lane_follower"), world, at_start(world, std::move(parameters)) };
+        run(bench, *world.find_route("recorded_drive"), 40.0);
+        return bench.state().pose.position.x() + front;
+    };
+
+    CHECK(bumper_with("") > 149.0); // 0.88 + 0.2 = 1.08 m
+    CHECK(bumper_with("corridor_margin: 0.4\n") < 57.1); // 1.28 m: it's in the way
+}
+
 TEST_CASE("The lane follower follows a slower car, and goes on once it's gone", "[driver_host][unit]")
 {
     fake_world world = make_flat_world();
