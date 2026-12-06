@@ -141,7 +141,7 @@ actuation_delay: 0                       # whole steps (05a §5.3)
 - **Hashes pin the parts.** On save, the scenario records each referenced setup's content hash, and a host setup each mesh's. The hash is xxh3-64 over the file's bytes, written as 16 hex characters.
 - **On open**, the Workbench compares them: a file that changed since it was pinned (for example a host setup that another scenario also uses) is shown as **changed**, and the run proceeds only after the user accepts the new version, which updates the hash on the next save.
 - The world is pinned by `manifest_hash` in the world setup; a different pack on the World's machine is a catalogue error, not a silent change.
-- *As implemented (task 18.10):* the example's world is built from frames 250–1450 (data-trace's `resources/kitti360_first_world_ingest.yaml`, then the world builder's `configurations/kitti360_provided.yaml`), and `data/runs/worlds/kitti360_0000.yaml` pins its hash, `fcc74e8b2bfcf58b`.
+- *As implemented (task 18.10):* the example's world is built from frames 250–1450 (data-trace's `resources/kitti360_first_world_ingest.yaml`, then the world builder's `configurations/kitti360_provided.yaml`), and `data/runs/worlds/kitti360_0000.yaml` pins its hash, `91663df48c967a28`.
 - **Later, saved runs** (deferred) store the hashes and embed copies of every file the scenario references, so they stay self-contained.
 
 ### 2.7 Editing rules
@@ -303,13 +303,13 @@ The **rig** replaces iteration 1's `calibration.yaml` ([04b §2.2](04b-world-con
 
 ```yaml
 avis_rig: 1
-vehicle: { origin: rear-axle centre on the ground, imu_in_vehicle: [0.0, 0.0, 0.91], note: "…" }
+vehicle: { origin: rear-axle centre on the ground, imu_in_vehicle: [0.0, 0.30, 0.91], note: "…" }
 sensors:
   velodyne:
     kind: lidar                  # camera | lidar | imu | gnss | ins | wheel_odometry
     stream: velodyne             # the pack's stream of this sensor, absent when it wasn't packed
     model: hdl64e
-    extrinsics: { translation: [0.771, -0.299, 1.746], rotation: [w, x, y, z] }   # sensor → vehicle; optional uncertainty
+    extrinsics: { translation: [0.771, 0.001, 1.746], rotation: [w, x, y, z] }   # sensor → vehicle; optional uncertainty
     time_source: host            # sensor | host | gnss | unknown
     latency_s: 0.0
     properties: { beams: 64, rate_hz: 10.0, intensity_model: …, range_compensation: … }
@@ -322,6 +322,8 @@ sensors:
 - Intrinsics by model, all required: `pinhole` (`width, height, fx, fy, cx, cy`, Brown–Conrady `k1, k2, p1, p2, k3`), `mei` (`width, height, xi, k1, k2, p1, p2, gamma1, gamma2, u0, v0`), `kannala_brandt` (`width, height, fx, fy, cx, cy, k1…k4`). KITTI-360's perspective images are the rectified ones, so `image_00` and `image_01` are pinholes from `P_rect_0N` without distortion, in the rectified frame (`R_rect_0N`); the fisheyes are `mei`.
 - KITTI-360's pose frame (the IMU, and `poses.txt`) is x forward, y right, z down; it never leaves the adapter. The `ins` records keep OXTS's output axes (x forward, y left, z up), which are the `oxts` sensor's frame.
 - **The IMU's position in the vehicle frame** isn't given by KITTI-360: its height (0.91 m) follows from the Velodyne's height above the ground in the sweeps (1.75 m) less its height above the IMU (0.84 m); along the car it's taken as above the rear axle. Both are in the adapter's configuration and the rig's `vehicle.note`.
+
+  > **As implemented** (task 21.6): across the car, the IMU is 0.30 m left of the centre line (`imu_in_vehicle: [0.0, 0.30, 0.91]`). The calibration puts the Velodyne, the stereo pair's centre and the fisheyes' centre all 0.30 m to its right. Until then the adapter took it as on the centre line, so the vehicle origin, and with it the recorded route, `recorded_trajectory` and every sensor's extrinsics, was 0.3 m left of where the car was; the milestone-1 run's lane follower stopped behind a parked car that this made look 0.3 m closer.
 - **Heights**: OXTS altitudes are above mean sea level; the adapter adds one geoid undulation for the area (47.7 m, about a metre either way) until a geoid model is wired in.
 - **Mercator lengths**: KITTI-360's frame projects a sphere of radius 6 378 137 m, so its metre isn't the ground's (1.0019 m east-west, 0.999 m north-south at 49°N). Positions go through latitude and longitude exactly; box axes and pose rotations go through the projection's Jacobian, so a box's size is what KITTI-360's frame says on the ground.
 

@@ -8,7 +8,7 @@ simulation:
   time_scale: 1
 world:
   setup: worlds/kitti360_0000.yaml
-  hash: f0927860aedb2041
+  hash: d5817fe9ebbd8447
 hosts:
   - id: host-a
     setup: hosts/lane_follower.yaml

@@ -139,9 +139,10 @@ def test_poses_are_vehicle_to_local_enu(pack, configuration):
         # Level and facing east: the vehicle's axes are the frame's
         # (the east axis turns by about 1e-7 rad per metre east of the origin)
         np.testing.assert_allclose(transform[:, :3], np.eye(3), atol=1e-5)
-        # Frame i is i metres east; the vehicle origin is the IMU's height below it
-        expected_height = layout.IMU_HEIGHT_MSL + configuration.geoid_undulation_m - configuration.imu_translation[2]
-        local = configuration.local_frame.from_geodetic(*configuration.mercator.to_latitude_longitude(float(frame), 0.0), expected_height)
+        # Frame i is i metres east (the IMU); the vehicle origin is the IMU's position in the vehicle frame away from it
+        imu_height = layout.IMU_HEIGHT_MSL + configuration.geoid_undulation_m
+        imu = configuration.local_frame.from_geodetic(*configuration.mercator.to_latitude_longitude(float(frame), 0.0), imu_height)
+        local = imu - transform[:, :3] @ np.array(configuration.imu_translation)
         np.testing.assert_allclose(transform[:, 3], local, atol=1e-6)
         assert pose["quality"] == 1 and np.isnan(pose["sigma_x"])
 
@@ -164,17 +165,17 @@ def test_the_rig_chains_the_calibration(pack, configuration):
     rig = load_rig(pack / "rig.yaml")
     assert {sensor.id for sensor in rig.sensors} == {"oxts", "velodyne", "sick", "image_00", "image_01", "image_02", "image_03"}
     assert rig.sensor("velodyne").stream == "velodyne" and rig.sensor("image_00").stream is None
-    imu_height = configuration.imu_translation[2]
+    imu = np.array(configuration.imu_translation)
     # The camera is 1.5 m ahead of and 0.65 m above the IMU, looking forward
     camera = rig.sensor("image_00").extrinsics.matrix()
-    np.testing.assert_allclose(camera[:3, 3], [1.5, 0.0, imu_height + 0.65], atol=1e-9)
+    np.testing.assert_allclose(camera[:3, 3], imu + [1.5, 0.0, 0.65], atol=1e-9)
     np.testing.assert_allclose(camera[:3, :3], np.eye(3), atol=1e-9)
     # The Velodyne: the camera is 0.8 m ahead of and 0.18 m below it
     velodyne = rig.sensor("velodyne").extrinsics.matrix()
-    np.testing.assert_allclose(velodyne[:3, 3], [0.7, 0.0, imu_height + 0.83], atol=1e-9)
+    np.testing.assert_allclose(velodyne[:3, 3], imu + [0.7, 0.0, 0.83], atol=1e-9)
     np.testing.assert_allclose(velodyne[:3, :3], np.eye(3), atol=1e-9)
     # image_01 is 0.6 m to the right; image_02 looks left
-    np.testing.assert_allclose(rig.sensor("image_01").extrinsics.matrix()[:3, 3], [1.5, -0.6, imu_height + 0.65], atol=1e-9)
+    np.testing.assert_allclose(rig.sensor("image_01").extrinsics.matrix()[:3, 3], imu + [1.5, -0.6, 0.65], atol=1e-9)
     np.testing.assert_allclose(rig.sensor("image_02").extrinsics.matrix()[:3, 0], [0.0, 1.0, 0.0], atol=1e-9)
     assert rig.sensor("image_02").model == "mei" and rig.sensor("image_02").intrinsics["xi"] == 2.2
     assert rig.sensor("image_00").intrinsics["fx"] == 552.5
@@ -239,8 +240,12 @@ def test_the_velodyne_extrinsic_is_the_hand_computed_chain(configuration):
     pose_to_vehicle[:3, 3] = configuration.imu_translation
     expected = pose_to_vehicle @ camera_to_pose @ np.linalg.inv(camera_to_velodyne)
     np.testing.assert_allclose(rig.sensor("velodyne").extrinsics.matrix(), expected, atol=1e-9)
-    # Its height above the ground: 1.75 m in the sweeps
+    # Its height above the ground: 1.75 m in the sweeps; on the car's centre line, like the camera pairs' centres
     assert rig.sensor("velodyne").extrinsics.translation[2] == pytest.approx(1.75, abs=0.02)
+    assert rig.sensor("velodyne").extrinsics.translation[1] == pytest.approx(0.0, abs=0.01)
+    for left, right in (("image_00", "image_01"), ("image_02", "image_03")):
+        centre = 0.5 * (rig.sensor(left).extrinsics.translation[1] + rig.sensor(right).extrinsics.translation[1])
+        assert centre == pytest.approx(0.0, abs=0.01)
 
 
 @needs_kitti360

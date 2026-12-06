@@ -20,10 +20,12 @@ local_frame_height_m: 0.0
 
 # The IMU (KITTI-360's pose frame: x forward, y right, z down) in the vehicle frame (rear-axle centre on the ground, x
 # forward, y left, z up). KITTI-360 doesn't give the IMU's position relative to the rear axle: it's taken as above the
-# axle; its height comes from the Velodyne, 1.75 m above the ground in the sweeps and 0.84 m above the IMU.
+# axle. Across, it's 0.30 m left of the car's centre line: the calibration puts the Velodyne, the stereo pair's centre
+# and the fisheyes' centre all 0.30 m to its right. Its height comes from the Velodyne, 1.75 m above the ground in the
+# sweeps and 0.84 m above the IMU.
 imu_in_vehicle:
-  translation: [0.0, 0.0, 0.91]
-  note: "x assumed (IMU above the rear axle, not documented by KITTI-360); z from the Velodyne's height above the ground (1.75 m in the sweeps) less its height above the IMU in the calibration (0.84 m)"
+  translation: [0.0, 0.30, 0.91]
+  note: "x assumed (IMU above the rear axle, not documented by KITTI-360); y from the calibration (the Velodyne and the camera pairs' centres are 0.30 m to the IMU's right); z from the Velodyne's height above the ground (1.75 m in the sweeps) less its height above the IMU in the calibration (0.84 m)"
 
 # KITTI-360 label → Avis class (data/world/class_table.yaml), 04 §3.2. Every label of labels.py is listed.
 class_mapping:

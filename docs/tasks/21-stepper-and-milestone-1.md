@@ -193,6 +193,11 @@ A manual checklist, recorded in **As implemented** with screenshots:
 
 The free drive also gave 26 GNSS/IMU `warning` markers, at the three-point turn and its stops. Until (1)–(4) are dealt with, the checklist's *Pause On* items can't be checked on this world.
 
+*As implemented — the IMU offset fixed:* `kitti360.yaml` now has `imu_in_vehicle: [0, 0.30, 0.91]`. A new adapter test checks it against the real calibration: the Velodyne's and both camera pairs' centres must be within 1 cm of the vehicle's centre line. The pack was re-imported and the world rebuilt; its manifest hash is now `91663df48c967a28`, re-pinned in both world setups and `test_example_run.cpp`, and the example run's world-setup pin is now `d5817fe9ebbd8447`. The unit tests and `system_determinism_kitti360` / `system_performance_kitti360` pass. On the system tests' run:
+- **Car 269 no longer blocks.** Its near corner is now 1.34 m from the route line, outside the corridor (1.28 m: half-width 0.88 m + 0.4 m).
+- **Car 264 blocks instead, 48 m further along the route.** At step 439, after 8.8 s instead of 2.9 s, the lane follower brakes for stationary actor 264 (class `car`, a 5.09 × 2.00 m box, 26.8 m ahead) and stays stopped. The car is parked at 3.8° to the route, so its front corner is 1.20 m to the right of the route line: 8 cm inside the corridor. The recording car passed it with about 0.3 m between its side and the box. So with KITTI-360's wide boxes, the corridor's 0.4 m margin is too strict for parked-car streets like this one; cause (1) is now that margin, not the route.
+- **The markers over the run:** 14 `contact_start`/`contact_end` pairs (was 12), 6 `no_ground` (was 11), 3 `left_drivable` and 2 `entered_drivable` (was 8 and 7), one GNSS/IMU `warning`. The last one is at step 435, before the car stops; causes (2)–(4) are unchanged.
+
 ## 21.7 Docs and milestone review
 - [ ] Update [13 §6, §10](../design/13-build-and-quality.md#6-testing-strategy) with the stepper's CLI, the system tests and what CI runs.
 - [ ] Write a short **milestone-1 review** in **As implemented**: what the run taught (00 §3: "the order after milestone 1 may change with what that run teaches"), the open issues found, and whether milestones 2–5 (tasks 22–25) keep their order. Update the [README](README.md)'s milestone table accordingly.
